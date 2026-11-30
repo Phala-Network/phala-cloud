@@ -5,8 +5,12 @@
  * Tests both long-form (--flag) and short-form (-f) variations.
  */
 
-import { describe, test, expect } from "bun:test";
-import { getHelpText, hasFlag } from "./helpers/command-runner";
+import { describe, test, expect, setDefaultTimeout } from "bun:test";
+import {
+	getHelpText,
+	hasFlag,
+	prefetchHelpTexts,
+} from "./helpers/command-runner";
 import { v1_0_40_interface } from "./helpers/v1-0-40-baseline";
 
 /**
@@ -53,7 +57,11 @@ async function testCommandFlags(
 	}
 }
 
-describe("CLI Interface Compatibility - Flag Support (v1.0.40 baseline)", () => {
+// Tests run concurrently and queue for CLI process slots, so a test's clock
+// includes the wait; leave room for a small CI runner.
+setDefaultTimeout(30_000);
+
+describe.concurrent("CLI Interface Compatibility - Flag Support (v1.0.40 baseline)", () => {
 	describe("Top-level commands", () => {
 		const commands = [
 			{ path: "status", spec: v1_0_40_interface.commands.status },
@@ -137,6 +145,7 @@ describe("CLI Interface Compatibility - Flag Support (v1.0.40 baseline)", () => 
 		});
 
 		test("deploy and cvms replicate select nodes with --node", async () => {
+			await prefetchHelpTexts(["deploy", "cvms replicate"]);
 			for (const cmd of ["deploy", "cvms replicate"]) {
 				const helpText = await getHelpText(cmd);
 
@@ -167,6 +176,7 @@ describe("CLI Interface Compatibility - Flag Support (v1.0.40 baseline)", () => 
 					"config list",
 				];
 
+				await prefetchHelpTexts(jsonCommands);
 				for (const cmd of jsonCommands) {
 					const helpText = await getHelpText(cmd);
 

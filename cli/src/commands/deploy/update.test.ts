@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "fs-extra";
 import type { CommandContext } from "@/src/core/types";
+import { RequestScopes } from "@/src/test-utils/request-scopes";
 
 // Other test files replace @phala/cloud and @/src/lib/client with
 // mock.module, and bun keeps module mocks for the rest of the process. Load
@@ -41,6 +42,7 @@ const { forgetDevOsMode, recallDevOsMode, rememberDevOsMode } = await import(
 const { deployCommand } = await import("./index");
 const { dispatchCommand } = await import("@/src/core/dispatcher");
 const { CommandRegistry } = await import("@/src/core/registry");
+const { CVM_POLL_INTERVAL_MS } = await import("@/src/utils/cvms");
 
 type Recorded = {
 	method: string;
@@ -85,6 +87,17 @@ let respond:
 			query: URLSearchParams,
 	  ) => Response | undefined)
 	| undefined;
+
+/** The request log, response override and files of one subprocess test. */
+type JsonScope = {
+	requests: Recorded[];
+	respond: typeof respond;
+	dir: string;
+	compose: string;
+	prefix: string;
+};
+// Requests under a scope prefix belong to one concurrent subprocess test.
+const scopes = new RequestScopes<JsonScope>();
 
 const HASH_REQUIRED = {
 	error_code: "ERR-01-005",
@@ -164,15 +177,22 @@ beforeAll(async () => {
 		port: 0,
 		async fetch(req) {
 			const url = new URL(req.url);
+			const scope = url.pathname.startsWith("/scope/")
+				? scopes.take(url)
+				: { requests, respond };
 			const text = await req.text();
-			requests.push({
+			scope.requests.push({
 				method: req.method,
 				path: url.pathname,
 				search: url.search,
 				authorization: req.headers.get("authorization"),
 				body: text ? JSON.parse(text) : undefined,
 			});
-			const overridden = respond?.(req.method, url.pathname, url.searchParams);
+			const overridden = scope.respond?.(
+				req.method,
+				url.pathname,
+				url.searchParams,
+			);
 			if (overridden) return overridden;
 			if (req.method === "GET" && url.pathname === "/api/v1/os-images") {
 				return Response.json(OS_IMAGES);
@@ -1129,6 +1149,18 @@ describe("phala deploy --cvm-id", () => {
 				gateway: {},
 			});
 		};
+		// Poll for real, without the real pause between polls.
+		const nativeTimeout = globalThis.setTimeout;
+		using _fastPoll = spyOn(globalThis, "setTimeout").mockImplementation(((
+			fn,
+			delay,
+			...args
+		) =>
+			nativeTimeout(
+				fn,
+				delay === CVM_POLL_INTERVAL_MS ? 1 : delay,
+				...args,
+			)) as typeof setTimeout);
 
 		const { exitCode, failure } = await deploy({ wait: true });
 
@@ -1410,17 +1442,22 @@ describe("phala deploy --cvm-id", () => {
  * Run the real `phala` entry point the way phala-deploy-action does: one
  * process, stdout and stderr read together and parsed as one JSON document.
  */
-async function runPhalaJson(argv: string[], auth: Record<string, string>) {
+async function runPhalaJson(
+	scope: JsonScope,
+	argv: string[],
+	auth: Record<string, string>,
+) {
 	const child = Bun.spawn(
 		[process.execPath, path.join(import.meta.dir, "../../index.ts"), ...argv],
 		{
-			cwd: tmpDir,
+			cwd: scope.dir,
 			env: {
 				PATH: process.env.PATH ?? "",
-				HOME: tmpDir,
-				PHALA_CLOUD_DIR: tmpDir,
+				HOME: scope.dir,
+				PHALA_CLOUD_DIR: scope.dir,
 				PHALA_DISABLE_UPDATE_CHECK: "1",
-				PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}/api/v1`,
+				PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}${scope.prefix}/api/v1`,
+				PHALA_CLOUD_REQUESTS_PER_MINUTE: "60000",
 				...auth,
 			},
 			stdout: "pipe",
@@ -1437,13 +1474,25 @@ async function runPhalaJson(argv: string[], auth: Record<string, string>) {
 	return { code, output };
 }
 
+/** An isolated server scope, state directory and compose file for one run. */
+async function jsonScope(): Promise<JsonScope> {
+	const dir = await fs.mkdtemp(path.join(tmpDir, "json-output-"));
+	const compose = path.join(dir, "docker-compose.yml");
+	await fs.writeFile(compose, COMPOSE);
+	const scope = { requests: [], respond: undefined, dir, compose } as JsonScope;
+	scope.prefix = scopes.add(scope);
+	return scope;
+}
+
 const JSON_UPDATE = ["deploy", "--cvm-id", CVM_ID, "--json"];
 const OIDC = { PHALA_OIDC_TOKEN: "oidc-jwt" };
 
 describe("phala deploy --cvm-id --json output", () => {
-	test("--wait writes only the success object", async () => {
+	test.concurrent("--wait writes only the success object", async () => {
+		const scope = await jsonScope();
 		const { code, output } = await runPhalaJson(
-			[...JSON_UPDATE, "-c", composePath, "--wait"],
+			scope,
+			[...JSON_UPDATE, "-c", scope.compose, "--wait"],
 			OIDC,
 		);
 
@@ -1455,11 +1504,14 @@ describe("phala deploy --cvm-id --json output", () => {
 			name: "my-app",
 			dashboard_url: expect.stringContaining(VM_UUID),
 		});
-		expect(requests.some((r) => r.path.endsWith("/operations"))).toBe(true);
+		expect(scope.requests.some((r) => r.path.endsWith("/operations"))).toBe(
+			true,
+		);
 	});
 
-	test("--wait writes only one error object when the update failed", async () => {
-		respond = (_method, path) =>
+	test.concurrent("--wait writes only one error object when the update failed", async () => {
+		const scope = await jsonScope();
+		scope.respond = (_method, path) =>
 			path.endsWith("/operations")
 				? Response.json({
 						items: [
@@ -1475,7 +1527,8 @@ describe("phala deploy --cvm-id --json output", () => {
 				: undefined;
 
 		const { code, output } = await runPhalaJson(
-			[...JSON_UPDATE, "-c", composePath, "--wait"],
+			scope,
+			[...JSON_UPDATE, "-c", scope.compose, "--wait"],
 			OIDC,
 		);
 
@@ -1486,8 +1539,9 @@ describe("phala deploy --cvm-id --json output", () => {
 		);
 	});
 
-	test("no_change prints the success object and skips the operations read", async () => {
-		respond = (method) =>
+	test.concurrent("no_change prints the success object and skips the operations read", async () => {
+		const scope = await jsonScope();
+		scope.respond = (method) =>
 			method === "PATCH"
 				? Response.json({
 						status: "no_change",
@@ -1497,7 +1551,8 @@ describe("phala deploy --cvm-id --json output", () => {
 				: undefined;
 
 		const { code, output } = await runPhalaJson(
-			[...JSON_UPDATE, "-c", composePath, "--wait"],
+			scope,
+			[...JSON_UPDATE, "-c", scope.compose, "--wait"],
 			OIDC,
 		);
 
@@ -1509,17 +1564,21 @@ describe("phala deploy --cvm-id --json output", () => {
 			name: "my-app",
 			dashboard_url: expect.stringContaining(VM_UUID),
 		});
-		expect(requests.some((r) => r.path.endsWith("/operations"))).toBe(false);
+		expect(scope.requests.some((r) => r.path.endsWith("/operations"))).toBe(
+			false,
+		);
 	});
 
-	test("--prepare-only writes only the pending-approval object", async () => {
-		respond = (method) =>
+	test.concurrent("--prepare-only writes only the pending-approval object", async () => {
+		const scope = await jsonScope();
+		scope.respond = (method) =>
 			method === "PATCH"
 				? Response.json(HASH_REQUIRED, { status: 465 })
 				: undefined;
 
 		const { code, output } = await runPhalaJson(
-			[...JSON_UPDATE, "-c", composePath, "--prepare-only"],
+			scope,
+			[...JSON_UPDATE, "-c", scope.compose, "--prepare-only"],
 			{ PHALA_CLOUD_API_KEY: "test-key" },
 		);
 

@@ -80,6 +80,7 @@ function makeContext() {
 		env: {
 			PHALA_CLOUD_API_KEY: "test-key",
 			PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}/api/v1`,
+			PHALA_CLOUD_REQUESTS_PER_MINUTE: "60000",
 			PHALA_CLOUD_DIR: tmpDir,
 		},
 		projectConfig: {},

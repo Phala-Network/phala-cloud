@@ -4,6 +4,7 @@ import {
 	beforeEach,
 	describe,
 	expect,
+	jest,
 	mock,
 	test,
 } from "bun:test";
@@ -91,7 +92,26 @@ function ndjsonResponse(records: unknown[]): Response {
 	);
 }
 
+// The SDK's follow loop spaces reconnects and backs off with real timers.
+// Tests run it on Bun's fake clock, which also drives Date.now and
+// performance.now. While a test runs, the clock jumps to the next timer
+// whenever the event loop is otherwise idle.
+const realSetImmediate = setImmediate;
+let clockPump: { stopped: boolean } | undefined;
+
+async function pumpVirtualTime(pump: { stopped: boolean }) {
+	while (!pump.stopped) {
+		await new Promise((resolve) => realSetImmediate(resolve));
+		if (!pump.stopped && jest.getTimerCount() > 0) {
+			jest.advanceTimersToNextTimer();
+		}
+	}
+}
+
 beforeEach(() => {
+	jest.useFakeTimers();
+	clockPump = { stopped: false };
+	void pumpVirtualTime(clockPump);
 	safeGetCvmInfo.mockClear();
 	clientGet.mockClear();
 	getClient.mockClear();
@@ -107,6 +127,8 @@ beforeEach(() => {
 const originalDateNow = Date.now;
 
 afterEach(() => {
+	if (clockPump) clockPump.stopped = true;
+	jest.useRealTimers();
 	globalThis.fetch = originalFetch;
 	Date.now = originalDateNow;
 });

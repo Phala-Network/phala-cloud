@@ -4,10 +4,37 @@
  */
 
 import { execa, parseCommandString, type Options as ExecaOptions } from "execa";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { processSlot } from "@/src/test-utils/process-slot";
 
 const CLI_PATH = path.join(__dirname, "../../../dist/index.js");
 const CLI_CMD = `bun ${CLI_PATH}`;
+
+/**
+ * Stands in for Phala Cloud so these suites never reach the real API or read
+ * the developer's stored profile. It answers every request the way the real
+ * API answers a credential it does not accept.
+ */
+const fakeCloudApi = Bun.serve({
+	port: 0,
+	fetch: () =>
+		Response.json(
+			{ detail: "Invalid API key" },
+			{ status: 401, statusText: "Unauthorized" },
+		),
+});
+fakeCloudApi.unref();
+
+/** An empty PHALA_CLOUD_DIR for one CLI process, removed when disposed. */
+function cloudDir() {
+	const dir = mkdtempSync(path.join(tmpdir(), "phala-interface-compat-"));
+	return {
+		path: dir,
+		[Symbol.dispose]: () => rmSync(dir, { recursive: true, force: true }),
+	};
+}
 
 export interface CommandResult {
 	stdout: string;
@@ -33,12 +60,16 @@ export async function runCommand(
 	options: RunOptions = {},
 ): Promise<CommandResult> {
 	const { expectError = false, env = {}, timeout = 3000, stdin } = options;
+	using dir = cloudDir();
 
 	const execOptions: ExecaOptions = {
 		reject: false, // Don't throw on non-zero exit
 		timeout,
 		env: {
 			...process.env,
+			PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${fakeCloudApi.port}/api/v1`,
+			PHALA_CLOUD_DIR: dir.path,
+			PHALA_DISABLE_UPDATE_CHECK: "1",
 			...env,
 		},
 		input: stdin,
@@ -48,6 +79,7 @@ export async function runCommand(
 
 	try {
 		const [file, ...args] = parseCommandString(fullCommand);
+		using _slot = await processSlot();
 		const result = await execa(file, args, execOptions);
 
 		return {
@@ -82,12 +114,27 @@ export async function runCommand(
 }
 
 /**
+ * Help output depends only on the built CLI and the command path, so each
+ * `<command> --help` runs once per test process; files share the results.
+ */
+const helpTexts = new Map<string, Promise<string>>();
+
+/**
  * Run command help and return the output
  * @param command - Command to get help for (e.g., "deploy", "cvms list")
  */
-export async function getHelpText(command: string): Promise<string> {
-	const result = await runCommand(`${command} --help`);
-	return result.stdout;
+export function getHelpText(command: string): Promise<string> {
+	let helpText = helpTexts.get(command);
+	if (!helpText) {
+		helpText = runCommand(`${command} --help`).then(({ stdout }) => stdout);
+		helpTexts.set(command, helpText);
+	}
+	return helpText;
+}
+
+/** Start every command's help concurrently, so later lookups are cached. */
+export async function prefetchHelpTexts(commands: readonly string[]) {
+	await Promise.all(commands.map(getHelpText));
 }
 
 /**

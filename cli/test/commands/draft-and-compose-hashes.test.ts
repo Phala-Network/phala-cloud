@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,12 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { anvil, base } from "viem/chains";
+import { processSlot } from "@/src/test-utils/process-slot";
+import { RequestScopes } from "@/src/test-utils/request-scopes";
+
+// Concurrent tests spend part of their timeout waiting for a subprocess slot.
+// Give the queue room on small runners while keeping each subprocess bounded.
+setDefaultTimeout(30_000);
 
 const CVM = "example-cvm";
 const APP_ID = "a".repeat(40);
@@ -50,44 +56,60 @@ const draft = {
 	patch: { docker_compose_file: "services: {}\n", memory: 8192 },
 	entries,
 };
-let route: (request: Request, url: URL) => Response | Promise<Response>;
-let requests: Array<{ method: string; path: string }>;
+/** One test's fake API, so the tests can run concurrently. */
+interface FakeApi {
+	route: (request: Request, url: URL) => Response | Promise<Response>;
+	requests: Array<{ method: string; path: string }>;
+	base: string;
+	dir: string;
+	run: (...args: string[]) => ReturnType<typeof run>;
+}
+const scopes = new RequestScopes<FakeApi>();
 const server = Bun.serve({
 	port: 0,
 	fetch(request) {
 		const url = new URL(request.url);
-		requests.push({ method: request.method, path: url.pathname });
-		return route(request, url);
+		const api = scopes.take(url);
+		api.requests.push({ method: request.method, path: url.pathname });
+		return api.route(request, url);
 	},
 });
 
-beforeEach(() => {
-	requests = [];
-	route = () => new Response("Unexpected request", { status: 500 });
-});
+function fakeApi(): FakeApi {
+	const api = {
+		route: () => new Response("Unexpected request", { status: 500 }),
+		requests: [],
+		dir: mkdtempSync(join(dir, "scope-")),
+		run: (...args: string[]) => run(api, ...args),
+	} as FakeApi;
+	api.base = `http://127.0.0.1:${server.port}${scopes.add(api)}`;
+	return api;
+}
 
 afterAll(() => {
 	server.stop(true);
 	rmSync(dir, { recursive: true, force: true });
 });
 
-const spawnOptions = {
+const spawnOptions = (api: FakeApi) => ({
 	cwd: join(import.meta.dir, "../../.."),
 	env: {
 		...process.env,
 		PHALA_CLOUD_API_KEY: "test-key",
-		PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}/api/v1`,
+		PHALA_CLOUD_API_PREFIX: `${api.base}/api/v1`,
 		PHALA_CLOUD_REQUESTS_PER_MINUTE: "60000",
 		PHALA_DISABLE_UPDATE_CHECK: "1",
-		PHALA_CLOUD_DIR: dir,
+		PHALA_CLOUD_DIR: api.dir,
 		PRIVATE_KEY,
-		ETH_RPC_URL: `http://127.0.0.1:${server.port}/rpc`,
+		ETH_RPC_URL: `${api.base}/rpc`,
 	},
-};
+});
 
-async function run(...args: string[]) {
+async function run(api: FakeApi, ...args: string[]) {
+	using _slot = await processSlot();
 	const child = Bun.spawn([process.execPath, "cli/src/index.ts", ...args], {
-		...spawnOptions,
+		...spawnOptions(api),
+		timeout: 5_000,
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
@@ -100,19 +122,21 @@ async function run(...args: string[]) {
 	return { code, stdout, stderr };
 }
 
-test("shows each entry's server diff and full hashes in order", async () => {
-	route = () => Response.json(draft);
-	const result = await run("cvms", "draft", "show", CVM);
+test.concurrent("shows each entry's server diff and full hashes in order", async () => {
+	const api = fakeApi();
+	api.route = () => Response.json(draft);
+	const result = await api.run("cvms", "draft", "show", CVM);
 	expect(result.code).toBe(0);
 	expect(result.stdout).toContain(BASE_HASH);
 	expect(result.stdout).toContain(PREVIEW_HASH);
 	expect(result.stdout).toMatch(
 		/entry-first[\s\S]*-old: true[\s\S]*\+services: \{\}[\s\S]*entry-second[\s\S]*-memory: 4096[\s\S]*\+memory: 8192/,
 	);
-	expect(requests).toEqual([{ method: "GET", path: DRAFT_PATH }]);
+	expect(api.requests).toEqual([{ method: "GET", path: DRAFT_PATH }]);
 });
 
-test("lists workspace drafts with state, entry count, and full hashes", async () => {
+test.concurrent("lists workspace drafts with state, entry count, and full hashes", async () => {
+	const api = fakeApi();
 	const item = {
 		cvm_id: CVM,
 		vm_uuid: "cvm-uuid",
@@ -124,20 +148,23 @@ test("lists workspace drafts with state, entry count, and full hashes", async ()
 		base_compose_hash: BASE_HASH,
 		preview_compose_hash: PREVIEW_HASH,
 	};
-	route = () => Response.json({ items: [item] });
-	const result = await run("cvms", "draft", "list", "--json");
+	api.route = () => Response.json({ items: [item] });
+	const result = await api.run("cvms", "draft", "list", "--json");
 	expect(result.code).toBe(0);
 	expect(JSON.parse(result.stdout)).toEqual({ success: true, items: [item] });
-	expect(requests).toEqual([{ method: "GET", path: "/api/v1/cvms/drafts" }]);
+	expect(api.requests).toEqual([
+		{ method: "GET", path: "/api/v1/cvms/drafts" },
+	]);
 });
 
-test("stages a compose file without applying and undoes only the newest entry", async () => {
+test.concurrent("stages a compose file without applying and undoes only the newest entry", async () => {
+	const api = fakeApi();
 	const compose = "services:\n  app:\n    image: example:v2\n";
-	const file = join(dir, "compose.yml");
+	const file = join(api.dir, "compose.yml");
 	writeFileSync(file, compose);
 	let body: unknown;
 	let discardBody: string | undefined;
-	route = async (request, url) => {
+	api.route = async (request, url) => {
 		if (request.method === "PATCH") body = await request.json();
 		if (request.method === "DELETE" && url.pathname === DRAFT_PATH) {
 			discardBody = await request.text();
@@ -146,7 +173,7 @@ test("stages a compose file without applying and undoes only the newest entry", 
 			? new Response(null, { status: 204 })
 			: Response.json(draft);
 	};
-	const staged = await run(
+	const staged = await api.run(
 		"cvms",
 		"draft",
 		"stage",
@@ -159,18 +186,18 @@ test("stages a compose file without applying and undoes only the newest entry", 
 	expect(staged.stderr).toContain("replace an update waiting for finality");
 	expect(JSON.parse(staged.stdout)).toEqual({ success: true, ...draft });
 	expect(body).toEqual({ docker_compose_file: compose });
-	const undo = await run("cvms", "draft", "undo", CVM, "--json");
+	const undo = await api.run("cvms", "draft", "undo", CVM, "--json");
 	expect(undo.code).toBe(0);
 	expect(JSON.parse(undo.stdout)).toEqual({
 		success: true,
 		discarded: true,
 		entry_id: "entry-second",
 	});
-	const discard = await run("cvms", "draft", "discard", CVM);
+	const discard = await api.run("cvms", "draft", "discard", CVM);
 	expect(discard.code).toBe(0);
 	expect(discard.stdout).toContain("On-chain registrations were not changed.");
 	expect(discardBody).toBe("");
-	expect(requests).toEqual([
+	expect(api.requests).toEqual([
 		{ method: "PATCH", path: DRAFT_PATH },
 		{ method: "GET", path: DRAFT_PATH },
 		{ method: "DELETE", path: `${DRAFT_PATH}/entries/entry-second` },
@@ -178,7 +205,7 @@ test("stages a compose file without applying and undoes only the newest entry", 
 	]);
 });
 
-test.each([
+test.concurrent.each([
 	["discard", [], "DELETE", DRAFT_PATH],
 	[
 		"apply",
@@ -189,8 +216,9 @@ test.each([
 ] as const)(
 	"%s sends the reviewed IDs in order and does not retry a changed draft",
 	async (action, proof, method, path) => {
+		const api = fakeApi();
 		let submitted: unknown;
-		route = async (request) => {
+		api.route = async (request) => {
 			submitted = {
 				body: await request.json(),
 				compose: request.headers.get("X-Compose-Hash"),
@@ -201,7 +229,7 @@ test.each([
 				{ status: 409 },
 			);
 		};
-		const result = await run(
+		const result = await api.run(
 			"cvms",
 			"draft",
 			action,
@@ -220,21 +248,23 @@ test.each([
 			compose: action === "apply" ? PREVIEW_HASH : null,
 			tx: action === "apply" ? TX : null,
 		});
-		expect(requests).toEqual([{ method, path }]);
+		expect(api.requests).toEqual([{ method, path }]);
 	},
 );
 
-test("rejects prepare-only and baseline overrides without requesting an apply", async () => {
+test.concurrent("rejects prepare-only and baseline overrides without requesting an apply", async () => {
+	const api = fakeApi();
 	for (const args of [["--prepare-only"], ["--base-compose-hash", BASE_HASH]]) {
-		const result = await run("cvms", "draft", "apply", CVM, ...args);
+		const result = await api.run("cvms", "draft", "apply", CVM, ...args);
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain(args[0]);
 	}
-	expect(requests).toEqual([]);
+	expect(api.requests).toEqual([]);
 });
 
-test("does not retry a stale draft with a different basis", async () => {
-	route = () =>
+test.concurrent("does not retry a stale draft with a different basis", async () => {
+	const api = fakeApi();
+	api.route = () =>
 		Response.json(
 			{
 				error_code: "ERR-03-053",
@@ -242,16 +272,19 @@ test("does not retry a stale draft with a different basis", async () => {
 			},
 			{ status: 409 },
 		);
-	const result = await run("cvms", "draft", "apply", CVM, "--json");
+	const result = await api.run("cvms", "draft", "apply", CVM, "--json");
 	expect(result.code).toBe(1);
 	expect(result.stdout).toContain("ERR-03-053");
-	expect(requests).toEqual([{ method: "POST", path: `${DRAFT_PATH}/apply` }]);
+	expect(api.requests).toEqual([
+		{ method: "POST", path: `${DRAFT_PATH}/apply` },
+	]);
 });
 
-test("applies without a basis override or prepare-only header and waits for the accepted operation", async () => {
+test.concurrent("applies without a basis override or prepare-only header and waits for the accepted operation", async () => {
+	const api = fakeApi();
 	let submitted: unknown;
 	let queriedCorrelation: string | null;
-	route = async (request, url) => {
+	api.route = async (request, url) => {
 		if (request.method === "POST") {
 			submitted = {
 				body: await request.text(),
@@ -279,7 +312,14 @@ test("applies without a basis override or prepare-only header and waits for the 
 			],
 		});
 	};
-	const result = await run("cvms", "draft", "apply", CVM, "--wait", "--json");
+	const result = await api.run(
+		"cvms",
+		"draft",
+		"apply",
+		CVM,
+		"--wait",
+		"--json",
+	);
 	expect(result.code).toBe(0);
 	expect(submitted).toEqual({ body: "", prepare: null, compose: null });
 	expect(queriedCorrelation).toBe(CORRELATION);
@@ -288,19 +328,27 @@ test("applies without a basis override or prepare-only header and waits for the 
 		correlation_id: CORRELATION,
 		status: "completed",
 	});
-	expect(requests).toEqual([
+	expect(api.requests).toEqual([
 		{ method: "POST", path: `${DRAFT_PATH}/apply` },
 		{ method: "GET", path: `/api/v1/cvms/${CVM}/operations` },
 	]);
 });
 
-test("accepts a draft apply without an operation ID even with --wait and does not resend", async () => {
-	route = () =>
+test.concurrent("accepts a draft apply without an operation ID even with --wait and does not resend", async () => {
+	const api = fakeApi();
+	api.route = () =>
 		Response.json(
 			{ status: "in_progress", correlation_id: null },
 			{ status: 202 },
 		);
-	const result = await run("cvms", "draft", "apply", CVM, "--wait", "--json");
+	const result = await api.run(
+		"cvms",
+		"draft",
+		"apply",
+		CVM,
+		"--wait",
+		"--json",
+	);
 	expect(result.code).toBe(0);
 	const output = JSON.parse(result.stdout);
 	expect(output).toMatchObject({
@@ -310,7 +358,9 @@ test("accepts a draft apply without an operation ID even with --wait and does no
 		correlation_id: null,
 	});
 	expect(output).not.toHaveProperty("status_command");
-	expect(requests).toEqual([{ method: "POST", path: `${DRAFT_PATH}/apply` }]);
+	expect(api.requests).toEqual([
+		{ method: "POST", path: `${DRAFT_PATH}/apply` },
+	]);
 });
 
 function appKmsInfo(chainId: number | null = base.id) {
@@ -330,13 +380,14 @@ function hashList(state?: "pending" | "unused") {
 	});
 }
 
-test("lists both pending and unused hashes without a wallet request", async () => {
+test.concurrent("lists both pending and unused hashes without a wallet request", async () => {
+	const api = fakeApi();
 	const registered_unused = [
 		{ compose_hash: BASE_HASH, state: "pending" },
 		{ compose_hash: PREVIEW_HASH, state: "unused" },
 	];
-	route = () => Response.json({ items: [], registered_unused });
-	const result = await run(
+	api.route = () => Response.json({ items: [], registered_unused });
+	const result = await api.run(
 		"apps",
 		"compose-hashes",
 		"list",
@@ -348,13 +399,14 @@ test("lists both pending and unused hashes without a wallet request", async () =
 		success: true,
 		registered_unused,
 	});
-	expect(requests).toEqual([
+	expect(api.requests).toEqual([
 		{ method: "GET", path: `${APP_PATH}/pending-updates` },
 	]);
 });
 
-test("noninteractive revocation requires explicit confirmation before making requests", async () => {
-	const result = await run(
+test.concurrent("noninteractive revocation requires explicit confirmation before making requests", async () => {
+	const api = fakeApi();
+	const result = await api.run(
 		"apps",
 		"compose-hashes",
 		"revoke",
@@ -364,7 +416,7 @@ test("noninteractive revocation requires explicit confirmation before making req
 	);
 	expect(result.code).toBe(1);
 	expect(result.stdout).toContain("Pass --yes");
-	expect(requests).toEqual([]);
+	expect(api.requests).toEqual([]);
 });
 
 for (const [chainId, message] of [
@@ -374,9 +426,10 @@ for (const [chainId, message] of [
 	],
 	[null, "The app's KMS chain is unknown."],
 ] as const) {
-	test(`rejects ${chainId === null ? "an unknown KMS chain" : `unsupported KMS chain ID ${chainId}`} before any wallet request`, async () => {
-		route = () => appKmsInfo(chainId);
-		const result = await run(
+	test.concurrent(`rejects ${chainId === null ? "an unknown KMS chain" : `unsupported KMS chain ID ${chainId}`} before any wallet request`, async () => {
+		const api = fakeApi();
+		api.route = () => appKmsInfo(chainId);
+		const result = await api.run(
 			"apps",
 			"compose-hashes",
 			"revoke",
@@ -390,7 +443,9 @@ for (const [chainId, message] of [
 			success: false,
 			error: message,
 		});
-		expect(requests).toEqual([{ method: "GET", path: `${APP_PATH}/kms-info` }]);
+		expect(api.requests).toEqual([
+			{ method: "GET", path: `${APP_PATH}/kms-info` },
+		]);
 	});
 }
 
@@ -401,10 +456,11 @@ for (const [state, message] of [
 		"could not confirm that this compose hash is registered and unused",
 	],
 ] as const) {
-	test(`revocation never signs when the hash is ${state ?? "absent"}`, async () => {
-		route = (_, url) =>
+	test.concurrent(`revocation never signs when the hash is ${state ?? "absent"}`, async () => {
+		const api = fakeApi();
+		api.route = (_, url) =>
 			url.pathname.endsWith("/kms-info") ? appKmsInfo() : hashList(state);
-		const result = await run(
+		const result = await api.run(
 			"apps",
 			"compose-hashes",
 			"revoke",
@@ -416,18 +472,19 @@ for (const [state, message] of [
 		expect(result.code).toBe(1);
 		expect(result.stdout).toContain(message);
 		expect(result.stdout).not.toContain(PRIVATE_KEY);
-		expect(requests).toEqual([
+		expect(api.requests).toEqual([
 			{ method: "GET", path: `${APP_PATH}/kms-info` },
 			{ method: "GET", path: `${APP_PATH}/pending-updates` },
 		]);
 	});
 }
 
-test.skipIf(process.platform === "win32")(
+test.concurrent.skipIf(process.platform === "win32")(
 	"checks again after confirmation and does not sign if the hash became pending",
 	async () => {
+		const api = fakeApi();
 		let reads = 0;
-		route = (_, url) =>
+		api.route = (_, url) =>
 			url.pathname.endsWith("/kms-info")
 				? appKmsInfo()
 				: hashList(reads++ === 0 ? "unused" : "pending");
@@ -443,6 +500,7 @@ test.skipIf(process.platform === "win32")(
 				}
 			},
 		});
+		using _slot = await processSlot();
 		const child = Bun.spawn(
 			[
 				process.execPath,
@@ -454,7 +512,7 @@ test.skipIf(process.platform === "win32")(
 				PREVIEW_HASH,
 			],
 			{
-				...spawnOptions,
+				...spawnOptions(api),
 				terminal,
 			},
 		);
@@ -464,7 +522,7 @@ test.skipIf(process.platform === "win32")(
 			expect(output).toMatch(
 				/irreversible\.[\s\S]*Sign the revocation transaction\?[\s\S]*This compose hash is pending/,
 			);
-			expect(requests).toEqual([
+			expect(api.requests).toEqual([
 				{ method: "GET", path: `${APP_PATH}/kms-info` },
 				{ method: "GET", path: `${APP_PATH}/pending-updates` },
 				{ method: "GET", path: `${APP_PATH}/pending-updates` },
@@ -572,20 +630,21 @@ function walletRpc(
 	};
 }
 
-test("revokes on the API-selected chain and contract, then reports receipt inclusion only", async () => {
+test.concurrent("revokes on the API-selected chain and contract, then reports receipt inclusion only", async () => {
+	const api = fakeApi();
 	const writes: { to: Hex | undefined; calldata: Hex | undefined }[] = [];
 	const rpcMethods: string[] = [];
 	const rpc = walletRpc(
 		(to, calldata) => writes.push({ to, calldata }),
 		(method) => rpcMethods.push(method),
 	);
-	route = (request, url) => {
+	api.route = (request, url) => {
 		if (url.pathname === "/rpc") return rpc(request);
 		return url.pathname.endsWith("/kms-info")
 			? appKmsInfo()
 			: hashList("unused");
 	};
-	const result = await run(
+	const result = await api.run(
 		"apps",
 		"compose-hashes",
 		"revoke",
@@ -619,27 +678,28 @@ test("revokes on the API-selected chain and contract, then reports receipt inclu
 	expect(
 		rpcMethods.slice(rpcMethods.indexOf("eth_sendRawTransaction") + 1),
 	).toEqual(["eth_getTransactionReceipt"]);
-	expect(requests.filter(({ path }) => path !== "/rpc")).toEqual([
+	expect(api.requests.filter(({ path }) => path !== "/rpc")).toEqual([
 		{ method: "GET", path: `${APP_PATH}/kms-info` },
 		{ method: "GET", path: `${APP_PATH}/pending-updates` },
 	]);
 });
 
 for (const json of [false, true]) {
-	test(`reports revocation receipt inclusion without a finality estimate on Anvil (${json ? "JSON" : "text"})`, async () => {
+	test.concurrent(`reports revocation receipt inclusion without a finality estimate on Anvil (${json ? "JSON" : "text"})`, async () => {
+		const api = fakeApi();
 		const rpcMethods: string[] = [];
 		const rpc = walletRpc(
 			() => {},
 			(method) => rpcMethods.push(method),
 			anvil.id,
 		);
-		route = (request, url) => {
+		api.route = (request, url) => {
 			if (url.pathname === "/rpc") return rpc(request);
 			return url.pathname.endsWith("/kms-info")
 				? appKmsInfo(anvil.id)
 				: hashList("unused");
 		};
-		const result = await run(
+		const result = await api.run(
 			"apps",
 			"compose-hashes",
 			"revoke",
@@ -672,14 +732,15 @@ for (const json of [false, true]) {
 	});
 }
 
-test("keeps the reviewed entry order through registration and emits only one JSON object", async () => {
+test.concurrent("keeps the reviewed entry order through registration and emits only one JSON object", async () => {
+	const api = fakeApi();
 	let signed = 0;
 	const applyBodies: unknown[] = [];
 	let proof: unknown;
 	const rpc = walletRpc(() => {
 		signed += 1;
 	});
-	route = async (request, url) => {
+	api.route = async (request, url) => {
 		if (url.pathname === "/rpc") return rpc(request);
 		applyBodies.push(await request.json());
 		if (applyBodies.length === 1) {
@@ -717,7 +778,7 @@ test("keeps the reviewed entry order through registration and emits only one JSO
 			{ status: 202 },
 		);
 	};
-	const result = await run(
+	const result = await api.run(
 		"cvms",
 		"draft",
 		"apply",

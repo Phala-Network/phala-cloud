@@ -5,18 +5,21 @@
  * Ensures error handling matches v1.0.40 behavior.
  */
 
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, setDefaultTimeout } from "bun:test";
 import { runCommand } from "./helpers/command-runner";
 
-describe("CLI Interface Compatibility - Error Handling (v1.0.40 baseline)", () => {
+// Tests run concurrently and queue for CLI process slots, so a test's clock
+// includes the wait; leave room for a small CI runner.
+setDefaultTimeout(30_000);
+
+describe.concurrent("CLI Interface Compatibility - Error Handling (v1.0.40 baseline)", () => {
 	describe("Exit codes", () => {
 		test("success returns 0, failures return non-zero", async () => {
-			const success = await runCommand("--help");
+			const [success, failure] = await Promise.all([
+				runCommand("--help"),
+				runCommand("nonexistent-command", { expectError: true }),
+			]);
 			expect(success.exitCode).toBe(0);
-
-			const failure = await runCommand("nonexistent-command", {
-				expectError: true,
-			});
 			expect(failure.exitCode).toBeGreaterThan(0);
 		});
 	});

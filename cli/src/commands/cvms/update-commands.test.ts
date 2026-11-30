@@ -64,6 +64,7 @@ const COMPOSE = "services:\n  app:\n    image: nginx\n";
 const ENV_KEYS = [
 	"PHALA_CLOUD_API_KEY",
 	"PHALA_CLOUD_API_PREFIX",
+	"PHALA_CLOUD_REQUESTS_PER_MINUTE",
 	"PHALA_CLOUD_DIR",
 ] as const;
 
@@ -123,6 +124,8 @@ beforeAll(async () => {
 	for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
 	process.env.PHALA_CLOUD_API_KEY = "test-key";
 	process.env.PHALA_CLOUD_API_PREFIX = `http://127.0.0.1:${server.port}/api/v1`;
+	// Local mock server: keep the default request pacing out of the way.
+	process.env.PHALA_CLOUD_REQUESTS_PER_MINUTE = "60000";
 	process.env.PHALA_CLOUD_DIR = tmpDir;
 	setJsonMode(true);
 });
