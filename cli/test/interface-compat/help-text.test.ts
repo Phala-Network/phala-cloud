@@ -5,15 +5,20 @@
  * Ensures help text contains all necessary information for users.
  */
 
-import { describe, test, expect } from "bun:test";
-import { getHelpText } from "./helpers/command-runner";
+import { describe, test, expect, setDefaultTimeout } from "bun:test";
+import { getHelpText, prefetchHelpTexts } from "./helpers/command-runner";
 import { getAllCommands } from "./helpers/v1-0-40-baseline";
 
-describe("CLI Interface Compatibility - Help Text (v1.0.40 baseline)", () => {
+// Tests run concurrently and queue for CLI process slots, so a test's clock
+// includes the wait; leave room for a small CI runner.
+setDefaultTimeout(30_000);
+
+describe.concurrent("CLI Interface Compatibility - Help Text (v1.0.40 baseline)", () => {
 	describe("Basic help text requirements", () => {
 		test("all commands have non-empty help with usage section", async () => {
 			const allCommands = getAllCommands();
 
+			await prefetchHelpTexts(allCommands);
 			for (const cmd of allCommands) {
 				const helpText = await getHelpText(cmd);
 

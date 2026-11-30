@@ -6,9 +6,11 @@ import {
 	afterAll,
 	afterEach,
 	beforeAll,
+	beforeEach,
 	describe,
 	expect,
 	mock,
+	spyOn,
 	test,
 } from "bun:test";
 import type { CommandContext } from "@/src/core/types";
@@ -23,8 +25,12 @@ mock.module("@/src/lib/client", () => ({ ...realClient }));
 afterAll(() => {
 	mock.module("@/src/lib/client", () => previousClient);
 });
-const { waitForCvmCreated, waitForCvmOperation, waitForCvmReady } =
-	await import("./cvms");
+const {
+	CVM_POLL_INTERVAL_MS,
+	waitForCvmCreated,
+	waitForCvmOperation,
+	waitForCvmReady,
+} = await import("./cvms");
 const { getClient } = await import("@/src/lib/client");
 
 const CVM_ID = "0123456789abcdef0123456789abcdef";
@@ -83,7 +89,25 @@ afterAll(() => {
 	server.stop(true);
 });
 
+// The poll loop runs for real against the server; only the pause between
+// polls is shortened. Deadlines and every other timer keep their real length.
+const nativeSetTimeout = globalThis.setTimeout;
+let shortPollInterval: ReturnType<typeof spyOn> | undefined;
+beforeEach(() => {
+	shortPollInterval = spyOn(globalThis, "setTimeout").mockImplementation(((
+		fn,
+		delay,
+		...args
+	) =>
+		nativeSetTimeout(
+			fn,
+			delay === CVM_POLL_INTERVAL_MS ? 1 : delay,
+			...args,
+		)) as typeof setTimeout);
+});
+
 afterEach(() => {
+	shortPollInterval?.mockRestore();
 	statuses = [];
 	responses = [];
 	reads = 0;

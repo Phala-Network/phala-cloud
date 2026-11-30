@@ -336,7 +336,11 @@ afterEach(() => {
 	rpcCalls = [];
 });
 
-async function deploy(input: Record<string, unknown>, argv: string[] = []) {
+async function deploy(
+	input: Record<string, unknown>,
+	argv: string[] = [],
+	timeoutSeconds = 1,
+) {
 	let failure: unknown;
 	const context = {
 		env: {
@@ -347,7 +351,7 @@ async function deploy(input: Record<string, unknown>, argv: string[] = []) {
 		},
 		rawFlags: parseCommandArguments(argv, deployCommandMeta.options).flags,
 		projectConfig: {},
-		globalOptions: { timeout: 1 },
+		globalOptions: { timeout: timeoutSeconds },
 		cvmId: undefined,
 		stdout: {
 			write: (chunk: string) => {
@@ -937,7 +941,8 @@ describe("phala deploy on-chain create finality", () => {
 	test("a lost create response reports the recovery block but does not claim rejection or safe retry", async () => {
 		configureProvision();
 		respondCommit = () => new Response(new ReadableStream());
-		const { exitCode, failure } = await deploy(input());
+		// The commit response never arrives; a short request timeout ends it.
+		const { exitCode, failure } = await deploy(input(), [], 0.2);
 		expect(exitCode).toBe(1);
 		const message = expectRecovery(failure);
 		expect(message).toContain(

@@ -5,11 +5,19 @@
  * This catches breaking changes like removed or renamed commands.
  */
 
-import { describe, test, expect } from "bun:test";
-import { commandExists, getHelpText } from "./helpers/command-runner";
+import { describe, test, expect, setDefaultTimeout } from "bun:test";
+import {
+	commandExists,
+	getHelpText,
+	prefetchHelpTexts,
+} from "./helpers/command-runner";
 import { getAllCommands, v1_0_40_interface } from "./helpers/v1-0-40-baseline";
 
-describe("CLI Interface Compatibility - Command Existence (v1.0.40 baseline)", () => {
+// Tests run concurrently and queue for CLI process slots, so a test's clock
+// includes the wait; leave room for a small CI runner.
+setDefaultTimeout(30_000);
+
+describe.concurrent("CLI Interface Compatibility - Command Existence (v1.0.40 baseline)", () => {
 	const commandGroups = [
 		{ name: "top-level commands", commands: v1_0_40_interface.commands },
 		{ name: "auth subcommands", commands: v1_0_40_interface.authCommands },
@@ -27,6 +35,7 @@ describe("CLI Interface Compatibility - Command Existence (v1.0.40 baseline)", (
 		test(
 			`all v1.0.40 ${name} exist`,
 			async () => {
+				await prefetchHelpTexts(Object.values(commands).map((cmd) => cmd.name));
 				for (const cmd of Object.values(commands)) {
 					expect(await commandExists(cmd.name)).toBe(true);
 				}
@@ -46,6 +55,9 @@ describe("CLI Interface Compatibility - Command Existence (v1.0.40 baseline)", (
 				{ command: "config ls", original: "config list" },
 			];
 
+			await prefetchHelpTexts(
+				aliases.flatMap(({ command, original }) => [command, original]),
+			);
 			for (const { command, original } of aliases) {
 				const aliasHelp = await getHelpText(command);
 				const originalHelp = await getHelpText(original);
@@ -61,6 +73,7 @@ describe("CLI Interface Compatibility - Command Existence (v1.0.40 baseline)", (
 	test("all commands respond to --help", async () => {
 		const allCommands = getAllCommands();
 
+		await prefetchHelpTexts(allCommands);
 		for (const cmd of allCommands) {
 			const helpText = await getHelpText(cmd);
 

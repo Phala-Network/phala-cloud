@@ -4,7 +4,8 @@ import { type CliApiClient, getClient } from "@/src/lib/client";
 import { logger } from "./logger";
 import { getRateLimitRetryDelayMs, sleepWithinDeadline } from "./rate-limit";
 
-const CHECK_INTERVAL_MS = 2000;
+/** Pause between status polls while waiting on a CVM or one of its operations. */
+export const CVM_POLL_INTERVAL_MS = 2000;
 
 /** A wait that can no longer succeed; unlike a failed poll, it is not retried. */
 class CvmWaitError extends Error {}
@@ -39,7 +40,7 @@ export async function waitForCvmReady(
 
 	// Poll at least once, even when the caller has no budget left.
 	do {
-		let nextDelayMs = CHECK_INTERVAL_MS;
+		let nextDelayMs = CVM_POLL_INTERVAL_MS;
 		try {
 			const result = await safeGetCvmInfo(client, { id: cvmId });
 
@@ -121,7 +122,7 @@ export async function waitForCvmOperation(
 	const deadline = Date.now() + Math.max(0, timeoutMs);
 	let rateLimitAttempt = 0;
 	do {
-		let nextDelayMs = CHECK_INTERVAL_MS;
+		let nextDelayMs = CVM_POLL_INTERVAL_MS;
 		try {
 			const remainingMs = Math.max(1, deadline - Date.now());
 			const { items } = await client.get<{

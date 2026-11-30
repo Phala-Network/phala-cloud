@@ -6,6 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RequestScopes } from "@/src/test-utils/request-scopes";
 import { envsUpdateCommandSchema } from "./command";
 
 const CVM_ID = "cvm-example";
@@ -18,11 +19,14 @@ const NO_CHANGE = {
 	allowed_envs_changed: false,
 };
 const dir = mkdtempSync(join(tmpdir(), "phala-env-update-"));
-const requests: string[] = [];
+// Each test records into its own log, so the tests can run concurrently.
+const scopes = new RequestScopes<string[]>();
 const server = Bun.serve({
 	port: 0,
 	fetch(request) {
-		const key = `${request.method} ${new URL(request.url).pathname}`;
+		const url = new URL(request.url);
+		const requests = scopes.take(url);
+		const key = `${request.method} ${url.pathname}`;
 		requests.push(key);
 		if (key === `GET ${CVM_PATH}`) {
 			return Response.json({
@@ -45,10 +49,11 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test.each([false, true])(
+test.concurrent.each([false, true])(
 	"reports an unchanged environment without tracking or resubmitting (JSON: %s)",
 	async (json) => {
-		requests.length = 0;
+		const requests: string[] = [];
+		const prefix = scopes.add(requests);
 		const child = Bun.spawn(
 			[
 				process.execPath,
@@ -65,7 +70,8 @@ test.each([false, true])(
 				env: {
 					...process.env,
 					PHALA_CLOUD_API_KEY: "test-key",
-					PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}/api/v1`,
+					PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}${prefix}/api/v1`,
+					PHALA_CLOUD_REQUESTS_PER_MINUTE: "60000",
 					PHALA_DISABLE_UPDATE_CHECK: "1",
 					PHALA_CLOUD_DIR: dir,
 				},

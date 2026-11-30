@@ -1,13 +1,20 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RequestScopes } from "@/src/test-utils/request-scopes";
 
-const requests: Array<{ path: string; query: string; version: string | null }> =
-	[];
+type Recorded = { path: string; query: string; version: string | null };
+// Each test records into its own log, so the tests can run concurrently.
+const scopes = new RequestScopes<Recorded[]>();
+const dir = mkdtempSync(join(tmpdir(), "phala-cvm-detail-"));
 let server: ReturnType<typeof Bun.serve>;
 beforeAll(() => {
 	server = Bun.serve({
 		port: 0,
 		fetch(request) {
 			const url = new URL(request.url);
+			const requests = scopes.take(url);
 			requests.push({
 				path: url.pathname,
 				query: url.search,
@@ -44,15 +51,32 @@ beforeAll(() => {
 		},
 	});
 });
-afterAll(() => server.stop(true));
+afterAll(() => {
+	server.stop(true);
+	rmSync(dir, { recursive: true, force: true });
+});
 
-async function run(...args: string[]) {
+/** A fresh request log and a CLI runner whose API calls land in it. */
+function scope() {
+	const requests: Recorded[] = [];
+	const prefix = scopes.add(requests);
+	const cloudDir = mkdtempSync(join(dir, "scope-"));
+	return {
+		requests,
+		run: (...args: string[]) => run(prefix, cloudDir, ...args),
+	};
+}
+
+async function run(prefix: string, cloudDir: string, ...args: string[]) {
 	const proc = Bun.spawn(["bun", "src/index.ts", ...args], {
 		cwd: process.cwd(),
 		env: {
 			...process.env,
 			PHALA_CLOUD_API_KEY: "test-key",
-			PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}/api/v1`,
+			PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}${prefix}/api/v1`,
+			PHALA_CLOUD_REQUESTS_PER_MINUTE: "60000",
+			PHALA_CLOUD_DIR: cloudDir,
+			PHALA_DISABLE_UPDATE_CHECK: "1",
 		},
 		stdout: "pipe",
 		stderr: "pipe",
@@ -66,8 +90,8 @@ async function run(...args: string[]) {
 }
 
 describe("CVM detail HTTP requests", () => {
-	test("default version and explicit compose opt-in", async () => {
-		requests.length = 0;
+	test.concurrent("default version and explicit compose opt-in", async () => {
+		const { requests, run } = scope();
 		const old = await run(
 			"cvms",
 			"get",
@@ -107,7 +131,8 @@ describe("CVM detail HTTP requests", () => {
 		});
 		expect(requests).toHaveLength(3);
 	});
-	test("text output displays requested compose objects and strings", async () => {
+	test.concurrent("text output displays requested compose objects and strings", async () => {
+		const { run } = scope();
 		for (const id of ["my-app", "string-compose"]) {
 			const result = await run(
 				"cvms",
@@ -122,8 +147,8 @@ describe("CVM detail HTTP requests", () => {
 			expect(result.stdout).toContain("example/image:latest");
 		}
 	});
-	test("gpu-status makes a separate request and reports CPU 404", async () => {
-		requests.length = 0;
+	test.concurrent("gpu-status makes a separate request and reports CPU 404", async () => {
+		const { requests, run } = scope();
 		const gpu = await run("cvms", "gpu-status", "my-app", "--json");
 		expect(gpu.exit).toBe(0);
 		expect(JSON.parse(gpu.stdout).observed).toEqual([
