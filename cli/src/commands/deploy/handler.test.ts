@@ -290,15 +290,32 @@ volumes:
 		}, true);
 	});
 
-	test("reads the local key when the compose carries no dev box", async () => {
+	test("never reads a local key when the compose carries no dev box", async () => {
 		const channel = resolveSshKeyChannel(
 			undefined,
 			"services:\n  app:\n    image: nginx\n",
 		);
 		expect(channel).toBe("none");
 		await withTempHome(async () => {
-			expect(await readSshPubkey({}, channel)).toBe(sshPubkey);
+			expect(await readSshPubkey({}, channel)).toBeUndefined();
+			expect(
+				await readSshPubkey({ image: "dstack-0.6.3" }, channel),
+			).toBeUndefined();
 		}, true);
+	});
+
+	test("injects an explicit --ssh-pubkey on a production image", async () => {
+		await withTempHome(async (homeDir) => {
+			const keyPath = path.join(homeDir, "explicit.pub");
+			await fs.outputFile(keyPath, `${sshPubkey}\n`);
+
+			expect(
+				await readSshPubkey(
+					{ image: "dstack-0.6.3", sshPubkey: keyPath },
+					"none",
+				),
+			).toBe(sshPubkey);
+		}, false);
 	});
 
 	test("takes the dev-box channel from the flag even when the compose is opaque", () => {
@@ -313,24 +330,6 @@ volumes:
 });
 
 describe("deploy --no-pre-launch-script", () => {
-	const sshPubkey = "ssh-rsa test-public-key";
-	test.each([
-		{ options: { noPreLaunchScript: true }, expected: undefined },
-		{ options: {}, expected: sshPubkey },
-	])("implicit SSH key: %j", async ({ options, expected }) => {
-		const tempDir = await fs.mkdtemp(path.join(import.meta.dir, ".ssh-key-"));
-		const homedir = spyOn(os, "homedir").mockReturnValue(tempDir);
-		const info = spyOn(logger, "info").mockImplementation(() => {});
-		try {
-			await fs.outputFile(path.join(tempDir, ".ssh", "id_rsa.pub"), sshPubkey);
-			expect(await readSshPubkey(options)).toBe(expected);
-		} finally {
-			homedir.mockRestore();
-			info.mockRestore();
-			await fs.remove(tempDir);
-		}
-	});
-
 	test("parses the flag as a boolean option", () => {
 		const parsedArguments = parseCommandArguments(
 			["--no-pre-launch-script"],

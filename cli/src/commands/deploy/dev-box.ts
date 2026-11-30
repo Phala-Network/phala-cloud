@@ -179,6 +179,19 @@ function isDevImage(entry: OsImageCatalogEntry): boolean {
 }
 
 /**
+ * Whether an `--image` value names a dev OS image (dstack 0.5 and older, sshd
+ * built in). Such a deployment is a dev OS deployment whether or not `--dev`
+ * was passed. An image the catalog does not know is not one.
+ */
+export function namesDevOsImage(
+	catalog: readonly OsImageCatalogEntry[],
+	identifier: string,
+): boolean {
+	const image = findOsImage(catalog, identifier);
+	return image !== undefined && isDevImage(image);
+}
+
+/**
  * Find the catalog entry an `--image` value names. The backend identifies an
  * image by slug, and accepts a name or an image hash when resolving an
  * existing CVM, so all three forms are tried here.
