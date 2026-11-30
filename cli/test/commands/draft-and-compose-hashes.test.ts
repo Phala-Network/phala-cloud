@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,10 @@ import { privateKeyToAccount } from "viem/accounts";
 import { anvil, base } from "viem/chains";
 import { processSlot } from "@/src/test-utils/process-slot";
 import { RequestScopes } from "@/src/test-utils/request-scopes";
+
+// Concurrent tests spend part of their timeout waiting for a subprocess slot.
+// Give the queue room on small runners while keeping each subprocess bounded.
+setDefaultTimeout(30_000);
 
 const CVM = "example-cvm";
 const APP_ID = "a".repeat(40);
@@ -105,6 +109,7 @@ async function run(api: FakeApi, ...args: string[]) {
 	using _slot = await processSlot();
 	const child = Bun.spawn([process.execPath, "cli/src/index.ts", ...args], {
 		...spawnOptions(api),
+		timeout: 5_000,
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
