@@ -36,13 +36,16 @@ export default defineConfig({
 	platform: "node",
 	bundle: true,
 	splitting: false,
-	noExternal: ["@phala/cloud"],
-	// @phala/dstack-sdk is bundled via @phala/cloud and imports
-	// @noble/curves subpaths without the .js suffix required by v2's export
-	// map. Keep the noble packages external so the bundler leaves those
-	// imports as-is and the runtime resolves @noble/curves@1, whose nested
-	// copy is installed for @phala/dstack-sdk.
-	external: ["@noble/curves", "@noble/hashes"],
+	// Bundle the SDK, viem and the @noble packages.
+	// - viem: loading it at runtime pulls in its whole module graph, every
+	//   chain definition included, on each invocation; bundled, only the code
+	//   the CLI reaches is kept.
+	// - @noble: viem and @phala/dstack-sdk (bundled via @phala/cloud) import
+	//   @noble/curves@1 subpaths that v2's export map rejects. Bundling
+	//   resolves each importer's own copy at build time, so the published
+	//   package does not depend on which noble major an install hoists next
+	//   to dist/.
+	noExternal: ["@phala/cloud", /^viem(\/|$)/, /^@noble\//],
 	esbuildOptions(options) {
 		options.banner = {
 			js: "import { createRequire } from 'module';const require = createRequire(import.meta.url);",
