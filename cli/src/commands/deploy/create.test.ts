@@ -1246,6 +1246,101 @@ describe("phala deploy (create)", () => {
 		expect("ssh_key_ids" in body).toBe(false);
 	});
 
+	describe("local SSH keys", () => {
+		let homedir: ReturnType<typeof spyOn>;
+
+		// A fake home with a default key, which deploy must only pick up for a
+		// dev OS image. `devOs` stays unset, as with no SSH flag.
+		beforeEach(async () => {
+			const home = path.join(tmpDir, "home");
+			await fs.outputFile(
+				path.join(home, ".ssh", "id_ed25519.pub"),
+				"ssh-ed25519 AAAA local@example\n",
+			);
+			homedir = spyOn(os, "homedir").mockReturnValue(home);
+		});
+		afterEach(() => {
+			homedir.mockRestore();
+		});
+
+		const allowedEnvs = () => {
+			const body = prepareRequest().body as Record<string, unknown>;
+			return (body.compose_file as Record<string, unknown>).allowed_envs;
+		};
+
+		test("a production image without SSH flags gets no DSTACK_AUTHORIZED_KEYS", async () => {
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				devOs: undefined,
+				image: "dstack-0.6.3",
+				env: ["SETTINGS=some-value"],
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(allowedEnvs()).toEqual(["SETTINGS"]);
+		});
+
+		test("--ssh-pubkey adds the named key", async () => {
+			const pubkeyPath = path.join(tmpDir, "explicit.pub");
+			await fs.writeFile(pubkeyPath, "ssh-ed25519 BBBB explicit@example\n");
+
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				devOs: undefined,
+				image: "dstack-0.6.3",
+				env: ["SETTINGS=some-value"],
+				sshPubkey: pubkeyPath,
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(allowedEnvs()).toEqual(["SETTINGS", "DSTACK_AUTHORIZED_KEYS"]);
+		});
+
+		test.each([
+			[{ devOs: true, image: "dstack-0.5.7" }, "--dev on the release"],
+			[{ devOs: undefined, image: "dstack-dev-0.5.7" }, "--image naming it"],
+		])("a dev OS image uses the local key: %p (%s)", async (flags) => {
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				...flags,
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(prepareRequest().body?.image).toBe("dstack-dev-0.5.7");
+			expect(allowedEnvs()).toEqual(["DSTACK_AUTHORIZED_KEYS"]);
+			expect(recallDevOsMode(CREATED_CVM.vm_uuid)).toBe("dev-image");
+		});
+
+		test("--no-dev-os refuses a dev OS image before provisioning", async () => {
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				devOs: false,
+				image: "dstack-dev-0.5.7",
+			});
+
+			expect(exitCode).toBe(1);
+			expect((failure as Error).message).toContain(
+				'--no-dev-os cannot be used with the dev OS image "dstack-dev-0.5.7"',
+			);
+			expect(requests.some((request) => request.method === "POST")).toBe(false);
+		});
+
+		test("a dstack 0.6 dev box leaves the local key out", async () => {
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				devOs: true,
+				image: "dstack-0.6.0",
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(allowedEnvs()).toEqual([]);
+		});
+	});
+
 	test("records the dev OS choice so a later update keeps the dev box", async () => {
 		const pubkeyPath = path.join(tmpDir, "id_ed25519.pub");
 		await fs.writeFile(pubkeyPath, "ssh-ed25519 AAAA test@example\n");

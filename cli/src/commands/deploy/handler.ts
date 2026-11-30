@@ -88,6 +88,7 @@ import {
 	type OsImageCatalogEntry,
 	composeHasDevBoxMarkers,
 	injectDevBoxService,
+	namesDevOsImage,
 	resolveDevOsPlan,
 } from "./dev-box";
 import {
@@ -503,7 +504,8 @@ type DevOsStateChange =
 /**
  * Where a dev box decision came from.
  *
- * `flag` is an explicit `--dev` and is always authored strictly. `carried`
+ * `flag` is an explicit request — `--dev`, or a create whose `--image` names a
+ * dev OS image — and is always authored strictly. `carried`
  * means the CVM already had the dev box according to its record or its deployed
  * compose: the payload keeps whatever it already carries, because the user did
  * not ask for a second box this time.
@@ -643,10 +645,29 @@ async function resolveDevOsTarget(
 	options: Options,
 	target: UpdateTarget | undefined,
 ): Promise<DevOsResolution> {
+	// A create that names a dev OS image is a dev OS deployment, flag or not:
+	// the image decides, as the compose decides for a dev box.
+	const createsDevOsImage =
+		!target &&
+		options.image !== undefined &&
+		options.devOs !== true &&
+		namesDevOsImage(await listOsImageCatalog(client), options.image);
 	if (options.devOs === false) {
+		if (createsDevOsImage) {
+			throw new Error(
+				`--no-dev-os cannot be used with the dev OS image "${options.image}": it ships sshd. Deploy a production image, or drop --no-dev-os.`,
+			);
+		}
 		return target ? { stateChange: { kind: "forget" } } : {};
 	}
 	if (options.devOs === undefined) {
+		if (createsDevOsImage) {
+			return {
+				plan: { mode: "dev-image", image: options.image },
+				stateChange: { kind: "remember", mode: "dev-image" },
+				origin: "flag",
+			};
+		}
 		if (!target) return {};
 		const recorded = recallDevOsMode(target.vmUuid);
 		if (recorded !== undefined) {
@@ -938,13 +959,17 @@ export function resolveSshKeyChannel(
 /**
  * Read the SSH public key that goes into `DSTACK_AUTHORIZED_KEYS`.
  *
- * - `none`: `--no-dev-os`, or no dev release in play; a local key is used
- *   unless `--no-pre-launch-script` asks for none
- * - `dev-image`: a dev OS image (dstack 0.5 and older) with sshd built in; a
- *   key is required and only the env var can carry it
- * - `dev-box`: the compose ships the dev box, which reads keys from
- *   `user_config`; only an explicit `--ssh-pubkey` is injected into the env,
- *   see below for why
+ * The variable is sealed into the encrypted env and its name into the measured
+ * `allowed_envs`, so a key only goes there when the deployment asks for one:
+ * an explicit `--ssh-pubkey`, or a dev OS image (dstack 0.5 and older), which
+ * has sshd built in and no other key channel; there a default key under
+ * `~/.ssh` is used when no path is given, and one is required. `--no-dev-os`
+ * turns the variable off altogether.
+ *
+ * Every other deployment gets no key. Account keys reach the CVM through
+ * `user_config.ssh_authorized_keys`, which provision fills with every account
+ * key when the request carries no ssh_key_ids; a key read from disk would be
+ * frozen into the env at deploy time and survive revoking it in the account.
  *
  * @param channel - where this deployment's SSH keys come from, as decided by
  * the final compose rather than the flag
@@ -966,22 +991,7 @@ export const readSshPubkey = async (
 		return undefined;
 	}
 
-	// The dev box merges two key channels, and the managed one —
-	// `user_config.ssh_authorized_keys`, which provision fills with every
-	// account key when the request carries no ssh_key_ids — is the one that
-	// follows the platform key management. A key read from disk would only land
-	// in the container environment, where it is frozen at deploy time and
-	// survives revoking the key in the account. So never pick up a local key
-	// here; the user has to name one explicitly.
-	if (channel === "dev-box" && !options.sshPubkey) {
-		return undefined;
-	}
-
-	if (
-		options.noPreLaunchScript &&
-		options.devOs !== true &&
-		!options.sshPubkey
-	) {
+	if (!options.sshPubkey && channel !== "dev-image") {
 		return undefined;
 	}
 
@@ -1002,28 +1012,22 @@ export const readSshPubkey = async (
 			}
 		}
 
-		// If still no key found
 		if (!sshPubkeyPath) {
-			// A dev OS image (dstack 0.5 and older) can only take keys from here.
-			if (channel === "dev-image") {
-				throw new Error(
-					dedent(`
-						SSH public key is required for a dev OS image but not found.
+			throw new Error(
+				dedent(`
+					SSH public key is required for a dev OS image but not found.
 
-						Searched for:
-						  - ~/.ssh/id_rsa.pub
-						  - ~/.ssh/id_ed25519.pub
-						  - ~/.ssh/id_ecdsa.pub
-						  - ~/.ssh/id_dsa.pub
+					Searched for:
+					  - ~/.ssh/id_rsa.pub
+					  - ~/.ssh/id_ed25519.pub
+					  - ~/.ssh/id_ecdsa.pub
+					  - ~/.ssh/id_dsa.pub
 
-						Please either:
-						  1. Create an SSH key pair: ssh-keygen -t rsa
-						  2. Specify a different key file: --ssh-pubkey <path>
-					`),
-				);
-			}
-			// For default case (no flags), just skip if no key found
-			return undefined;
+					Please either:
+					  1. Create an SSH key pair: ssh-keygen -t rsa
+					  2. Specify a different key file: --ssh-pubkey <path>
+				`),
+			);
 		}
 	} else {
 		// Expand ~ to home directory
