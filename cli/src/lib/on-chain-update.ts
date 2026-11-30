@@ -25,6 +25,7 @@ export type OnChainPhase2 = (
 
 export type OnChainUpdateOptions = {
 	prepareOnly: boolean;
+	prepareWarning?: string;
 	privateKey?: string;
 	rpcUrl?: string;
 	composeHash?: string;
@@ -85,6 +86,7 @@ export async function runTwoPhaseComposeUpdate(args: {
 			result,
 			appId,
 			json: options.json !== false,
+			warning: options.prepareWarning,
 			followUpLines,
 			stdout,
 		});
@@ -226,10 +228,11 @@ function printPreparedUpdate(args: {
 	result: Extract<PatchCvmResult, { requiresOnChainHash: true }>;
 	appId: string;
 	json: boolean;
+	warning?: string;
 	followUpLines: (composeHashHex: string, commitToken?: string) => string[];
 	stdout: NodeJS.WriteStream;
 }): void {
-	const { result, appId, json, followUpLines, stdout } = args;
+	const { result, appId, json, warning, followUpLines, stdout } = args;
 	const chainId = result.kmsInfo?.chain_id;
 	const chain = result.kmsInfo?.chain as
 		| { name?: string; blockExplorers?: { default?: { url?: string } } }
@@ -246,6 +249,7 @@ function printPreparedUpdate(args: {
 	const output = {
 		success: true,
 		prepare_only: true,
+		warning,
 		compose_hash: composeHashHex,
 		app_id: appId,
 		device_id: result.deviceId,
