@@ -32,9 +32,9 @@ type ReplicaVM struct {
 	VCPU       int     `json:"vcpu"`
 	Memory     int     `json:"memory"`
 	DiskSize   int     `json:"disk_size"`
-	// ManifestVer keeps the backend value verbatim: a JSON number (2) for
+	// ManifestVersion keeps the backend value verbatim: a JSON number (2) for
 	// legacy composes, a JSON string ("3") for dstack 0.6.0+ composes.
-	ManifestVer        json.RawMessage        `json:"manifest_version,omitempty"`
+	ManifestVersion    json.RawMessage        `json:"manifest_version,omitempty"`
 	Version            *string                `json:"version,omitempty"`
 	Runner             *string                `json:"runner,omitempty"`
 	DockerComposeFile  *string                `json:"docker_compose_file,omitempty"`
@@ -58,9 +58,9 @@ type ReplicaVMV20260121 struct {
 	VCPU       int     `json:"vcpu"`
 	Memory     int     `json:"memory"`
 	DiskSize   int     `json:"disk_size"`
-	// ManifestVer keeps the backend value verbatim: a JSON number (2) for
+	// ManifestVersion keeps the backend value verbatim: a JSON number (2) for
 	// legacy composes, a JSON string ("3") for dstack 0.6.0+ composes.
-	ManifestVer        json.RawMessage        `json:"manifest_version,omitempty"`
+	ManifestVersion    json.RawMessage        `json:"manifest_version,omitempty"`
 	Version            *string                `json:"version,omitempty"`
 	Runner             *string                `json:"runner,omitempty"`
 	DockerComposeFile  *string                `json:"docker_compose_file,omitempty"`

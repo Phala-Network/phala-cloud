@@ -387,8 +387,8 @@ func TestReplicaVMManifestVersionAcceptsNumberAndString(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.payload), &vm); err != nil {
 				t.Fatalf("unmarshal ReplicaVM: %v", err)
 			}
-			if string(vm.ManifestVer) != tc.want {
-				t.Fatalf("ReplicaVM.ManifestVer = %s, want %s", vm.ManifestVer, tc.want)
+			if string(vm.ManifestVersion) != tc.want {
+				t.Fatalf("ReplicaVM.ManifestVersion = %s, want %s", vm.ManifestVersion, tc.want)
 			}
 
 			legacyPayload := strings.Replace(tc.payload, `"id":"vm-1"`, `"id":1`, 1)
@@ -396,8 +396,8 @@ func TestReplicaVMManifestVersionAcceptsNumberAndString(t *testing.T) {
 			if err := json.Unmarshal([]byte(legacyPayload), &vmLegacy); err != nil {
 				t.Fatalf("unmarshal ReplicaVMV20260121: %v", err)
 			}
-			if string(vmLegacy.ManifestVer) != tc.want {
-				t.Fatalf("ReplicaVMV20260121.ManifestVer = %s, want %s", vmLegacy.ManifestVer, tc.want)
+			if string(vmLegacy.ManifestVersion) != tc.want {
+				t.Fatalf("ReplicaVMV20260121.ManifestVersion = %s, want %s", vmLegacy.ManifestVersion, tc.want)
 			}
 		})
 	}
