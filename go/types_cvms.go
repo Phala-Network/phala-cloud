@@ -769,13 +769,19 @@ const (
 )
 
 // ComposeRequirementsPatch is the requirements part of a ComposePatch; it
-// merges per key. gpu_policy is not patchable: the stored value is kept.
+// merges per key. GPUPolicy is the one exception: PatchValue replaces the
+// stored policy as a whole (it is measured exactly as sent) and PatchNull
+// resets it to the default policy. The server rejects an empty policy (use
+// PatchNull), a null or empty rego, and a policy on a CVM without a GPU
+// instance type.
 type ComposeRequirementsPatch struct {
 	// EphemeralDataDisk formats the data disk on every boot (OS 0.6.3+).
 	// Turning it on requires ConfirmDataWipe.
-	EphemeralDataDisk Patch[bool]   `json:"ephemeral_data_disk,omitzero"`
-	HealthCheck       Patch[bool]   `json:"health_check,omitzero"`
-	HealthStatusFile  Patch[string] `json:"health_status_file,omitzero"`
+	EphemeralDataDisk Patch[bool] `json:"ephemeral_data_disk,omitzero"`
+	// GPUPolicy needs a GPU instance type.
+	GPUPolicy        Patch[ComposeGPUPolicy] `json:"gpu_policy,omitzero"`
+	HealthCheck      Patch[bool]             `json:"health_check,omitzero"`
+	HealthStatusFile Patch[string]           `json:"health_status_file,omitzero"`
 	// LaunchTokenHash must be the hash of the app's launch token (see
 	// SetAppLaunchToken).
 	LaunchTokenHash      Patch[string]   `json:"launch_token_hash,omitzero"`
@@ -786,7 +792,8 @@ type ComposeRequirementsPatch struct {
 // ComposePatch is a JSON Merge Patch of a CVM's app compose, sent as
 // PatchCVMRequest.Compose. Only keys set with PatchValue or PatchNull are
 // sent, so an explicit default and an unset key stay distinct (they hash
-// differently).
+// differently). Requirements set to PatchNull removes every requirements key,
+// GPUPolicy included.
 type ComposePatch struct {
 	// BashScript replaces the script of a bash-runner app. Null is rejected
 	// for a bash app.
