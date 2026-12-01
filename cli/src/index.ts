@@ -59,6 +59,7 @@ import { whoamiCommand } from "./commands/whoami";
 import { allowDevicesCommands } from "./commands/allow-devices";
 import { keccak256sumCommand } from "./commands/keccak256sum";
 import { annotationsCommand } from "./commands/annotations";
+import { gpuPolicyCommands } from "./commands/gpu-policy";
 import { detectRuntimeFromProcess } from "./core/package-manager";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -147,6 +148,11 @@ for (const subgroup of cvmsCommands.subgroups ?? []) {
 	for (const command of subgroup.commands) {
 		registry.registerCommand(command);
 	}
+}
+
+registry.registerGroup(gpuPolicyCommands.group);
+for (const command of gpuPolicyCommands.commands) {
+	registry.registerCommand(command);
 }
 
 registry.registerGroup(appsLaunchTokenCommands.group);
