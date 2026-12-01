@@ -35,7 +35,7 @@ CVM stays stopped.
 Rescue a CVM whose GPUs fail to start:
   phala gpu-policy set attestation-off --cvm-id <id> --yes && phala cvms start <id>`,
 		category: "manage",
-		stability: "unstable",
+		stability: "stable",
 	},
 };
 
@@ -51,7 +51,7 @@ export const showMeta: CommandMeta = {
 	name: "show",
 	description:
 		"Show the GPU policy, the configuration it maps to, GPU modes, and staged changes",
-	stability: "unstable",
+	stability: "stable",
 	options: [...targeting, jsonOption],
 	examples: [
 		{
@@ -108,7 +108,7 @@ export const setMeta: CommandMeta = {
 	name: "set",
 	description:
 		"Replace the GPU policy with a preset (attestation-off, devtools) or a JSON object",
-	stability: "unstable",
+	stability: "stable",
 	arguments: [
 		{
 			name: "preset",
@@ -162,7 +162,7 @@ export type GpuPolicySetInput = z.output<typeof setSchema>;
 export const resetMeta: CommandMeta = {
 	name: "reset",
 	description: "Remove the GPU policy and return to the default policy",
-	stability: "unstable",
+	stability: "stable",
 	options: writeOptions,
 	examples: [
 		{
