@@ -337,7 +337,7 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "prepare-only",
 			description:
-				"Prepare an update for multisig approval. Returns the compose hash and generates a commit token when registration is needed.",
+				"Check an update without applying it. Returns the compose hash and generates a commit token only when on-chain registration is needed.",
 			type: "boolean",
 			target: "prepareOnly",
 			group: "advanced",

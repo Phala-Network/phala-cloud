@@ -47,7 +47,6 @@ import {
 	type DeployAppAuth,
 	DeployAppAuthSchema,
 	type EnvVar,
-	LooseAppComposeSchema,
 	MAX_COMPOSE_PAYLOAD_BYTES,
 	type MrConfigV3Input,
 	type PatchCvmRequest,
@@ -66,14 +65,12 @@ import {
 	safeConfirmCvmPatch,
 	safeDeployAppAuth,
 	safeGetAvailableNodes,
-	safeGetCvmComposeFile,
 	safeGetCvmInfo,
 	safeGetCvmList,
 	safeGetOsImages,
 	safeListSshKeys,
 	safePatchCvm,
 	safeProvisionCvm,
-	safeProvisionCvmComposeFileUpdate,
 	safeUpdateCvmVisibility,
 } from "@phala/cloud";
 import dedent from "dedent";
@@ -1762,119 +1759,17 @@ async function applyListedAfterUpdate(
 	);
 }
 
-async function provisionUpdateForPreparation(
-	client: CliApiClient,
-	target: UpdateTarget,
-	patch: PatchCvmRequest,
-) {
-	const cvm = readMapping(target.cvm);
-	const currentImage = readMapping(cvm?.os)?.name ?? cvm?.base_image;
-	// The compose provision endpoint uses the current OS and does not accept named
-	// init-script changes. Both can affect the hash the unified update computes.
-	if (
-		(patch.image !== undefined && patch.image !== currentImage) ||
-		patch.init_scripts !== undefined
-	) {
-		return undefined;
-	}
-
-	const id = target.vmUuid;
-	const current = await safeGetCvmComposeFile(
-		client,
-		{ id },
-		{ schema: LooseAppComposeSchema },
-	);
-	if (!current.success) throw current.error;
-
-	// The provision endpoint fills the platform default pre-launch script when
-	// the request omits it, while the PATCH merge keeps the current compose's
-	// (possibly absent) value. The server also strips caller init scripts but
-	// inherits the runtime ones, which are stored as full script contents this
-	// client cannot tell apart. Either way the provision hash can differ from
-	// the hash the PATCH computes, so the preview would not be trustworthy.
-	const currentInitScript = current.data.init_script;
-	const hasInitScripts = Array.isArray(currentInitScript)
-		? currentInitScript.length > 0
-		: Boolean(currentInitScript);
-	if (
-		(patch.pre_launch_script === undefined &&
-			!current.data.pre_launch_script) ||
-		hasInitScripts
-	) {
-		return undefined;
-	}
-
-	const {
-		docker_compose_file,
-		pre_launch_script,
-		allowed_envs,
-		public_logs,
-		public_sysinfo,
-		public_tcbinfo,
-		compose,
-	} = patch;
-	const { requirements, ...composeFields } = compose ?? {};
-	const appCompose = {
-		...current.data,
-		...composeFields,
-		...(docker_compose_file !== undefined && { docker_compose_file }),
-		...(pre_launch_script !== undefined && { pre_launch_script }),
-		...(allowed_envs !== undefined && { allowed_envs }),
-		...(public_logs !== undefined && { public_logs }),
-		...(public_sysinfo !== undefined && { public_sysinfo }),
-		...(public_tcbinfo !== undefined && { public_tcbinfo }),
-	};
-	if (requirements) {
-		// Mirror the backend RFC 7396 merge exactly: a null removes any key, and
-		// a nested patch that empties `requirements` removes the whole object
-		// unless the stored requirements was already exactly {}.
-		const storedRequirements = current.data.requirements;
-		const mergedRequirements: Record<string, unknown> = {
-			...(storedRequirements ?? {}),
-			...requirements,
-		};
-		for (const key of Object.keys(mergedRequirements)) {
-			if (mergedRequirements[key] === null) delete mergedRequirements[key];
-		}
-		const storedWasEmptyObject =
-			typeof storedRequirements === "object" &&
-			storedRequirements !== null &&
-			Object.keys(storedRequirements).length === 0;
-		if (Object.keys(mergedRequirements).length === 0 && !storedWasEmptyObject) {
-			delete appCompose.requirements;
-		} else {
-			// The zod-inferred requirements type cannot express every merged shape.
-			appCompose.requirements =
-				mergedRequirements as typeof appCompose.requirements;
-		}
-	}
-
-	const provision = await safeProvisionCvmComposeFileUpdate(client, {
-		id,
-		app_compose: appCompose,
-		// The endpoint keeps the current allowed_envs unless told otherwise,
-		// while the PATCH merge sets the sent list. Without this an env-only
-		// update is misreported as unchanged and the user is wrongly told no
-		// registration is needed.
-		update_env_vars: allowed_envs !== undefined,
-		confirm_data_wipe: patch.confirm_data_wipe,
-	});
-	if (!provision.success) throw provision.error;
-
-	const composeHash = asHex(provision.data.compose_hash);
-	const currentHash = cvm?.compose_hash;
-	const unchanged =
-		provision.data.compose_unchanged ||
-		(typeof currentHash === "string" &&
-			asHex(currentHash).toLowerCase() === composeHash.toLowerCase());
-	const chainId =
-		provision.data.kms_info?.chain_id ?? readMapping(cvm?.kms_info)?.chain_id;
-	return {
-		composeHash,
-		unchanged,
-		registered: provision.data.compose_hash_registered,
-		onChain: typeof chainId === "number" && chainId > 0,
-	};
+/** Why a prepared update needs no commit token, and what to do next. */
+function describePreparedUpdate(prepared: {
+	composeHashChanged: boolean;
+	onchainKms: boolean;
+}): string {
+	const reason = !prepared.composeHashChanged
+		? "The compose hash is unchanged."
+		: prepared.onchainKms
+			? "The compose hash is already allowed on-chain."
+			: "This CVM does not use on-chain KMS, so no commit token is needed.";
+	return `${reason} Run a normal deploy to submit the update.`;
 }
 
 /** Apply or prepare an update. Returns whether the caller can record dev OS state. */
@@ -1901,46 +1796,13 @@ const updateCvm = async (
 	if (envs && envs.length > 0) {
 		patchBody.allowed_envs = envs.map((env) => env.key);
 	}
-	let prepareWarning: string | undefined;
 	if (validatedOptions.prepareOnly) {
 		if (validatedOptions.listed !== undefined) {
 			logger.warn(
 				"--listed is not applied with --prepare-only. Pass it again with --commit or a normal deploy.",
 			);
 		}
-		const preview = await provisionUpdateForPreparation(
-			client,
-			target,
-			patchBody,
-		);
-		if (!preview) {
-			prepareWarning =
-				"The compose hash could not be checked in advance for this change.";
-			logger.warn(prepareWarning);
-		}
-		if (preview?.unchanged || preview?.registered) {
-			const message = preview.unchanged
-				? "The compose hash is unchanged. Run a normal deploy to submit the update."
-				: "The compose hash is already registered. Run a normal deploy to submit the update.";
-			if (validatedOptions.json !== false) {
-				context.success({
-					prepare_only: true,
-					compose_hash: preview.composeHash,
-					compose_hash_allowed: true,
-					message,
-					...composeFileUpdatedField(validatedOptions),
-				});
-			} else {
-				stdout.write(`Compose hash: ${preview.composeHash}\n${message}\n`);
-			}
-			return false;
-		}
-		if (preview && !preview.onChain) {
-			throw new Error(
-				"--prepare-only requires a CVM with on-chain KMS for commit token generation.",
-			);
-		}
-		// The API can apply the update directly, even after a provision check.
+		// The server applies nothing for this request.
 		patchBody.id = target.vmUuid;
 		patchBody.prepareOnly = true;
 	}
@@ -1976,9 +1838,35 @@ const updateCvm = async (
 			}
 			return false;
 		}
-		const message =
-			"Phala Cloud accepted the update directly during --prepare-only. It may already be applying.";
-		throw new Error(prepareWarning ? `${message} ${prepareWarning}` : message);
+		if (
+			result.status === "prepared" &&
+			result.composeHash !== undefined &&
+			result.composeHashChanged !== undefined &&
+			result.onchainKms !== undefined
+		) {
+			const composeHash = asHex(result.composeHash);
+			const message = describePreparedUpdate({
+				composeHashChanged: result.composeHashChanged,
+				onchainKms: result.onchainKms,
+			});
+			if (validatedOptions.json !== false) {
+				context.success({
+					prepare_only: true,
+					compose_hash: composeHash,
+					compose_hash_changed: result.composeHashChanged,
+					onchain_kms: result.onchainKms,
+					message,
+					...composeFileUpdatedField(validatedOptions),
+				});
+			} else {
+				stdout.write(`Compose hash: ${composeHash}\n${message}\n`);
+			}
+			return false;
+		}
+		// An older server applies the update instead of preparing it.
+		throw new Error(
+			"Phala Cloud accepted the update directly during --prepare-only. It may already be applying.",
+		);
 	}
 
 	const outcome = await runTwoPhaseComposeUpdate({
@@ -2018,7 +1906,6 @@ const updateCvm = async (
 		},
 		options: {
 			prepareOnly: Boolean(validatedOptions.prepareOnly),
-			prepareWarning,
 			privateKey: validatedOptions.privateKey,
 			rpcUrl: validatedOptions.rpcUrl,
 			json: validatedOptions.json,
