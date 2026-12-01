@@ -40,10 +40,10 @@ export function isGpuPolicyPreset(value: string): value is GpuPolicyPreset {
 	return Object.hasOwn(GPU_POLICY_PRESETS, value);
 }
 
-export function gpuPolicyPreset(name: string): GpuPolicy {
+export function gpuPolicyPreset(name: string, fileFlag = "--file"): GpuPolicy {
 	if (!isGpuPolicyPreset(name)) {
 		throw new Error(
-			`Unknown GPU policy preset "${name}". Use ${GPU_POLICY_PRESET_NAMES.join(" or ")}, or pass --file.`,
+			`Unknown GPU policy preset "${name}". Use ${GPU_POLICY_PRESET_NAMES.join(" or ")}, or pass ${fileFlag}.`,
 		);
 	}
 	return { ...GPU_POLICY_PRESETS[name] };
@@ -108,7 +108,8 @@ export function gpuPolicyFromDeployFlags(flags: {
 }): GpuPolicy | undefined {
 	if (flags.gpuPolicy !== undefined && flags.gpuPolicyFile !== undefined)
 		throw new Error("--gpu-policy cannot be used with --gpu-policy-file.");
-	if (flags.gpuPolicy !== undefined) return gpuPolicyPreset(flags.gpuPolicy);
+	if (flags.gpuPolicy !== undefined)
+		return gpuPolicyPreset(flags.gpuPolicy, "--gpu-policy-file");
 	if (flags.gpuPolicyFile !== undefined)
 		return readGpuPolicyFile(flags.gpuPolicyFile);
 	return undefined;
@@ -147,7 +148,9 @@ export type GpuPolicyConfiguration =
 export function gpuPolicyConfiguration(
 	policy: GpuPolicy | undefined,
 ): GpuPolicyConfiguration {
-	if (policy === undefined) return "default";
+	// `{}` hashes differently from an absent policy but the guest applies the same defaults.
+	if (policy === undefined || Object.keys(policy).length === 0)
+		return "default";
 	for (const name of GPU_POLICY_PRESET_NAMES) {
 		if (gpuPolicyEquals(policy, GPU_POLICY_PRESETS[name])) return name;
 	}
@@ -155,9 +158,9 @@ export function gpuPolicyConfiguration(
 }
 
 const CONFIGURATION_LABELS: Record<GpuPolicyConfiguration, string> = {
-	default: "Default (GPU attestation on, confidential computing on)",
+	default: "Default (GPU attestation on)",
 	"attestation-off":
-		"Attestation off (confidential computing on, GPU memory protected, no GPU evidence)",
+		"Attestation off (GPU attestation skipped, no GPU evidence)",
 	devtools:
 		"DevTools (profiling and debug tools, GPU memory not confidential, no GPU evidence)",
 	custom: "Custom policy",
@@ -166,6 +169,8 @@ const CONFIGURATION_LABELS: Record<GpuPolicyConfiguration, string> = {
 export function describeGpuPolicy(policy: GpuPolicy | undefined): string {
 	const configuration = gpuPolicyConfiguration(policy);
 	const label = CONFIGURATION_LABELS[configuration];
+	if (policy !== undefined && Object.keys(policy).length === 0)
+		return `${label}, stored as {}`;
 	return policy === undefined || configuration !== "custom"
 		? label
 		: `${label}: ${JSON.stringify(policy)}`;

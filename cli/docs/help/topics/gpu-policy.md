@@ -6,11 +6,13 @@ The GPU policy is stored in the CVM's app compose as `requirements.gpu_policy`. 
 
 ## Supported configurations
 
-| Configuration   | Policy                                          | GPU mode                  | Trade-off                                                                              |
-| --------------- | ----------------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------- |
-| Default         | none                                            | Confidential computing on | Full GPU attestation                                                                   |
-| Attestation off | `{"attest_gpu": false}`                         | Confidential computing on | GPU memory is still protected. No GPU evidence. Recovers from GPU attestation failures |
-| DevTools        | `{"allow_devtools": true, "attest_gpu": false}` | DevTools (B200, B300)     | Profiling and debug tools work. GPU memory is not confidential. No GPU evidence        |
+| Configuration   | Policy                                          | GPU mode              | Trade-off                                                                              |
+| --------------- | ----------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------- |
+| Default         | none                                            | Platform default      | Full GPU attestation                                                                   |
+| Attestation off | `{"attest_gpu": false}`                         | Platform default      | GPU memory is still protected. No GPU evidence. Recovers from GPU attestation failures |
+| DevTools        | `{"allow_devtools": true, "attest_gpu": false}` | DevTools (B200, B300) | Profiling and debug tools work. GPU memory is not confidential. No GPU evidence        |
+
+Platform default: confidential computing on; an 8-GPU H200 machine uses protected PCIe instead. Only DevTools changes the GPU mode.
 
 ## Commands
 

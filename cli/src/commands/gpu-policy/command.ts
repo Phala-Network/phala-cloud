@@ -21,10 +21,10 @@ export const gpuPolicyGroup: CommandGroup = {
 
 Supported configurations:
 
-  Default          No policy. GPU attestation on, confidential computing on.
-  Attestation off  {"attest_gpu": false}. Confidential computing on and GPU
-                   memory protected, but no GPU evidence. Use it to recover
-                   from GPU attestation failures.
+  Default          No policy. GPU attestation on.
+  Attestation off  {"attest_gpu": false}. The GPUs keep the platform's
+                   confidential mode, but there is no GPU evidence. Use it to
+                   recover from GPU attestation failures.
   DevTools         {"allow_devtools": true, "attest_gpu": false}. Profiling and
                    debug tools on Blackwell GPUs. GPU memory is not
                    confidential and there is no GPU evidence.

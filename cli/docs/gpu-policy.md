@@ -6,11 +6,13 @@ The GPU policy is part of the CVM's app compose (`requirements.gpu_policy`). The
 
 ## Supported configurations
 
-| Configuration   | Policy                                          | GPU mode                  | Trade-off                                                                                                    |
-| --------------- | ----------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Default         | none                                            | Confidential computing on | Full GPU attestation                                                                                         |
-| Attestation off | `{"attest_gpu": false}`                         | Confidential computing on | GPU memory is still protected, but there is no GPU evidence. Use it to recover from GPU attestation failures |
-| DevTools        | `{"allow_devtools": true, "attest_gpu": false}` | DevTools (B200, B300)     | Profiling and debug tools work. GPU memory loses confidentiality and there is no GPU evidence                |
+| Configuration   | Policy                                          | GPU mode              | Trade-off                                                                                                    |
+| --------------- | ----------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Default         | none                                            | Platform default      | Full GPU attestation                                                                                         |
+| Attestation off | `{"attest_gpu": false}`                         | Platform default      | GPU memory is still protected, but there is no GPU evidence. Use it to recover from GPU attestation failures |
+| DevTools        | `{"allow_devtools": true, "attest_gpu": false}` | DevTools (B200, B300) | Profiling and debug tools work. GPU memory loses confidentiality and there is no GPU evidence                |
+
+Platform default: confidential computing on; an 8-GPU H200 machine uses protected PCIe instead. Only DevTools changes the GPU mode.
 
 `allow_debug`, `allow_insecure_boot` and `rego` are also accepted through `--file` or `--stdin`, but they are not promoted. With the current GPU attestation tool, `allow_debug` and `allow_insecure_boot` have no effect.
 

@@ -41,9 +41,15 @@ describe("gpuPolicyConfiguration", () => {
 		[{ attest_gpu: false }, "attestation-off"],
 		[{ attest_gpu: false, allow_devtools: true }, "devtools"],
 		[{ attest_gpu: true }, "custom"],
-		[{}, "custom"],
+		[{}, "default"],
 	] as const)("maps %p to %s", (policy, expected) => {
 		expect(gpuPolicyConfiguration(policy)).toBe(expected);
+	});
+
+	test("labels a stored {} as the default policy", () => {
+		expect(describeGpuPolicy({})).toBe(
+			"Default (GPU attestation on), stored as {}",
+		);
 	});
 
 	test("shows a custom policy in full", () => {
@@ -96,6 +102,12 @@ describe("gpuPolicyFromDeployFlags", () => {
 		const first = gpuPolicyFromDeployFlags({ gpuPolicy: "devtools" });
 		expect(first).toEqual({ allow_devtools: true, attest_gpu: false });
 		expect(first).not.toBe(gpuPolicyFromDeployFlags({ gpuPolicy: "devtools" }));
+	});
+
+	test("names the deploy file flag for an unknown preset", () => {
+		expect(() => gpuPolicyFromDeployFlags({ gpuPolicy: "nope" })).toThrow(
+			'Unknown GPU policy preset "nope". Use attestation-off or devtools, or pass --gpu-policy-file.',
+		);
 	});
 });
 
