@@ -6,16 +6,26 @@ import { PhalaCloudError } from "../../utils/errors";
 const CvmUpdateAcceptanceWireSchema = z.object({
   // Older API responses may omit status. A successful response may not have an operation ID.
   status: z.string().optional(),
+  message: z.string().optional(),
   correlation_id: z.string().nullish(),
   finality_wait: OptionalCvmFinalityWaitSchema,
   port_policy_unlisted_ports: z.array(z.number().int()).optional(),
+  // Only a prepare-only request returns the fields below.
+  compose_hash: z.string().optional(),
+  compose_hash_changed: z.boolean().optional(),
+  onchain_kms: z.boolean().optional(),
 });
 
 export const CvmUpdateAcceptedFieldsSchema = z.object({
   correlationId: z.string(),
   status: z.string().optional(),
+  message: z.string().optional(),
   finalityWait: CvmFinalityWaitSchema.optional(),
   portPolicyUnlistedPorts: z.array(z.number().int()).optional(),
+  /** Compose hash without a 0x prefix. Set when `status` is "prepared". */
+  composeHash: z.string().optional(),
+  composeHashChanged: z.boolean().optional(),
+  onchainKms: z.boolean().optional(),
 });
 
 export const CvmUpdateHashRequiredSchema = z.object({
@@ -41,10 +51,16 @@ export function readCvmUpdateAcceptance(response: unknown) {
   return {
     correlationId: wire.correlation_id ?? "",
     ...(wire.status === undefined ? {} : { status: wire.status }),
+    ...(wire.message === undefined ? {} : { message: wire.message }),
     ...(wire.finality_wait ? { finalityWait: wire.finality_wait } : {}),
     ...(wire.port_policy_unlisted_ports === undefined
       ? {}
       : { portPolicyUnlistedPorts: wire.port_policy_unlisted_ports }),
+    ...(wire.compose_hash === undefined ? {} : { composeHash: wire.compose_hash }),
+    ...(wire.compose_hash_changed === undefined
+      ? {}
+      : { composeHashChanged: wire.compose_hash_changed }),
+    ...(wire.onchain_kms === undefined ? {} : { onchainKms: wire.onchain_kms }),
   };
 }
 

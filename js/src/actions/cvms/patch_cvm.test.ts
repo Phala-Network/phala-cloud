@@ -83,6 +83,35 @@ describe("patchCvm", () => {
       }
     });
 
+    it("exposes the prepared compose hash fields", async () => {
+      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: "prepared",
+        message: "Prepared. Nothing was applied.",
+        correlation_id: "",
+        compose_hash: "ab".repeat(32),
+        compose_hash_changed: true,
+        onchain_kms: false,
+        port_policy_unlisted_ports: [],
+      });
+
+      const result = await patchCvm(mockClient, {
+        id: "test-cvm-id",
+        public_logs: true,
+        prepareOnly: true,
+      });
+
+      expect(result).toEqual({
+        requiresOnChainHash: false,
+        correlationId: "",
+        status: "prepared",
+        message: "Prepared. Nothing was applied.",
+        composeHash: "ab".repeat(32),
+        composeHashChanged: true,
+        onchainKms: false,
+        portPolicyUnlistedPorts: [],
+      });
+    });
+
     it("preserves an explicit empty pre-launch script in the request body", async () => {
       (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
         correlation_id: "corr-123",
