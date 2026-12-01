@@ -16,6 +16,18 @@ import {
 } from "@/src/utils/constants";
 import { z } from "zod";
 
+/**
+ * Attestation platforms `requirements.platforms` may name. dstack refuses to
+ * boot a compose that names any other value, so the CLI rejects it up front.
+ */
+export const ATTESTATION_PLATFORMS = [
+	"dstack-tdx",
+	"dstack-gcp-tdx",
+	"dstack-amd-sev-snp",
+	"dstack-nitro-enclave",
+	"dstack-aws-nitro-tpm",
+] as const;
+
 export const deployCommandMeta: CommandMeta = {
 	name: "deploy",
 	category: "deploy",
@@ -303,6 +315,14 @@ export const deployCommandMeta: CommandMeta = {
 			group: "advanced",
 		},
 		{
+			name: "platform",
+			description:
+				"Attestation platform the CVM may boot on (repeatable): dstack-tdx, dstack-gcp-tdx, dstack-amd-sev-snp, dstack-nitro-enclave or dstack-aws-nitro-tpm. Sets requirements.platforms (dstack OS 0.6.0+); without it the CVM boots on any platform the KMS admits. On update, replaces the current list.",
+			type: "string[]",
+			target: "platform",
+			group: "advanced",
+		},
+		{
 			name: "gateway",
 			description: "Route the CVM through the gateway (default: true)",
 			type: "boolean",
@@ -578,6 +598,7 @@ export const deployCommandSchema = z
 		ephemeralDataDisk: z.boolean().optional(),
 		gpuPolicy: z.string().optional(),
 		gpuPolicyFile: z.string().optional(),
+		platform: z.array(z.enum(ATTESTATION_PLATFORMS)).min(1).optional(),
 		gateway: z.boolean().optional(),
 		confirmDataWipe: z.boolean().optional(),
 		confirmClose: z.array(portClosureSchema).optional(),

@@ -95,6 +95,27 @@ describe("deploy node selection", () => {
 	});
 });
 
+describe("deploy --platform", () => {
+	test("parses repeated --platform values", () => {
+		const parsed = parseCommandArguments(
+			["--platform", "dstack-tdx", "--platform", "dstack-amd-sev-snp"],
+			deployCommandMeta.options,
+		);
+		const input = buildCommandSchemaInput(deployCommandMeta, parsed);
+		expect(deployCommandSchema.parse(input.options).platform).toEqual([
+			"dstack-tdx",
+			"dstack-amd-sev-snp",
+		]);
+	});
+
+	test("rejects a platform dstack does not know", () => {
+		expect(deployCommandSchema.safeParse({ platform: ["tdx"] }).success).toBe(
+			false,
+		);
+		expect(deployCommandSchema.safeParse({ platform: [] }).success).toBe(false);
+	});
+});
+
 /** The backend's dev box, written by hand with its own volume names. */
 const CUSTOM_VOLUME_DEV_BOX = `services:
   app:

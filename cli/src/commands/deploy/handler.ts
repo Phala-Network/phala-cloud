@@ -184,6 +184,7 @@ interface Options {
 	ephemeralDataDisk?: boolean;
 	gpuPolicy?: string;
 	gpuPolicyFile?: string;
+	platform?: string[];
 	gateway?: boolean;
 	confirmDataWipe?: boolean;
 	portPolicy?: GatewayPortPolicy;
@@ -275,6 +276,7 @@ const COMPOSE_SHAPING_FLAGS: ReadonlyArray<readonly [keyof Options, string]> = [
 	["ephemeralDataDisk", "--ephemeral-data-disk"],
 	["gpuPolicy", "--gpu-policy"],
 	["gpuPolicyFile", "--gpu-policy-file"],
+	["platform", "--platform"],
 	["gateway", "--gateway"],
 	["experimentalKeyProviderType", "--experimental-key-provider-type"],
 ];
@@ -313,14 +315,20 @@ function composeFieldsFromOptions(options: Options): Record<string, unknown> {
 	if (options.eventLogVersion !== undefined) {
 		fields.event_log_version = Number(options.eventLogVersion);
 	}
+	const requirements: Record<string, unknown> = {};
+	if (options.ephemeralDataDisk !== undefined) {
+		requirements.ephemeral_data_disk = options.ephemeralDataDisk;
+	}
 	const gpuPolicy = gpuPolicyFromDeployFlags(options);
-	if (options.ephemeralDataDisk !== undefined || gpuPolicy !== undefined) {
-		fields.requirements = {
-			...(options.ephemeralDataDisk !== undefined && {
-				ephemeral_data_disk: options.ephemeralDataDisk,
-			}),
-			...(gpuPolicy !== undefined && { gpu_policy: gpuPolicy }),
-		};
+	if (gpuPolicy !== undefined) {
+		requirements.gpu_policy = gpuPolicy;
+	}
+	if (options.platform !== undefined) {
+		// A repeated platform adds nothing; send each once.
+		requirements.platforms = [...new Set(options.platform)];
+	}
+	if (Object.keys(requirements).length > 0) {
+		fields.requirements = requirements;
 	}
 	return fields;
 }
