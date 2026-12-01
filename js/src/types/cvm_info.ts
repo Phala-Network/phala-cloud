@@ -33,7 +33,9 @@ const VMBaseSchema = z.object({
   vcpu: z.number(),
   memory: z.number(),
   disk_size: z.number(),
-  manifest_version: z.coerce.number().optional().nullable(),
+  // dstack serialises manifest_version as a string ("3") from manifest v3 on;
+  // numeric is legacy-only. Keep the value as sent, matching LooseAppComposeSchema.
+  manifest_version: z.union([z.number(), z.string()]).optional().nullable(),
   version: z.string().optional().nullable(),
   runner: z.string().optional().nullable(),
   docker_compose_file: z.string().optional().nullable(),
