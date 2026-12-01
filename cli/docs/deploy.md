@@ -124,7 +124,7 @@ Phala Cloud sets the app compose's `manifest_version` from the OS image, whateve
 
 ## Restricting attestation platforms
 
-`requirements.platforms` lists the attestation platforms a compose may boot on: `dstack-tdx`, `dstack-gcp-tdx`, `dstack-amd-sev-snp`, `dstack-nitro-enclave` and `dstack-aws-nitro-tpm`. The guest checks it at boot and refuses to start anywhere else. Unset, the compose boots on any platform the KMS admits. It is part of the compose hash and needs dstack OS 0.6.0+, whose app compose carries the string `manifest_version` `"3"`; older guests do not enforce it. The CLI sends each platform once, sorted, so flag order does not change the compose hash.
+`requirements.platforms` lists the attestation platforms a compose may boot on: `dstack-tdx`, `dstack-gcp-tdx`, `dstack-amd-sev-snp`, `dstack-nitro-enclave` and `dstack-aws-nitro-tpm`. The guest checks it at boot and refuses to start anywhere else. Unset, the compose boots on any platform the KMS admits. It is part of the compose hash and needs dstack OS 0.6.0+, whose app compose carries the string `manifest_version` `"3"`; Phala Cloud rejects a compose that sets it on OS images below dstack 0.6.0 at deploy time. The CLI sends each platform once, sorted, so flag order does not change the compose hash.
 
 Deploy leaves it unset unless you pass `--platform`, so existing composes and their hashes do not change. Pass the platform the CVM runs on, repeating the flag to allow more than one:
 
