@@ -1723,6 +1723,21 @@ describe("phala deploy --cvm-id", () => {
 		});
 	});
 
+	test("sorts out-of-order --platform values in the merge patch", async () => {
+		const { exitCode } = await deploy({
+			platform: ["dstack-tdx", "dstack-amd-sev-snp"],
+			launchTokenHash: "",
+		});
+
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body?.compose).toEqual({
+			requirements: {
+				platforms: ["dstack-amd-sev-snp", "dstack-tdx"],
+				launch_token_hash: null,
+			},
+		});
+	});
+
 	test.each(["1536", "1.5G"])(
 		"sends --memory %p as 1536 MB and leaves the spec to the backend",
 		async (memory) => {
