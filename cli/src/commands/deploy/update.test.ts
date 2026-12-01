@@ -19,6 +19,8 @@ import {
 import os from "node:os";
 import path from "node:path";
 import fs from "fs-extra";
+import { concatHex, keccak256, parseSignature, stringToHex, toHex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import type { CommandContext } from "@/src/core/types";
 import { RequestScopes } from "@/src/test-utils/request-scopes";
 
@@ -169,6 +171,7 @@ function prepareUpdateResponse(
 		compose_unchanged?: boolean;
 	} = {},
 	patchResponse = Response.json(HASH_REQUIRED, { status: 465 }),
+	liveCompose: Record<string, unknown> = LIVE_APP_COMPOSE,
 ) {
 	return (method: string, requestPath: string) => {
 		if (method === "GET" && requestPath === `/api/v1/cvms/${CVM_ID}`) {
@@ -176,7 +179,7 @@ function prepareUpdateResponse(
 				cvmInfo({
 					os: { name: "dstack-0.6.0" },
 					kms_info: { chain_id: 8453 },
-					compose_file: LIVE_APP_COMPOSE,
+					compose_file: liveCompose,
 				}),
 			);
 		}
@@ -184,7 +187,7 @@ function prepareUpdateResponse(
 			method === "GET" &&
 			requestPath === `${PREPARE_CVM_PATH}/compose_file`
 		) {
-			return Response.json(LIVE_APP_COMPOSE);
+			return Response.json(liveCompose);
 		}
 		if (method === "POST" && requestPath === PROVISION_PATH) {
 			return Response.json({
@@ -1759,6 +1762,190 @@ describe("phala deploy --cvm-id --json output", () => {
 					body: { docker_compose_file: COMPOSE, ...fields },
 				},
 			]);
+		},
+	);
+
+	test.concurrent("--prepare-only pre-checks an env-only update with the env list", async () => {
+		const scope = await jsonScope();
+		// A CVM whose env encryption key the CLI can fetch and verify: the
+		// fixture signing key is secp256k1 private key 1, so k256_pubkey is the
+		// compressed generator point.
+		const appId = `0x${"aa".repeat(20)}` as `0x${string}`;
+		const privateKey = `0x${"0".repeat(63)}1` as const;
+		const publicKey = "11".repeat(32);
+		const signed = parseSignature(
+			await privateKeyToAccount(privateKey).sign({
+				hash: keccak256(
+					concatHex([
+						stringToHex("dstack-env-encrypt-pubkey:"),
+						appId,
+						`0x${publicKey}`,
+					]),
+				),
+			}),
+		);
+		const signature = concatHex([
+			signed.r,
+			signed.s,
+			toHex(signed.yParity, { size: 1 }),
+		]).slice(2);
+		scope.respond = (method, requestPath) => {
+			if (method === "GET" && requestPath === `/api/v1/cvms/${CVM_ID}`) {
+				return Response.json(
+					cvmInfo({
+						app_id: appId,
+						os: { name: "dstack-0.6.0" },
+						kms_type: "base",
+						kms_info: {
+							chain_id: 8453,
+							k256_pubkey:
+								"0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+						},
+						compose_file: LIVE_APP_COMPOSE,
+					}),
+				);
+			}
+			if (
+				method === "GET" &&
+				requestPath === `${PREPARE_CVM_PATH}/compose_file`
+			) {
+				return Response.json(LIVE_APP_COMPOSE);
+			}
+			if (method === "POST" && requestPath === PROVISION_PATH) {
+				return Response.json({
+					app_id: appId,
+					device_id: "dev-1",
+					compose_hash: PROPOSED_HASH,
+					compose_hash_registered: false,
+					compose_unchanged: false,
+				});
+			}
+			if (
+				method === "GET" &&
+				requestPath === `/api/v1/kms/base/pubkey/${appId}`
+			) {
+				return Response.json({ public_key: publicKey, signature });
+			}
+			if (method === "PATCH" && requestPath === PREPARE_CVM_PATH) {
+				return Response.json(HASH_REQUIRED, { status: 465 });
+			}
+		};
+
+		const { code, output } = await runPhalaJson(
+			scope,
+			[
+				...JSON_UPDATE,
+				"-c",
+				scope.compose,
+				"--prepare-only",
+				"-e",
+				"NEW_ENV=value",
+			],
+			{ PHALA_CLOUD_API_KEY: "test-key" },
+		);
+
+		expect(code).toBe(0);
+		expect(output).toMatchObject({
+			success: true,
+			prepare_only: true,
+			commit_token: "token-1",
+		});
+		// The provision endpoint keeps the current allowed_envs unless the
+		// request says otherwise; the pre-check must send the new list.
+		const provision = scope.requests.find(
+			(request) => request.method === "POST" && request.path === PROVISION_PATH,
+		);
+		expect(provision?.body).toMatchObject({
+			update_env_vars: true,
+			allowed_envs: ["NEW_ENV"],
+			docker_compose_file: COMPOSE,
+		});
+		const patch = scope.requests.find((request) => request.method === "PATCH");
+		expect(patch).toMatchObject({
+			path: PREPARE_CVM_PATH,
+			prepareOnly: "true",
+		});
+		expect(patch?.body).toMatchObject({
+			allowed_envs: ["NEW_ENV"],
+			docker_compose_file: COMPOSE,
+		});
+	});
+
+	test.concurrent("--prepare-only reports a no_change response as success", async () => {
+		const scope = await jsonScope();
+		scope.respond = prepareUpdateResponse(
+			{},
+			Response.json(
+				{
+					status: "no_change",
+					message: "Compose configuration unchanged",
+					correlation_id: "",
+				},
+				{ status: 202 },
+			),
+		);
+
+		const { code, output } = await runPhalaJson(
+			scope,
+			[...JSON_UPDATE, "-c", scope.compose, "--prepare-only"],
+			{ PHALA_CLOUD_API_KEY: "test-key" },
+		);
+
+		expect(code).toBe(0);
+		expect(output).toMatchObject({
+			success: true,
+			prepare_only: true,
+			no_change: true,
+		});
+		expect("commit_token" in output).toBe(false);
+		expect(
+			scope.requests.filter(({ method }) => method === "PATCH"),
+		).toMatchObject([{ path: PREPARE_CVM_PATH, prepareOnly: "true" }]);
+	});
+
+	test.concurrent.each([
+		[
+			"no pre-launch script",
+			(() => {
+				const compose: Record<string, unknown> = { ...LIVE_APP_COMPOSE };
+				delete compose.pre_launch_script;
+				return compose;
+			})(),
+		],
+		[
+			"init scripts",
+			{ ...LIVE_APP_COMPOSE, init_script: ["#!/bin/sh\ncustom\n"] },
+		],
+	])(
+		"--prepare-only warns and sends the PATCH when the current compose has %s",
+		async (_, liveCompose) => {
+			const scope = await jsonScope();
+			scope.respond = prepareUpdateResponse({}, undefined, liveCompose);
+
+			const { code, output } = await runPhalaJson(
+				scope,
+				[...JSON_UPDATE, "-c", scope.compose, "--prepare-only"],
+				{ PHALA_CLOUD_API_KEY: "test-key" },
+			);
+
+			expect(code).toBe(0);
+			expect(output).toMatchObject({
+				success: true,
+				prepare_only: true,
+				commit_token: "token-1",
+				warning: expect.stringContaining(
+					"The compose hash could not be checked in advance",
+				),
+			});
+			expect(
+				scope.requests.some(
+					(request) =>
+						request.method === "POST" && request.path === PROVISION_PATH,
+				),
+			).toBe(false);
+			expect(
+				scope.requests.filter(({ method }) => method === "PATCH"),
+			).toMatchObject([{ path: PREPARE_CVM_PATH, prepareOnly: "true" }]);
 		},
 	);
 });

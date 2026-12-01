@@ -1786,6 +1786,24 @@ async function provisionUpdateForPreparation(
 	);
 	if (!current.success) throw current.error;
 
+	// The provision endpoint fills the platform default pre-launch script when
+	// the request omits it, while the PATCH merge keeps the current compose's
+	// (possibly absent) value. The server also strips caller init scripts but
+	// inherits the runtime ones, which are stored as full script contents this
+	// client cannot tell apart. Either way the provision hash can differ from
+	// the hash the PATCH computes, so the preview would not be trustworthy.
+	const currentInitScript = current.data.init_script;
+	const hasInitScripts = Array.isArray(currentInitScript)
+		? currentInitScript.length > 0
+		: Boolean(currentInitScript);
+	if (
+		(patch.pre_launch_script === undefined &&
+			!current.data.pre_launch_script) ||
+		hasInitScripts
+	) {
+		return undefined;
+	}
+
 	const {
 		docker_compose_file,
 		pre_launch_script,
@@ -1807,15 +1825,38 @@ async function provisionUpdateForPreparation(
 		...(public_tcbinfo !== undefined && { public_tcbinfo }),
 	};
 	if (requirements) {
-		appCompose.requirements = { ...current.data.requirements, ...requirements };
-		if (requirements.launch_token_hash === null) {
-			delete appCompose.requirements.launch_token_hash;
+		// Mirror the backend RFC 7396 merge exactly: a null removes any key, and
+		// a nested patch that empties `requirements` removes the whole object
+		// unless the stored requirements was already exactly {}.
+		const storedRequirements = current.data.requirements;
+		const mergedRequirements: Record<string, unknown> = {
+			...(storedRequirements ?? {}),
+			...requirements,
+		};
+		for (const key of Object.keys(mergedRequirements)) {
+			if (mergedRequirements[key] === null) delete mergedRequirements[key];
+		}
+		const storedWasEmptyObject =
+			typeof storedRequirements === "object" &&
+			storedRequirements !== null &&
+			Object.keys(storedRequirements).length === 0;
+		if (Object.keys(mergedRequirements).length === 0 && !storedWasEmptyObject) {
+			delete appCompose.requirements;
+		} else {
+			// The zod-inferred requirements type cannot express every merged shape.
+			appCompose.requirements =
+				mergedRequirements as typeof appCompose.requirements;
 		}
 	}
 
 	const provision = await safeProvisionCvmComposeFileUpdate(client, {
 		id,
 		app_compose: appCompose,
+		// The endpoint keeps the current allowed_envs unless told otherwise,
+		// while the PATCH merge sets the sent list. Without this an env-only
+		// update is misreported as unchanged and the user is wrongly told no
+		// registration is needed.
+		update_env_vars: allowed_envs !== undefined,
 		confirm_data_wipe: patch.confirm_data_wipe,
 	});
 	if (!provision.success) throw provision.error;
@@ -1918,10 +1959,25 @@ const updateCvm = async (
 
 	const result = patchResult.data;
 	if (validatedOptions.prepareOnly && result.requiresOnChainHash === false) {
+		if (result.status === "no_change") {
+			// The API found nothing to apply: the CVM already runs this
+			// configuration and no commit token exists, so this is a success.
+			const message =
+				"Phala Cloud reported no changes during --prepare-only. The CVM already runs this configuration.";
+			if (validatedOptions.json !== false) {
+				context.success({
+					prepare_only: true,
+					no_change: true,
+					message,
+					...composeFileUpdatedField(validatedOptions),
+				});
+			} else {
+				stdout.write(`${message}\n`);
+			}
+			return false;
+		}
 		const message =
-			result.status === "no_change"
-				? "Phala Cloud reported no changes during --prepare-only. No commit token was created."
-				: "Phala Cloud accepted the update directly during --prepare-only. It may already be applying.";
+			"Phala Cloud accepted the update directly during --prepare-only. It may already be applying.";
 		throw new Error(prepareWarning ? `${message} ${prepareWarning}` : message);
 	}
 
