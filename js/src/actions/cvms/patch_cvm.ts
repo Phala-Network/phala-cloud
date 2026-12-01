@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  GpuPolicySchema,
   InitScriptSlugSchema,
   PortPolicySchema,
   VerityVolumeSchema,
@@ -101,7 +102,10 @@ export type PatchCvmGpuConfig = z.input<typeof PatchCvmGpuConfigSchema>;
 
 /**
  * `requirements` keys a PATCH may set; `null` removes the key. `gpu_policy` is
- * not patchable: the stored value is kept.
+ * the one nested exception to merge-patch: an object replaces the stored policy
+ * as a whole (it is measured exactly as sent), and `null` resets it to the
+ * default policy. The server rejects `{}` (send `null` instead), `{ rego: null }`
+ * and an empty `rego`, and a policy on a CVM without a GPU instance type.
  */
 export const ComposeRequirementsPatchSchema = z
   .object({
@@ -109,6 +113,8 @@ export const ComposeRequirementsPatchSchema = z
     ephemeral_data_disk: z.boolean().nullable().optional(),
     health_check: z.boolean().nullable().optional(),
     health_status_file: z.string().nullable().optional(),
+    /** Replaces the whole policy; `null` resets to the default policy. */
+    gpu_policy: GpuPolicySchema.nullable().optional(),
     /** Must be the hash of the app's launch token. */
     launch_token_hash: z.string().nullable().optional(),
     platforms: z.array(z.string()).nullable().optional(),
@@ -118,7 +124,8 @@ export const ComposeRequirementsPatchSchema = z
 
 /**
  * JSON Merge Patch of the CVM's app compose: a sent key sets the value, a sent
- * `null` removes the key, an absent key is unchanged. `requirements` merges per key.
+ * `null` removes the key, an absent key is unchanged. `requirements` merges per key;
+ * `requirements: null` removes every requirements key, `gpu_policy` included.
  */
 export const ComposePatchSchema = z
   .object({

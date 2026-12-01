@@ -262,11 +262,56 @@ def test_patch_cvm_sends_the_bash_script() -> None:
     assert body == {"compose": {"bash_script": "echo hi"}}
 
 
-def test_patch_cvm_rejects_gpu_policy_in_the_compose_patch() -> None:
+def test_patch_cvm_sends_the_gpu_policy_exactly_as_given() -> None:
+    recorder = _Recorder()
+    policy = {"allow_devtools": True, "attest_gpu": False}
+    _sync_client(recorder).patch_cvm(
+        {"id": "cvm-1", "compose": {"requirements": {"gpu_policy": policy}}}
+    )
+
+    _, _, body, _ = recorder.last
+    # Unset policy fields stay absent: they would change the measured object.
+    assert body == {"compose": {"requirements": {"gpu_policy": policy}}}
+
+
+def test_patch_cvm_sends_an_explicit_default_gpu_policy_value() -> None:
+    recorder = _Recorder()
+    _sync_client(recorder).patch_cvm(
+        {"id": "cvm-1", "compose": {"requirements": {"gpu_policy": {"attest_gpu": True}}}}
+    )
+
+    _, _, body, _ = recorder.last
+    assert body == {"compose": {"requirements": {"gpu_policy": {"attest_gpu": True}}}}
+
+
+def test_patch_cvm_sends_null_to_reset_the_gpu_policy() -> None:
+    recorder = _Recorder()
+    _sync_client(recorder).patch_cvm(
+        {"id": "cvm-1", "compose": {"requirements": {"gpu_policy": None}}}
+    )
+
+    _, _, body, _ = recorder.last
+    assert body == {"compose": {"requirements": {"gpu_policy": None}}}
+
+
+def test_patch_cvm_does_not_send_an_unset_gpu_policy() -> None:
+    recorder = _Recorder()
+    _sync_client(recorder).patch_cvm(
+        {"id": "cvm-1", "compose": {"requirements": {"health_check": True}}}
+    )
+
+    _, _, body, _ = recorder.last
+    assert body == {"compose": {"requirements": {"health_check": True}}}
+
+
+def test_patch_cvm_rejects_a_gpu_policy_field_of_the_wrong_type() -> None:
     recorder = _Recorder()
     with pytest.raises(ValidationError):
         _sync_client(recorder).patch_cvm(
-            {"id": "cvm-1", "compose": {"requirements": {"gpu_policy": {}}}}
+            {
+                "id": "cvm-1",
+                "compose": {"requirements": {"gpu_policy": {"attest_gpu": "no"}}},
+            }
         )
     assert recorder.requests == []
 

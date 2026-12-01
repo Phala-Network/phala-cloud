@@ -366,6 +366,55 @@ func TestPatchCVMSendsTheComposeMergePatch(t *testing.T) {
 	}`)
 }
 
+func TestPatchCVMSendsTheGPUPolicyExactlyAsGiven(t *testing.T) {
+	client, seen := recordingServer(t, http.StatusAccepted, acceptedUpdate)
+	if _, err := client.PatchCVM(context.Background(), "cvm-1", &PatchCVMRequest{
+		Compose: &ComposePatch{Requirements: PatchValue(ComposeRequirementsPatch{
+			GPUPolicy: PatchValue(ComposeGPUPolicy{AllowDevtools: Bool(true), AttestGPU: Bool(false)}),
+		})},
+	}); err != nil {
+		t.Fatalf("PatchCVM: %v", err)
+	}
+	// Unset policy fields stay absent: they would change the measured object.
+	assertBody(t, (*seen)[0].body, `{"compose": {"requirements": {"gpu_policy": {"allow_devtools": true, "attest_gpu": false}}}}`)
+}
+
+func TestPatchCVMSendsAnExplicitDefaultGPUPolicyValue(t *testing.T) {
+	client, seen := recordingServer(t, http.StatusAccepted, acceptedUpdate)
+	if _, err := client.PatchCVM(context.Background(), "cvm-1", &PatchCVMRequest{
+		Compose: &ComposePatch{Requirements: PatchValue(ComposeRequirementsPatch{
+			GPUPolicy: PatchValue(ComposeGPUPolicy{AttestGPU: Bool(true)}),
+		})},
+	}); err != nil {
+		t.Fatalf("PatchCVM: %v", err)
+	}
+	assertBody(t, (*seen)[0].body, `{"compose": {"requirements": {"gpu_policy": {"attest_gpu": true}}}}`)
+}
+
+func TestPatchCVMSendsNullToResetTheGPUPolicy(t *testing.T) {
+	client, seen := recordingServer(t, http.StatusAccepted, acceptedUpdate)
+	if _, err := client.PatchCVM(context.Background(), "cvm-1", &PatchCVMRequest{
+		Compose: &ComposePatch{Requirements: PatchValue(ComposeRequirementsPatch{
+			GPUPolicy: PatchNull[ComposeGPUPolicy](),
+		})},
+	}); err != nil {
+		t.Fatalf("PatchCVM: %v", err)
+	}
+	assertBody(t, (*seen)[0].body, `{"compose": {"requirements": {"gpu_policy": null}}}`)
+}
+
+func TestPatchCVMDoesNotSendAnUnsetGPUPolicy(t *testing.T) {
+	client, seen := recordingServer(t, http.StatusAccepted, acceptedUpdate)
+	if _, err := client.PatchCVM(context.Background(), "cvm-1", &PatchCVMRequest{
+		Compose: &ComposePatch{Requirements: PatchValue(ComposeRequirementsPatch{
+			HealthCheck: PatchValue(true),
+		})},
+	}); err != nil {
+		t.Fatalf("PatchCVM: %v", err)
+	}
+	assertBody(t, (*seen)[0].body, `{"compose": {"requirements": {"health_check": true}}}`)
+}
+
 func TestPatchCVMSendsTheBashScript(t *testing.T) {
 	client, seen := recordingServer(t, http.StatusAccepted, acceptedUpdate)
 	if _, err := client.PatchCVM(context.Background(), "cvm-1", &PatchCVMRequest{

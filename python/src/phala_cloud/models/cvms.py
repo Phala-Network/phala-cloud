@@ -7,6 +7,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     ValidationError,
     computed_field,
@@ -84,16 +85,39 @@ class ComposeVerityVolume(BaseModel):
     verity_root: str
 
 
+class ComposeGpuPolicy(BaseModel):
+    """Guest-enforced GPU policy (``requirements.gpu_policy``); needs a GPU instance type.
+
+    The object is measured exactly as sent, so only the fields you set are
+    sent: an explicit default (``attest_gpu=True``) and an unset field hash
+    differently.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    # StrictBool: the API rejects non-boolean values, so "no" must not coerce to False.
+    allow_debug: StrictBool | None = None
+    allow_devtools: StrictBool | None = None
+    allow_insecure_boot: StrictBool | None = None
+    attest_gpu: StrictBool | None = None
+    rego: str | None = None
+
+
 class ComposeRequirementsPatch(BaseModel):
     """``requirements`` keys a PATCH may set; a sent None removes the key.
 
-    ``gpu_policy`` is not patchable: the stored value is kept.
+    ``gpu_policy`` is the one nested exception to merge-patch: an object
+    replaces the stored policy as a whole, and None resets it to the default
+    policy. The server rejects ``{}`` (send None instead), ``rego=None`` and an
+    empty ``rego``, and a policy on a CVM without a GPU instance type.
     """
 
     model_config = ConfigDict(extra="allow")
 
     # Formats the data disk on every boot (OS 0.6.3+). Turning it on needs confirm_data_wipe.
     ephemeral_data_disk: bool | None = None
+    # Replaces the whole policy; None resets to the default policy.
+    gpu_policy: ComposeGpuPolicy | None = None
     health_check: bool | None = None
     health_status_file: str | None = None
     # Must be the hash of the app's launch token (see set_app_launch_token).
@@ -101,19 +125,14 @@ class ComposeRequirementsPatch(BaseModel):
     platforms: list[str] | None = None
     tdx_measure_acpi_tables: bool | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def reject_gpu_policy(cls, value: Any) -> Any:
-        if isinstance(value, Mapping) and "gpu_policy" in value:
-            raise ValueError("gpu_policy is not patchable")
-        return value
-
 
 class ComposePatch(BaseModel):
     """JSON Merge Patch of a CVM's app compose, sent as ``compose`` on PATCH /cvms/{id}.
 
     A set field sets the value, a field set to None removes the key, a field
-    left unset is unchanged. ``requirements`` merges per key. Only set fields
+    left unset is unchanged. ``requirements`` merges per key, and
+    ``requirements=None`` removes every requirements key, ``gpu_policy``
+    included. Only set fields
     are sent, so an explicit default and an unset key stay distinct (they hash
     differently).
     """

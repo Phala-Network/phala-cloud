@@ -133,7 +133,7 @@ except CvmFinalityReplacementRequiredError as exc:
 
 ## How do I change a CVM's app compose settings?
 
-Send `compose` to `patch_cvm` as a JSON Merge Patch: a set field sets the value, a field set to `None` removes the key, and a field you leave out is unchanged. `requirements` merges per key and cannot change `gpu_policy`. Turning on `requirements.ephemeral_data_disk` erases data on every boot, so it also needs `confirm_data_wipe=True`. To turn init scripts on or off, see [How do I choose init scripts for a CVM?](#how-do-i-choose-init-scripts-for-a-cvm).
+Send `compose` to `patch_cvm` as a JSON Merge Patch: a set field sets the value, a field set to `None` removes the key, and a field you leave out is unchanged. `requirements` merges per key, except `gpu_policy`: an object replaces the stored policy as a whole and `None` resets it to the default policy (`requirements=None` removes every requirements key, `gpu_policy` included). Turning on `requirements.ephemeral_data_disk` erases data on every boot, so it also needs `confirm_data_wipe=True`. To turn init scripts on or off, see [How do I choose init scripts for a CVM?](#how-do-i-choose-init-scripts-for-a-cvm).
 
 ```python
 client.patch_cvm({
