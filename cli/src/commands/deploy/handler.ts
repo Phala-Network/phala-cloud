@@ -92,6 +92,7 @@ import {
 	namesDevOsImage,
 	resolveDevOsPlan,
 } from "./dev-box";
+import { resolveManifestVersionWarning } from "./manifest-version";
 import {
 	forgetDevOsMode,
 	recallDevOsMode,
@@ -676,7 +677,7 @@ async function fetchUpdateTarget(
  * accepted the change, so a failed deployment leaves them untouched.
  */
 async function resolveDevOsTarget(
-	client: CliApiClient,
+	loadCatalog: () => Promise<OsImageCatalogEntry[]>,
 	options: Options,
 	target: UpdateTarget | undefined,
 ): Promise<DevOsResolution> {
@@ -686,7 +687,7 @@ async function resolveDevOsTarget(
 		!target &&
 		options.image !== undefined &&
 		options.devOs !== true &&
-		namesDevOsImage(await listOsImageCatalog(client), options.image);
+		namesDevOsImage(await loadCatalog(), options.image);
 	if (options.devOs === false) {
 		if (createsDevOsImage) {
 			throw new Error(
@@ -734,7 +735,7 @@ async function resolveDevOsTarget(
 		}
 		return {};
 	}
-	const catalog = await listOsImageCatalog(client);
+	const catalog = await loadCatalog();
 	const plan = resolveDevOsPlan(options.image, catalog);
 	return {
 		plan,
@@ -2468,7 +2469,13 @@ export async function runDeploy(
 
 		// The dev OS mode decides the payload: below dstack 0.6 it picks the dev
 		// image, on 0.6 and newer it adds the dev box service to the compose.
-		const devOs = await resolveDevOsTarget(client, input, updateTarget);
+		// One catalog read serves the dev OS plan and the manifest_version check.
+		let catalog: Promise<OsImageCatalogEntry[]> | undefined;
+		const loadCatalog = () => {
+			catalog ??= listOsImageCatalog(client);
+			return catalog;
+		};
+		const devOs = await resolveDevOsTarget(loadCatalog, input, updateTarget);
 		const devOsPlan = devOs.plan;
 		const devOsMode = devOsPlan?.mode;
 
@@ -2490,6 +2497,14 @@ export async function runDeploy(
 				`--dev selected the dev OS image ${devOsImage} for this dstack release.`,
 			);
 		}
+
+		// Advisory only: a catalog that cannot be read never blocks a deployment.
+		const manifestWarning = await resolveManifestVersionWarning({
+			image: deployInput.image,
+			cvm: updateTarget?.cvm,
+			loadCatalog,
+		}).catch(() => undefined);
+		if (manifestWarning) logger.warn(manifestWarning);
 
 		let docker_compose_yml = composeSource;
 		let devBoxAdded = false;

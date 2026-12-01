@@ -114,6 +114,10 @@ These flags set how a CVM is created and cannot be changed afterwards: `--name`,
 
 `--app-compose <path>` sends a whole app-compose JSON file. Phala Cloud parses it with the same rules as a compose built from flags, so the deployed bytes and compose hash follow its canonical form, not the file's bytes. The compose flags (`--compose`, `--runner`, `--pre-launch-script`, `--no-pre-launch-script`, `--fs`, `--secure-time`, `--public-*`, `--event-log-version`, `--ephemeral-data-disk`, `--gpu-policy`, `--gpu-policy-file`, `--gateway`, `--experimental-key-provider-type`) cannot be combined with it; set those fields in the file. `-e` still encrypts the env values; their keys must be in the file's `allowed_envs`.
 
+## manifest_version
+
+Phala Cloud sets the app compose's `manifest_version` from the OS image, whatever the request or an `--app-compose` file carries: the integer `2` below dstack 0.6.0 and the string `"3"` from 0.6.0 on. dstack 0.5.x guests accept integer manifest versions and refuse to boot `"3"`, so a compose with an integer `manifest_version` also boots on every 0.5.x OS image the KMS admits, development images with sshd included. Deploy reports this as a warning when it can tell the CVM runs a dstack OS below 0.6.0: an `--image` the OS image catalog places there, or, for an update without `--image`, the CVM's current OS. The deployment still goes ahead; move to a dstack 0.6.0+ image to get `"3"`.
+
 ## Launch token
 
 `--launch-token` or `--generate-launch-token` makes the guest check the app's launch token on every boot before it gets its keys. A generated token is printed once, after the CVM is created; store it. Phala Cloud and the node operator can read the token, so it only protects against parties who know the public compose. To rotate or clear an app's token, see `phala apps launch-token` in [apps](./apps.md).
