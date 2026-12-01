@@ -44,8 +44,9 @@ export const PortPolicySchema = z.object({
 });
 
 /**
- * Guest-enforced GPU policy (`requirements.gpu_policy`). Setting or changing it
- * needs a feature flag on create; the unified PATCH keeps the stored value.
+ * Guest-enforced GPU policy (`requirements.gpu_policy`). Needs a GPU instance type.
+ * The object is measured exactly as sent, so an explicit default value and an
+ * absent key hash differently.
  */
 export const GpuPolicySchema = z
   .object({

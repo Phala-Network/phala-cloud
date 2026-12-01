@@ -154,6 +154,64 @@ describe("patchCvm", () => {
       }, { headers: {} });
     });
 
+    it("sends the gpu_policy object exactly as given", async () => {
+      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        correlation_id: "corr-123",
+      });
+      const gpuPolicy = { allow_devtools: true, attest_gpu: false };
+
+      await patchCvm(mockClient, {
+        id: "test-cvm-id",
+        compose: { requirements: { gpu_policy: gpuPolicy } },
+      });
+
+      expect(mockClient.patch).toHaveBeenCalledWith(
+        "/cvms/test-cvm-id",
+        { compose: { requirements: { gpu_policy: gpuPolicy } } },
+        { headers: {} },
+      );
+    });
+
+    it("sends gpu_policy: null to reset the policy", async () => {
+      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        correlation_id: "corr-123",
+      });
+
+      await patchCvm(mockClient, {
+        id: "test-cvm-id",
+        compose: { requirements: { gpu_policy: null } },
+      });
+
+      expect(mockClient.patch).toHaveBeenCalledWith(
+        "/cvms/test-cvm-id",
+        { compose: { requirements: { gpu_policy: null } } },
+        { headers: {} },
+      );
+    });
+
+    it("does not add gpu_policy to the body when it is not set", async () => {
+      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        correlation_id: "corr-123",
+      });
+
+      await patchCvm(mockClient, {
+        id: "test-cvm-id",
+        compose: { requirements: { health_check: true } },
+      });
+
+      const body = (mockClient.patch as ReturnType<typeof vi.fn>).mock.calls[0][1];
+      expect(body.compose.requirements).toEqual({ health_check: true });
+      expect("gpu_policy" in body.compose.requirements).toBe(false);
+    });
+
+    it("rejects a gpu_policy key of the wrong type before sending", () => {
+      const result = PatchCvmRequestSchema.safeParse({
+        id: "test-cvm-id",
+        compose: { requirements: { gpu_policy: { attest_gpu: "no" } } },
+      });
+      expect(result.success).toBe(false);
+    });
+
     it("sends an init script name it does not know without rejecting it", async () => {
       (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
         correlation_id: "corr-123",
