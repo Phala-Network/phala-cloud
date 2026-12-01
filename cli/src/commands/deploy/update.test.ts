@@ -1618,6 +1618,79 @@ describe("phala deploy --cvm-id", () => {
 	});
 
 	test.each([
+		["attestation-off", { attest_gpu: false }],
+		["devtools", { allow_devtools: true, attest_gpu: false }],
+	])(
+		"sends --gpu-policy %s as the whole requirements.gpu_policy",
+		async (gpuPolicy, sent) => {
+			const { exitCode, failure } = await deploy({
+				gpuPolicy,
+				ephemeralDataDisk: false,
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(updateRequest().body?.compose).toEqual({
+				requirements: { ephemeral_data_disk: false, gpu_policy: sent },
+			});
+		},
+	);
+
+	test("sends --gpu-policy-file exactly as written", async () => {
+		const policyPath = path.join(tmpDir, "gpu-policy.json");
+		await fs.writeFile(
+			policyPath,
+			'{"attest_gpu": true, "rego": "package policy"}',
+		);
+		const { exitCode, failure } = await deploy({ gpuPolicyFile: policyPath });
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body?.compose).toEqual({
+			requirements: {
+				gpu_policy: { attest_gpu: true, rego: "package policy" },
+			},
+		});
+	});
+
+	test.each([
+		[
+			{ gpuPolicy: "everything-off" },
+			'Unknown GPU policy preset "everything-off"',
+		],
+		[
+			{ gpuPolicy: "devtools", gpuPolicyFile: "policy.json" },
+			"--gpu-policy cannot be used with --gpu-policy-file",
+		],
+	])("rejects %p before any request", async (flags, message) => {
+		const { exitCode, failure } = await deploy(flags);
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain(message);
+		expect(requests).toEqual([]);
+	});
+
+	test.each([
+		["{}", "empty object"],
+		["null", "is null"],
+		['{"rego": null}', "rego"],
+		['{"rego": " "}', "rego must not be empty"],
+		['{"attest_gpu": null}', "attest_gpu"],
+		['{"attest_gpus": false}', "attest_gpus"],
+	])(
+		"rejects the policy file %p before any request",
+		async (content, message) => {
+			const policyPath = path.join(tmpDir, "bad-gpu-policy.json");
+			await fs.writeFile(policyPath, content);
+			const { exitCode, failure } = await deploy({ gpuPolicyFile: policyPath });
+
+			expect(exitCode).toBe(1);
+			expect((failure as Error).message).toContain(message);
+			expect(requests).toEqual([]);
+		},
+	);
+
+	test.each([
 		["a".repeat(64), "a".repeat(64)],
 		["", null],
 	])(

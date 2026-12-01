@@ -7,6 +7,7 @@ import {
 	getClientWithKey,
 	resolveAuthForContext,
 } from "@/src/lib/client";
+import { gpuPolicyFromDeployFlags } from "@/src/lib/gpu-policy";
 import {
 	CLOUD_URL,
 	DEFAULT_DISK_SIZE,
@@ -180,6 +181,8 @@ interface Options {
 	generateLaunchToken?: boolean;
 	eventLogVersion?: "1" | "2";
 	ephemeralDataDisk?: boolean;
+	gpuPolicy?: string;
+	gpuPolicyFile?: string;
 	gateway?: boolean;
 	confirmDataWipe?: boolean;
 	portPolicy?: GatewayPortPolicy;
@@ -269,6 +272,8 @@ const COMPOSE_SHAPING_FLAGS: ReadonlyArray<readonly [keyof Options, string]> = [
 	["publicTcbinfo", "--public-tcbinfo"],
 	["eventLogVersion", "--event-log-version"],
 	["ephemeralDataDisk", "--ephemeral-data-disk"],
+	["gpuPolicy", "--gpu-policy"],
+	["gpuPolicyFile", "--gpu-policy-file"],
 	["gateway", "--gateway"],
 	["experimentalKeyProviderType", "--experimental-key-provider-type"],
 ];
@@ -307,8 +312,14 @@ function composeFieldsFromOptions(options: Options): Record<string, unknown> {
 	if (options.eventLogVersion !== undefined) {
 		fields.event_log_version = Number(options.eventLogVersion);
 	}
-	if (options.ephemeralDataDisk !== undefined) {
-		fields.requirements = { ephemeral_data_disk: options.ephemeralDataDisk };
+	const gpuPolicy = gpuPolicyFromDeployFlags(options);
+	if (options.ephemeralDataDisk !== undefined || gpuPolicy !== undefined) {
+		fields.requirements = {
+			...(options.ephemeralDataDisk !== undefined && {
+				ephemeral_data_disk: options.ephemeralDataDisk,
+			}),
+			...(gpuPolicy !== undefined && { gpu_policy: gpuPolicy }),
+		};
 	}
 	return fields;
 }
@@ -2389,6 +2400,8 @@ export async function runDeploy(
 		} else {
 			assertCreateOptions(input);
 		}
+		// Fail on a bad preset or policy file before any file read or prompt.
+		gpuPolicyFromDeployFlags(input);
 
 		// Handle --commit mode: skip compose file reading entirely
 		// commit-update endpoint is token-based (no API key required),
