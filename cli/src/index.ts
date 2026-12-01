@@ -20,6 +20,7 @@ import { logoutCommand } from "./commands/logout";
 import { kmsCommands } from "./commands/kms";
 import { nodesCommands } from "./commands/nodes";
 import { osImagesCommand } from "./commands/os-images";
+import { portPolicyCommands } from "./commands/port-policy";
 import { simulatorCommands } from "./commands/simulator";
 import { statusCommand } from "./commands/status";
 import {
@@ -58,6 +59,7 @@ import { whoamiCommand } from "./commands/whoami";
 import { allowDevicesCommands } from "./commands/allow-devices";
 import { keccak256sumCommand } from "./commands/keccak256sum";
 import { annotationsCommand } from "./commands/annotations";
+import { gpuPolicyCommands } from "./commands/gpu-policy";
 import { detectRuntimeFromProcess } from "./core/package-manager";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -76,6 +78,9 @@ const registry = new CommandRegistry();
 
 // Top-level commands
 registry.registerCommand(deployCommand);
+registry.registerGroup(portPolicyCommands.group);
+for (const command of portPolicyCommands.commands)
+	registry.registerCommand(command);
 registry.registerCommand(appsCommand);
 registry.registerGroup(instancesGroup);
 registry.registerCommand(instancesLsCommand);
@@ -143,6 +148,11 @@ for (const subgroup of cvmsCommands.subgroups ?? []) {
 	for (const command of subgroup.commands) {
 		registry.registerCommand(command);
 	}
+}
+
+registry.registerGroup(gpuPolicyCommands.group);
+for (const command of gpuPolicyCommands.commands) {
+	registry.registerCommand(command);
 }
 
 registry.registerGroup(appsLaunchTokenCommands.group);

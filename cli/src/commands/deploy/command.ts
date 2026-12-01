@@ -7,6 +7,8 @@ import {
 	uuidOption,
 } from "@/src/core/common-flags";
 import type { CommandMeta } from "@/src/core/types";
+import { portClosureSchema } from "@/src/lib/port-policy";
+import { confirmPortClosureOption } from "@/src/lib/port-policy-confirmation";
 import {
 	DEFAULT_DISK_SIZE,
 	DEFAULT_MEMORY,
@@ -24,6 +26,7 @@ export const deployCommandMeta: CommandMeta = {
 		cvmIdOption,
 		uuidOption,
 		interactiveOption,
+		confirmPortClosureOption,
 		{
 			name: "debug",
 			description: "Enable debug logging",
@@ -279,6 +282,24 @@ export const deployCommandMeta: CommandMeta = {
 			type: "boolean",
 			target: "ephemeralDataDisk",
 			negatedName: "no-ephemeral-data-disk",
+			group: "advanced",
+		},
+		{
+			name: "gpu-policy",
+			description:
+				"Set the GPU policy of a GPU CVM: attestation-off or devtools. Replaces the stored policy on an existing CVM. See phala gpu-policy --help",
+			type: "string",
+			target: "gpuPolicy",
+			argumentName: "preset",
+			group: "advanced",
+		},
+		{
+			name: "gpu-policy-file",
+			description:
+				"Set the GPU policy of a GPU CVM from a JSON object file, sent exactly as written. Replaces the stored policy on an existing CVM",
+			type: "string",
+			target: "gpuPolicyFile",
+			argumentName: "path",
 			group: "advanced",
 		},
 		{
@@ -555,8 +576,11 @@ export const deployCommandSchema = z
 		generateLaunchToken: z.boolean().optional(),
 		eventLogVersion: z.enum(["1", "2"]).optional(),
 		ephemeralDataDisk: z.boolean().optional(),
+		gpuPolicy: z.string().optional(),
+		gpuPolicyFile: z.string().optional(),
 		gateway: z.boolean().optional(),
 		confirmDataWipe: z.boolean().optional(),
+		confirmClose: z.array(portClosureSchema).optional(),
 	})
 	.superRefine((input, context) => {
 		if (input.noPreLaunchScript && input.preLaunchScript !== undefined) {

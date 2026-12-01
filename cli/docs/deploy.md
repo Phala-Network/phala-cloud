@@ -28,22 +28,23 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 
 ## Basic Options
 
-| Flag                         | Default            | Description                                                                                                                                                                                                                                                       |
-| ---------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-n, --name <name>`          | directory name     | CVM name                                                                                                                                                                                                                                                          |
-| `-c, --compose <path>`       | docker-compose.yml | Docker Compose file path                                                                                                                                                                                                                                          |
-| `-t, --instance-type <type>` | auto-selected      | Instance type (e.g., tdx.small, tdx.medium)                                                                                                                                                                                                                       |
-| `-r, --region <region>`      | auto-selected      | Preferred region (e.g., us-west, eu-central)                                                                                                                                                                                                                      |
-| `-e, --env <value>`          |                    | Environment variable (KEY=VALUE) or path to .env file. Repeatable                                                                                                                                                                                                 |
-| `--kms <type>`               | phala              | KMS type: phala, ethereum/eth, or base                                                                                                                                                                                                                            |
-| `--wait`                     | false              | Wait for the deployment to finish and fail if it failed. New CVM: wait until it is running. Update (`--cvm-id`): wait until the CVM is running again, or stays stopped if it was not running before the update                                                    |
-| `--dev` (alias `--dev-os`)   | false              | Enable SSH access. Without `--image` it picks the newest dstack release; on dstack 0.6+ it adds a `dev-box` service and saves it to your local compose file, below 0.6 (with `--image`) it deploys the dev variant of that release. An update re-adds the dev box |
-| `--public-logs`              | true               | Make CVM logs publicly accessible                                                                                                                                                                                                                                 |
-| `--no-public-logs`           |                    | Disable public log access                                                                                                                                                                                                                                         |
-| `--public-sysinfo`           | true               | Make CVM system info publicly accessible                                                                                                                                                                                                                          |
-| `--no-public-sysinfo`        |                    | Disable public system info access                                                                                                                                                                                                                                 |
-| `--listed`                   | false              | List CVM on Phala Trust Center                                                                                                                                                                                                                                    |
-| `--no-listed`                |                    | Don't list CVM on Trust Center                                                                                                                                                                                                                                    |
+| Flag                              | Default            | Description                                                                                                                                                                                                                                                       |
+| --------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-n, --name <name>`               | directory name     | CVM name                                                                                                                                                                                                                                                          |
+| `-c, --compose <path>`            | docker-compose.yml | Docker Compose file path                                                                                                                                                                                                                                          |
+| `-t, --instance-type <type>`      | auto-selected      | Instance type (e.g., tdx.small, tdx.medium)                                                                                                                                                                                                                       |
+| `-r, --region <region>`           | auto-selected      | Preferred region (e.g., us-west, eu-central)                                                                                                                                                                                                                      |
+| `-e, --env <value>`               |                    | Environment variable (KEY=VALUE) or path to .env file. Repeatable                                                                                                                                                                                                 |
+| `--kms <type>`                    | phala              | KMS type: phala, ethereum/eth, or base                                                                                                                                                                                                                            |
+| `--confirm-close <8090\|22\|all>` |                    | Confirm that the `[port_policy]` table newly blocks port 8090, port 22, or every port. Repeatable. Needed when deploy cannot ask, such as in a script. See [Gateway port policy](#gateway-port-policy)                                                            |
+| `--wait`                          | false              | Wait for the deployment to finish and fail if it failed. New CVM: wait until it is running. Update (`--cvm-id`): wait until the CVM is running again, or stays stopped if it was not running before the update                                                    |
+| `--dev` (alias `--dev-os`)        | false              | Enable SSH access. Without `--image` it picks the newest dstack release; on dstack 0.6+ it adds a `dev-box` service and saves it to your local compose file, below 0.6 (with `--image`) it deploys the dev variant of that release. An update re-adds the dev box |
+| `--public-logs`                   | true               | Make CVM logs publicly accessible                                                                                                                                                                                                                                 |
+| `--no-public-logs`                |                    | Disable public log access                                                                                                                                                                                                                                         |
+| `--public-sysinfo`                | true               | Make CVM system info publicly accessible                                                                                                                                                                                                                          |
+| `--no-public-sysinfo`             |                    | Disable public system info access                                                                                                                                                                                                                                 |
+| `--listed`                        | false              | List CVM on Phala Trust Center                                                                                                                                                                                                                                    |
+| `--no-listed`                     |                    | Don't list CVM on Trust Center                                                                                                                                                                                                                                    |
 
 ## Advanced Options
 
@@ -68,6 +69,8 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 | `--launch-token-hash <hash>` |                         | Update only: set `requirements.launch_token_hash` to the hash printed by `phala apps launch-token set`; `""` removes it                                                                         |
 | `--event-log-version <1\|2>` |                         | Event log digest format (dstack OS 0.6.0+)                                                                                                                                                      |
 | `--ephemeral-data-disk`      |                         | Format the data disk on every boot (dstack OS 0.6.3+); `--no-ephemeral-data-disk` sets it to false                                                                                              |
+| `--gpu-policy <preset>`      |                         | GPU CVMs: set `requirements.gpu_policy` to `attestation-off` or `devtools`. On update, replaces the stored policy. See [gpu-policy](./gpu-policy.md)                                            |
+| `--gpu-policy-file <path>`   |                         | GPU CVMs: set `requirements.gpu_policy` to the JSON object in the file, sent exactly as written. Cannot be combined with `--gpu-policy`                                                         |
 | `--gateway` / `--no-gateway` | true                    | Route the CVM through the gateway                                                                                                                                                               |
 | `--confirm-data-wipe`        | false                   | Confirm an update that turns on `docker_cleanup`, `runtime_tmpfs` or `--ephemeral-data-disk`, which erase data or leave existing container data on disk unused                                  |
 | `--debug`                    | false                   | Enable debug logging                                                                                                                                                                            |
@@ -93,6 +96,7 @@ With `--cvm-id` (or a CVM ID in `phala.toml`), deploy sends the compose file and
 - `--public-logs`, `--public-sysinfo`, `--public-tcbinfo` and their `--no-` forms
 - `--pre-launch-script`, `--no-pre-launch-script`, `-e`, `--force-stop`, `--prepare-only`
 - `--secure-time`, `--gateway` / `--no-gateway`, `--event-log-version`, `--ephemeral-data-disk` / `--no-ephemeral-data-disk` (sent as a compose merge patch)
+- `--gpu-policy` and `--gpu-policy-file` (replace the whole GPU policy; to remove the policy use `phala gpu-policy reset`)
 - `--init-script` (replaces the CVM's init scripts), `--clear-init-scripts` (removes them all) and `--confirm-data-wipe`
 - `--launch-token-hash` (must be the hash of the app's launch token; `""` removes it)
 
@@ -110,7 +114,7 @@ These flags set how a CVM is created and cannot be changed afterwards: `--name`,
 
 ## Raw app compose
 
-`--app-compose <path>` sends a whole app-compose JSON file. Phala Cloud parses it with the same rules as a compose built from flags, so the deployed bytes and compose hash follow its canonical form, not the file's bytes. The compose flags (`--compose`, `--runner`, `--pre-launch-script`, `--no-pre-launch-script`, `--fs`, `--secure-time`, `--public-*`, `--event-log-version`, `--ephemeral-data-disk`, `--gateway`, `--experimental-key-provider-type`) cannot be combined with it; set those fields in the file. `-e` still encrypts the env values; their keys must be in the file's `allowed_envs`.
+`--app-compose <path>` sends a whole app-compose JSON file. Phala Cloud parses it with the same rules as a compose built from flags, so the deployed bytes and compose hash follow its canonical form, not the file's bytes. The compose flags (`--compose`, `--runner`, `--pre-launch-script`, `--no-pre-launch-script`, `--fs`, `--secure-time`, `--public-*`, `--event-log-version`, `--ephemeral-data-disk`, `--gpu-policy`, `--gpu-policy-file`, `--gateway`, `--experimental-key-provider-type`) cannot be combined with it; set those fields in the file. `-e` still encrypts the env values; their keys must be in the file's `allowed_envs`.
 
 ## Launch token
 
@@ -125,6 +129,33 @@ When creating a CVM, deploy only puts a key into `DSTACK_AUTHORIZED_KEYS` (and s
 ```bash
 $ phala deploy --no-pre-launch-script
 ```
+
+## Gateway port policy
+
+A port policy tells the gateway which guest ports of the CVM it may forward.
+Declare it in a top-level `[port_policy]` table in `phala.toml`:
+
+```toml
+[port_policy]
+restrict_mode = true
+ports = [{ port = 8090 }, { port = 8080 }]
+```
+
+Deploy sends the whole table, on create and on update. It does not merge it
+with the policy the CVM already has. If you leave the table out, an existing
+CVM keeps its policy and a new CVM gets the Phala Cloud default. Do not use the
+table together with `--app-compose`.
+
+Some changes need an extra confirmation: newly blocking port `8090`, newly
+blocking port `22` on an existing CVM, or blocking every port. In a terminal,
+the CLI asks. In a script, pass `--confirm-close 8090`, `--confirm-close 22`,
+or `--confirm-close all`. When the policy blocks every port, only
+`--confirm-close all` works, and it also covers `8090` and `22`.
+
+After an update, the CLI warns about each published port that the policy
+leaves closed. See [Gateway port policy](./port-policy.md) for what closing
+port `8090` or `22` does, and the [`phala.toml` reference](./phala.toml.md#port_policy)
+for the table format.
 
 ## Examples
 

@@ -7,6 +7,7 @@ import {
 	getClientWithKey,
 	resolveAuthForContext,
 } from "@/src/lib/client";
+import { gpuPolicyFromDeployFlags } from "@/src/lib/gpu-policy";
 import {
 	CLOUD_URL,
 	DEFAULT_DISK_SIZE,
@@ -100,6 +101,20 @@ import {
 	rememberDevOsMode,
 } from "./dev-os-selection";
 import { runTwoPhaseComposeUpdate } from "@/src/lib/on-chain-update";
+import {
+	type GatewayPortPolicy,
+	GUEST_AGENT_PORT,
+	gatewayClosures,
+	gatewayPolicyEquivalent,
+	gatewayPortIsBlocked,
+	readDeclaredPortPolicy,
+	unlistedPortWarnings,
+} from "@/src/lib/port-policy";
+import {
+	canConfirmInteractively,
+	confirmGatewayClosures,
+	portPolicyErrorGuidance,
+} from "@/src/lib/port-policy-confirmation";
 import type { DeployCommandInput } from "./command";
 import {
 	createRecoveryError,
@@ -169,8 +184,11 @@ interface Options {
 	generateLaunchToken?: boolean;
 	eventLogVersion?: "1" | "2";
 	ephemeralDataDisk?: boolean;
+	gpuPolicy?: string;
+	gpuPolicyFile?: string;
 	gateway?: boolean;
 	confirmDataWipe?: boolean;
+	portPolicy?: GatewayPortPolicy;
 	[key: string]: unknown;
 }
 
@@ -257,6 +275,8 @@ const COMPOSE_SHAPING_FLAGS: ReadonlyArray<readonly [keyof Options, string]> = [
 	["publicTcbinfo", "--public-tcbinfo"],
 	["eventLogVersion", "--event-log-version"],
 	["ephemeralDataDisk", "--ephemeral-data-disk"],
+	["gpuPolicy", "--gpu-policy"],
+	["gpuPolicyFile", "--gpu-policy-file"],
 	["gateway", "--gateway"],
 	["experimentalKeyProviderType", "--experimental-key-provider-type"],
 ];
@@ -295,8 +315,14 @@ function composeFieldsFromOptions(options: Options): Record<string, unknown> {
 	if (options.eventLogVersion !== undefined) {
 		fields.event_log_version = Number(options.eventLogVersion);
 	}
-	if (options.ephemeralDataDisk !== undefined) {
-		fields.requirements = { ephemeral_data_disk: options.ephemeralDataDisk };
+	const gpuPolicy = gpuPolicyFromDeployFlags(options);
+	if (options.ephemeralDataDisk !== undefined || gpuPolicy !== undefined) {
+		fields.requirements = {
+			...(options.ephemeralDataDisk !== undefined && {
+				ephemeral_data_disk: options.ephemeralDataDisk,
+			}),
+			...(gpuPolicy !== undefined && { gpu_policy: gpuPolicy }),
+		};
 	}
 	return fields;
 }
@@ -314,6 +340,7 @@ export function buildUpdatePatchBody(
 	composeContent: string,
 	preLaunchScriptContent?: string,
 	currentRunner?: string,
+	currentPolicy?: GatewayPortPolicy,
 ): PatchCvmRequest {
 	const patchBody: PatchCvmRequest = { id: options.uuid };
 
@@ -365,6 +392,14 @@ export function buildUpdatePatchBody(
 			...compose.requirements,
 			launch_token_hash: options.launchTokenHash || null,
 		};
+	}
+	if (options.portPolicy) {
+		if (!gatewayPolicyEquivalent(currentPolicy, options.portPolicy)) {
+			compose.port_policy = options.portPolicy;
+		}
+		if (gatewayPortIsBlocked(options.portPolicy, GUEST_AGENT_PORT)) {
+			patchBody.guest_agent_gateway_access = "closed";
+		}
 	}
 	if (Object.keys(compose).length > 0) {
 		patchBody.compose = compose;
@@ -1153,6 +1188,7 @@ function buildComposeFile(
 		public_tcbinfo: privacySettings.publicTcbinfo,
 		secure_time: privacySettings.secureTime,
 		...composeFieldsFromOptions(options),
+		...(options.portPolicy ? { port_policy: options.portPolicy } : {}),
 	};
 	// The bash runner runs a script instead of Docker Compose YAML.
 	if (options.runner === "bash") {
@@ -1217,6 +1253,9 @@ export const buildProvisionPayload = (
 				listed: privacySettings.listed,
 			};
 
+	if (gatewayPortIsBlocked(options.portPolicy, GUEST_AGENT_PORT)) {
+		payload.guest_agent_gateway_access = "closed";
+	}
 	if (options.initScript !== undefined && options.initScript.length > 0) {
 		payload.init_scripts = options.initScript;
 	}
@@ -1782,6 +1821,7 @@ const updateCvm = async (
 	context: CommandContext,
 	preLaunchScriptContent: string | undefined,
 	target: UpdateTarget,
+	currentPolicy?: GatewayPortPolicy,
 ): Promise<boolean> => {
 	// biome-ignore lint/suspicious/noExplicitAny: type inference issue with @phala/cloud library
 	const cvm = target.cvm as any;
@@ -1792,6 +1832,7 @@ const updateCvm = async (
 		docker_compose_yml,
 		preLaunchScriptContent,
 		cvm.compose_file?.runner,
+		currentPolicy,
 	);
 	if (envs && envs.length > 0) {
 		patchBody.allowed_envs = envs.map((env) => env.key);
@@ -1821,6 +1862,12 @@ const updateCvm = async (
 
 	const result = patchResult.data;
 	if (validatedOptions.prepareOnly && result.requiresOnChainHash === false) {
+		for (const warning of unlistedPortWarnings(
+			result.portPolicyUnlistedPorts,
+			target.vmUuid,
+		)) {
+			context.stderr.write(`${warning}\n`);
+		}
 		if (result.status === "no_change") {
 			// The API found nothing to apply: the CVM already runs this
 			// configuration and no commit token exists, so this is a success.
@@ -1830,6 +1877,7 @@ const updateCvm = async (
 				context.success({
 					prepare_only: true,
 					no_change: true,
+					port_policy_unlisted_ports: result.portPolicyUnlistedPorts,
 					message,
 					...composeFileUpdatedField(validatedOptions),
 				});
@@ -1855,6 +1903,7 @@ const updateCvm = async (
 					compose_hash: composeHash,
 					compose_hash_changed: result.composeHashChanged,
 					onchain_kms: result.onchainKms,
+					port_policy_unlisted_ports: result.portPolicyUnlistedPorts,
 					message,
 					...composeFileUpdatedField(validatedOptions),
 				});
@@ -1898,6 +1947,11 @@ const updateCvm = async (
 						`Compose hash not found on-chain. Contract: ${cvm.app_id}`,
 					);
 				}
+				if (
+					portPolicyErrorGuidance(confirmResult.error, validatedOptions.uuid)
+				) {
+					throw confirmResult.error;
+				}
 				throw new Error(
 					`Failed to confirm CVM update after on-chain registration: ${errMsg}`,
 				);
@@ -1924,6 +1978,12 @@ const updateCvm = async (
 	if (!("correlationId" in outcome)) {
 		// --prepare-only on an on-chain CVM: registered, not applied yet.
 		return false;
+	}
+	for (const warning of unlistedPortWarnings(
+		outcome.portPolicyUnlistedPorts,
+		target.vmUuid,
+	)) {
+		context.stderr.write(`${warning}\n`);
 	}
 	const correlationId = getCvmOperationId(outcome.correlationId);
 	const acceptance = readFinalityAcceptance(
@@ -2011,6 +2071,7 @@ const updateCvm = async (
 					name: cvm.name,
 					app_id: cvm.app_id,
 					dashboard_url: `${CLOUD_URL}/dashboard/cvms/${cvm.vm_uuid}`,
+					port_policy_unlisted_ports: outcome.portPolicyUnlistedPorts,
 					...(trackedOperation
 						? {
 								status: pending
@@ -2362,6 +2423,12 @@ export async function runDeploy(
 				"--prepare-only requires an existing CVM and cannot be combined with --commit.",
 			);
 		}
+		const portPolicy = context.projectConfig.port_policy;
+		if (portPolicy && input.appCompose) {
+			throw new Error(
+				"Do not combine [port_policy] in phala.toml with --app-compose. Choose one place to declare the policy.",
+			);
+		}
 		// Reject create-only flags before --commit handling, file reads or any
 		// prompt, so an invalid update fails first.
 		if (context.cvmId) {
@@ -2369,6 +2436,8 @@ export async function runDeploy(
 		} else {
 			assertCreateOptions(input);
 		}
+		// Fail on a bad preset or policy file before any file read or prompt.
+		gpuPolicyFromDeployFlags(input);
 
 		// Handle --commit mode: skip compose file reading entirely
 		// commit-update endpoint is token-based (no API key required),
@@ -2416,6 +2485,22 @@ export async function runDeploy(
 		const updateTarget = uuid
 			? await fetchUpdateTarget(client, uuid)
 			: undefined;
+		let currentPolicy: GatewayPortPolicy | undefined;
+		if (portPolicy) {
+			if (updateTarget) {
+				const cvm = readMapping(updateTarget.cvm);
+				if (!cvm?.vm_uuid)
+					throw new Error("Phala Cloud did not return the CVM's VM UUID.");
+				currentPolicy = readDeclaredPortPolicy(cvm.compose_file);
+			}
+			const confirmed = await confirmGatewayClosures(
+				context,
+				gatewayClosures(currentPolicy, portPolicy, updateTarget === undefined),
+				input.confirmClose ?? [],
+				canConfirmInteractively(context, input.json),
+			);
+			if (!confirmed) return 1;
+		}
 
 		// The dev OS mode decides the payload: below dstack 0.6 it picks the dev
 		// image, on 0.6 and newer it adds the dev box service to the compose.
@@ -2430,7 +2515,7 @@ export async function runDeploy(
 			devOsPlan?.image !== undefined && devOsPlan.image !== input.image
 				? devOsPlan.image
 				: undefined;
-		const deployInput: Options = { ...input };
+		const deployInput: Options = { ...input, portPolicy };
 		if (devOsImage) deployInput.image = devOsImage;
 		if (devOsPlan?.defaulted && devOsImage) {
 			logger.info(
@@ -2562,7 +2647,7 @@ export async function runDeploy(
 			const applied = await updateCvm(
 				{
 					...deployInput,
-					uuid: updateTarget.id,
+					uuid: portPolicy ? updateTarget.vmUuid : updateTarget.id,
 				},
 				docker_compose_yml,
 				envs,
@@ -2571,6 +2656,7 @@ export async function runDeploy(
 				context,
 				preLaunchScriptContent,
 				updateTarget,
+				currentPolicy,
 			);
 			// Only an applied update changes what a later update should do.
 			if (applied) {
@@ -2598,11 +2684,16 @@ export async function runDeploy(
 		context.failWithError(addComposeFanOutHint(error, isUpdate), {
 			operation: isUpdate ? "CVM update" : "CVM deployment",
 			debug: input.debug,
-			guidance: isUpdate
-				? isDataWipeConfirmError(error)
-					? DATA_WIPE_CONFIRM_GUIDANCE
-					: "Check the CVM status before retrying. Include the Request ID when contacting support."
-				: "Include the Request ID when contacting support.",
+			guidance:
+				portPolicyErrorGuidance(
+					error,
+					input.cvmId ?? context.projectConfig.cvm_id,
+				) ??
+				(isUpdate
+					? isDataWipeConfirmError(error)
+						? DATA_WIPE_CONFIRM_GUIDANCE
+						: "Check the CVM status before retrying. Include the Request ID when contacting support."
+					: "Include the Request ID when contacting support."),
 		});
 		return 1;
 	}

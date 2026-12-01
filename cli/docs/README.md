@@ -24,14 +24,16 @@ For installation and quick start, see the [README](../README.md).
 
 ## App Management
 
-| Command                   | Description                                             |
-| ------------------------- | ------------------------------------------------------- |
-| [apps](./apps.md)         | List deployed CVMs                                      |
-| [cvms](./cvms.md)         | Manage CVMs (start, stop, restart, delete, resize, ...) |
-| [link](./link.md)         | Link a local directory to a CVM                         |
-| [domains](./domains.md)   | Manage custom domains and the dstack-ingress sidecar    |
-| [nodes](./nodes.md)       | List TEE worker nodes                                   |
-| [ssh-keys](./ssh-keys.md) | Manage account SSH keys and per-CVM authorization       |
+| Command                         | Description                                             |
+| ------------------------------- | ------------------------------------------------------- |
+| [apps](./apps.md)               | List deployed CVMs                                      |
+| [cvms](./cvms.md)               | Manage CVMs (start, stop, restart, delete, resize, ...) |
+| [gpu-policy](./gpu-policy.md)   | Show or change the GPU policy of a GPU CVM              |
+| [link](./link.md)               | Link a local directory to a CVM                         |
+| [domains](./domains.md)         | Manage custom domains and the dstack-ingress sidecar    |
+| [port-policy](./port-policy.md) | Read or change a CVM's gateway port policy              |
+| [nodes](./nodes.md)             | List TEE worker nodes                                   |
+| [ssh-keys](./ssh-keys.md)       | Manage account SSH keys and per-CVM authorization       |
 
 ## CVM Operations
 
@@ -67,5 +69,5 @@ For installation and quick start, see the [README](../README.md).
 
 ## Configuration
 
-- Project config: `phala.toml` in working directory (see [deploy](./deploy.md))
+- Project config: [`phala.toml`](./phala.toml.md) in the working directory
 - Credentials: `~/.phala-cloud/`
