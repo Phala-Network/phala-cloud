@@ -173,7 +173,8 @@ const CommitCvmProvisionBaseSchema = z
     vcpu: z.number(),
     memory: z.number(),
     disk_size: z.number(),
-    manifest_version: z.coerce.number().nullable().default(2),
+    // Legacy composes return integer 2; dstack 0.6.0+ returns string "3".
+    manifest_version: z.union([z.number(), z.string()]).nullable().default(2),
     version: z.string().nullable().default("1.0.0"),
     runner: z.string().nullable().default("docker-compose"),
     docker_compose_file: z.string().nullable(),

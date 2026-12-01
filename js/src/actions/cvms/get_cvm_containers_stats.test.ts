@@ -63,6 +63,8 @@ describe("getCvmContainersStats", () => {
       expect(result.is_online).toBe(true);
       expect(result.containers?.length).toBe(1);
       expect(result.containers?.[0].names).toEqual(["/app"]);
+      // Numeric manifest_version (legacy composes) is preserved as a number
+      expect(result.manifest_version).toBe(1);
     });
 
     it("should accept manifest_version as numeric string (dstack 0.6.0+)", async () => {
@@ -95,7 +97,8 @@ describe("getCvmContainersStats", () => {
 
       const result = await getCvmContainersStats(mockClient as Client, { id: "test-cvm-id" });
 
-      expect(result.manifest_version).toBe(3);
+      // String manifest_version must be preserved as-is, not coerced to a number
+      expect(result.manifest_version).toBe("3");
     });
 
     it("should throw error for invalid id", async () => {
