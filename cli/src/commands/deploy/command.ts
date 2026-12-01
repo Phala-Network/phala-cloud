@@ -285,6 +285,24 @@ export const deployCommandMeta: CommandMeta = {
 			group: "advanced",
 		},
 		{
+			name: "gpu-policy",
+			description:
+				"Set the GPU policy of a GPU CVM: attestation-off or devtools. Replaces the stored policy on an existing CVM. See phala gpu-policy --help",
+			type: "string",
+			target: "gpuPolicy",
+			argumentName: "preset",
+			group: "advanced",
+		},
+		{
+			name: "gpu-policy-file",
+			description:
+				"Set the GPU policy of a GPU CVM from a JSON object file, sent exactly as written. Replaces the stored policy on an existing CVM",
+			type: "string",
+			target: "gpuPolicyFile",
+			argumentName: "path",
+			group: "advanced",
+		},
+		{
 			name: "gateway",
 			description: "Route the CVM through the gateway (default: true)",
 			type: "boolean",
@@ -558,6 +576,8 @@ export const deployCommandSchema = z
 		generateLaunchToken: z.boolean().optional(),
 		eventLogVersion: z.enum(["1", "2"]).optional(),
 		ephemeralDataDisk: z.boolean().optional(),
+		gpuPolicy: z.string().optional(),
+		gpuPolicyFile: z.string().optional(),
 		gateway: z.boolean().optional(),
 		confirmDataWipe: z.boolean().optional(),
 		confirmClose: z.array(portClosureSchema).optional(),

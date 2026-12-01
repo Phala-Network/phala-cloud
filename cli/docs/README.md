@@ -28,6 +28,7 @@ For installation and quick start, see the [README](../README.md).
 | ------------------------------- | ------------------------------------------------------- |
 | [apps](./apps.md)               | List deployed CVMs                                      |
 | [cvms](./cvms.md)               | Manage CVMs (start, stop, restart, delete, resize, ...) |
+| [gpu-policy](./gpu-policy.md)   | Show or change the GPU policy of a GPU CVM              |
 | [link](./link.md)               | Link a local directory to a CVM                         |
 | [domains](./domains.md)         | Manage custom domains and the dstack-ingress sidecar    |
 | [port-policy](./port-policy.md) | Read or change a CVM's gateway port policy              |

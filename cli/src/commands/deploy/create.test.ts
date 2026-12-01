@@ -1073,6 +1073,61 @@ describe("phala deploy (create)", () => {
 		expect(body.launch_token).toBe(LAUNCH_TOKEN);
 	});
 
+	test("puts --gpu-policy and --ephemeral-data-disk in one requirements object", async () => {
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			gpuPolicy: "devtools",
+			ephemeralDataDisk: true,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const body = prepareRequest().body as {
+			compose_file: { requirements: unknown };
+		};
+		expect(body.compose_file.requirements).toEqual({
+			ephemeral_data_disk: true,
+			gpu_policy: { allow_devtools: true, attest_gpu: false },
+		});
+	});
+
+	test("sends --gpu-policy-file exactly as written, without defaults", async () => {
+		const policyPath = path.join(tmpDir, "create-gpu-policy.json");
+		await fs.writeFile(policyPath, '{"attest_gpu": true}');
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			gpuPolicyFile: policyPath,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const body = prepareRequest().body as {
+			compose_file: { requirements: unknown };
+		};
+		expect(body.compose_file.requirements).toEqual({
+			gpu_policy: { attest_gpu: true },
+		});
+	});
+
+	test.each([
+		[{ gpuPolicy: "attestation-off" }, "--gpu-policy"],
+		[{ gpuPolicyFile: "policy.json" }, "--gpu-policy-file"],
+	])(
+		"rejects %p with --app-compose before any request",
+		async (flags, flag) => {
+			const { exitCode, failure } = await deploy({
+				appCompose: appComposePath,
+				...flags,
+			});
+
+			expect(exitCode).toBe(1);
+			expect((failure as Error).message).toContain(
+				`${flag} cannot be used with --app-compose`,
+			);
+			expect(requests).toEqual([]);
+		},
+	);
+
 	test("sends an init script name it does not know without rejecting it", async () => {
 		const { exitCode, failure } = await deploy({
 			compose: composePath,

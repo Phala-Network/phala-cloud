@@ -69,6 +69,8 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 | `--launch-token-hash <hash>` |                         | Update only: set `requirements.launch_token_hash` to the hash printed by `phala apps launch-token set`; `""` removes it                                                                         |
 | `--event-log-version <1\|2>` |                         | Event log digest format (dstack OS 0.6.0+)                                                                                                                                                      |
 | `--ephemeral-data-disk`      |                         | Format the data disk on every boot (dstack OS 0.6.3+); `--no-ephemeral-data-disk` sets it to false                                                                                              |
+| `--gpu-policy <preset>`      |                         | GPU CVMs: set `requirements.gpu_policy` to `attestation-off` or `devtools`. On update, replaces the stored policy. See [gpu-policy](./gpu-policy.md)                                            |
+| `--gpu-policy-file <path>`   |                         | GPU CVMs: set `requirements.gpu_policy` to the JSON object in the file, sent exactly as written. Cannot be combined with `--gpu-policy`                                                         |
 | `--gateway` / `--no-gateway` | true                    | Route the CVM through the gateway                                                                                                                                                               |
 | `--confirm-data-wipe`        | false                   | Confirm an update that turns on `docker_cleanup`, `runtime_tmpfs` or `--ephemeral-data-disk`, which erase data or leave existing container data on disk unused                                  |
 | `--debug`                    | false                   | Enable debug logging                                                                                                                                                                            |
@@ -94,6 +96,7 @@ With `--cvm-id` (or a CVM ID in `phala.toml`), deploy sends the compose file and
 - `--public-logs`, `--public-sysinfo`, `--public-tcbinfo` and their `--no-` forms
 - `--pre-launch-script`, `--no-pre-launch-script`, `-e`, `--force-stop`, `--prepare-only`
 - `--secure-time`, `--gateway` / `--no-gateway`, `--event-log-version`, `--ephemeral-data-disk` / `--no-ephemeral-data-disk` (sent as a compose merge patch)
+- `--gpu-policy` and `--gpu-policy-file` (replace the whole GPU policy; to remove the policy use `phala gpu-policy reset`)
 - `--init-script` (replaces the CVM's init scripts), `--clear-init-scripts` (removes them all) and `--confirm-data-wipe`
 - `--launch-token-hash` (must be the hash of the app's launch token; `""` removes it)
 
@@ -109,7 +112,7 @@ These flags set how a CVM is created and cannot be changed afterwards: `--name`,
 
 ## Raw app compose
 
-`--app-compose <path>` sends a whole app-compose JSON file. Phala Cloud parses it with the same rules as a compose built from flags, so the deployed bytes and compose hash follow its canonical form, not the file's bytes. The compose flags (`--compose`, `--runner`, `--pre-launch-script`, `--no-pre-launch-script`, `--fs`, `--secure-time`, `--public-*`, `--event-log-version`, `--ephemeral-data-disk`, `--gateway`, `--experimental-key-provider-type`) cannot be combined with it; set those fields in the file. `-e` still encrypts the env values; their keys must be in the file's `allowed_envs`.
+`--app-compose <path>` sends a whole app-compose JSON file. Phala Cloud parses it with the same rules as a compose built from flags, so the deployed bytes and compose hash follow its canonical form, not the file's bytes. The compose flags (`--compose`, `--runner`, `--pre-launch-script`, `--no-pre-launch-script`, `--fs`, `--secure-time`, `--public-*`, `--event-log-version`, `--ephemeral-data-disk`, `--gpu-policy`, `--gpu-policy-file`, `--gateway`, `--experimental-key-provider-type`) cannot be combined with it; set those fields in the file. `-e` still encrypts the env values; their keys must be in the file's `allowed_envs`.
 
 ## Launch token
 
