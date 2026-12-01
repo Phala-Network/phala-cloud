@@ -324,8 +324,11 @@ function composeFieldsFromOptions(options: Options): Record<string, unknown> {
 		requirements.gpu_policy = gpuPolicy;
 	}
 	if (options.platform !== undefined) {
-		// A repeated platform adds nothing; send each once.
-		requirements.platforms = [...new Set(options.platform)];
+		// A repeated platform adds nothing; send each once. Sort so the same set
+		// always serializes identically: canonical JSON preserves array order,
+		// and dstack's guest check is order-insensitive, so sorting keeps the
+		// compose hash stable regardless of flag order.
+		requirements.platforms = [...new Set(options.platform)].sort();
 	}
 	if (Object.keys(requirements).length > 0) {
 		fields.requirements = requirements;

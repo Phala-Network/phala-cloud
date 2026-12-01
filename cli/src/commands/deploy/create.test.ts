@@ -1143,7 +1143,7 @@ describe("phala deploy (create)", () => {
 		>;
 		expect(composeFile.requirements).toEqual({
 			ephemeral_data_disk: false,
-			platforms: ["dstack-tdx", "dstack-amd-sev-snp"],
+			platforms: ["dstack-amd-sev-snp", "dstack-tdx"],
 		});
 	});
 
