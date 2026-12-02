@@ -71,6 +71,7 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 | `--ephemeral-data-disk`      |                         | Format the data disk on every boot (dstack OS 0.6.3+); `--no-ephemeral-data-disk` sets it to false                                                                                              |
 | `--gpu-policy <preset>`      |                         | GPU CVMs: set `requirements.gpu_policy` to `attestation-off` or `devtools`. On update, replaces the stored policy. See [gpu-policy](./gpu-policy.md)                                            |
 | `--gpu-policy-file <path>`   |                         | GPU CVMs: set `requirements.gpu_policy` to the JSON object in the file, sent exactly as written. Cannot be combined with `--gpu-policy`                                                         |
+| `--platform <name>`          |                         | Attestation platform the CVM may boot on (repeatable); sets `requirements.platforms` (dstack OS 0.6.0+). See [Restricting attestation platforms](#restricting-attestation-platforms)            |
 | `--gateway` / `--no-gateway` | true                    | Route the CVM through the gateway                                                                                                                                                               |
 | `--confirm-data-wipe`        | false                   | Confirm an update that turns on `docker_cleanup`, `runtime_tmpfs` or `--ephemeral-data-disk`, which erase data or leave existing container data on disk unused                                  |
 | `--debug`                    | false                   | Enable debug logging                                                                                                                                                                            |
@@ -99,6 +100,7 @@ With `--cvm-id` (or a CVM ID in `phala.toml`), deploy sends the compose file and
 - `--gpu-policy` and `--gpu-policy-file` (replace the whole GPU policy; to remove the policy use `phala gpu-policy reset`)
 - `--init-script` (replaces the CVM's init scripts), `--clear-init-scripts` (removes them all) and `--confirm-data-wipe`
 - `--launch-token-hash` (must be the hash of the app's launch token; `""` removes it)
+- `--platform` (replaces `requirements.platforms`)
 
 Turning on an init script or `--ephemeral-data-disk` that erases data or leaves existing container data on disk unused needs `--confirm-data-wipe`. If you leave it out, the server rejects the update and the CLI tells you to rerun with the flag. Turning the gateway off removes the CVM from the gateway after the update.
 
@@ -112,7 +114,23 @@ These flags set how a CVM is created and cannot be changed afterwards: `--name`,
 
 ## Raw app compose
 
-`--app-compose <path>` sends a whole app-compose JSON file. Phala Cloud parses it with the same rules as a compose built from flags, so the deployed bytes and compose hash follow its canonical form, not the file's bytes. The compose flags (`--compose`, `--runner`, `--pre-launch-script`, `--no-pre-launch-script`, `--fs`, `--secure-time`, `--public-*`, `--event-log-version`, `--ephemeral-data-disk`, `--gpu-policy`, `--gpu-policy-file`, `--gateway`, `--experimental-key-provider-type`) cannot be combined with it; set those fields in the file. `-e` still encrypts the env values; their keys must be in the file's `allowed_envs`.
+`--app-compose <path>` sends a whole app-compose JSON file. Phala Cloud parses it with the same rules as a compose built from flags, so the deployed bytes and compose hash follow its canonical form, not the file's bytes. The compose flags (`--compose`, `--runner`, `--pre-launch-script`, `--no-pre-launch-script`, `--fs`, `--secure-time`, `--public-*`, `--event-log-version`, `--ephemeral-data-disk`, `--gpu-policy`, `--gpu-policy-file`, `--platform`, `--gateway`, `--experimental-key-provider-type`) cannot be combined with it; set those fields in the file. `-e` still encrypts the env values; their keys must be in the file's `allowed_envs`.
+
+## manifest_version
+
+Phala Cloud sets the app compose's `manifest_version` from the OS image, whatever the request or an `--app-compose` file carries: the integer `2` below dstack 0.6.0 and the string `"3"` from 0.6.0 on. dstack 0.5.x guests accept integer manifest versions and refuse to boot `"3"`, so a compose with an integer `manifest_version` also boots on every 0.5.x OS image the KMS admits, development images with sshd included. Deploy reports this as a warning when it can tell the CVM runs a dstack OS below 0.6.0: an `--image` the OS image catalog places there, or, for an update without `--image`, the CVM's current OS. The deployment still goes ahead; move to a dstack 0.6.0+ image to get `"3"`.
+
+## Restricting attestation platforms
+
+`requirements.platforms` lists the attestation platforms a compose may boot on: `dstack-tdx`, `dstack-gcp-tdx`, `dstack-amd-sev-snp`, `dstack-nitro-enclave` and `dstack-aws-nitro-tpm`. The guest checks it at boot and refuses to start anywhere else. Unset, the compose boots on any platform the KMS admits. It is part of the compose hash and needs dstack OS 0.6.0+, whose app compose carries the string `manifest_version` `"3"`; older guests do not enforce it.
+
+Deploy leaves it unset unless you pass `--platform`, so existing composes and their hashes do not change. Pass the platform the CVM runs on, repeating the flag to allow more than one:
+
+```bash
+phala deploy -c docker-compose.yml --image <0.6.0+ image> --platform dstack-tdx
+```
+
+A list that leaves out the platform the CVM is placed on makes it fail to boot. On update, `--platform` replaces the list. To remove it, stage `{"compose": {"requirements": {"platforms": null}}}` with `phala cvms draft stage <cvm> --patch-file <file>`. In an `--app-compose` file, set `requirements.platforms` directly.
 
 ## Launch token
 

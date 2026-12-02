@@ -1128,6 +1128,35 @@ describe("phala deploy (create)", () => {
 		},
 	);
 
+	test("sends --platform as requirements.platforms, each platform once", async () => {
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			platform: ["dstack-tdx", "dstack-amd-sev-snp", "dstack-tdx"],
+			ephemeralDataDisk: false,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const composeFile = prepareRequest().body?.compose_file as Record<
+			string,
+			unknown
+		>;
+		expect(composeFile.requirements).toEqual({
+			ephemeral_data_disk: false,
+			platforms: ["dstack-tdx", "dstack-amd-sev-snp"],
+		});
+	});
+
+	test("leaves requirements out without a requirements flag", async () => {
+		const { exitCode } = await deploy({ compose: composePath });
+
+		expect(exitCode).toBe(0);
+		const composeFile = prepareRequest().body?.compose_file as Record<
+			string,
+			unknown
+		>;
+		expect("requirements" in composeFile).toBe(false);
+	});
 	test("sends an init script name it does not know without rejecting it", async () => {
 		const { exitCode, failure } = await deploy({
 			compose: composePath,
@@ -1561,6 +1590,7 @@ describe("phala deploy (create)", () => {
 		[{ publicLogs: false }, "--public-logs"],
 		[{ noPreLaunchScript: true }, "--no-pre-launch-script"],
 		[{ gateway: false }, "--gateway"],
+		[{ platform: ["dstack-tdx"] }, "--platform"],
 	])(
 		"rejects compose flag %p with --app-compose before any request",
 		async (flags, flag) => {
