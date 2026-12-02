@@ -82,6 +82,7 @@ By default, `phala deploy` uses the Phala Cloud pre-launch script. Use `--no-pre
 | Command                            | Description                       |
 | ---------------------------------- | --------------------------------- |
 | [`api`](docs/api.md)               | Make authenticated API requests   |
+| [`mcp`](docs/mcp.md)               | Local MCP server for AI agents    |
 | [`self`](docs/self.md)             | CLI self-management (update)      |
 | [`completion`](docs/completion.md) | Generate shell completion scripts |
 

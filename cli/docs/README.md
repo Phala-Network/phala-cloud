@@ -51,6 +51,7 @@ For installation and quick start, see the [README](../README.md).
 | Command                       | Description                         |
 | ----------------------------- | ----------------------------------- |
 | [api](./api.md)               | Make authenticated API requests     |
+| [mcp](./mcp.md)               | Local MCP server for AI agents      |
 | [self](./self.md)             | CLI self-management (update)        |
 | [config](./config.md)         | Manage local CLI configuration      |
 | [simulator](./simulator.md)   | Local TEE simulator for development |

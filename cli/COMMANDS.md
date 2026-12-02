@@ -250,6 +250,26 @@ phala docs read /dstack/getting-started
 phala docs grep PHALA_CLOUD_API_KEY --files
 ```
 
+## MCP Server
+
+### `phala mcp`
+
+Run a local Model Context Protocol server over stdio so an AI agent can manage your CVMs. It uses the CLI's credential (or `--api-key`), lists only the tools that credential can call, and waits for a person to approve operations that need approval in the Phala Cloud console.
+
+**Options:**
+
+- `--api-token, --api-key <token>`: Use this API key instead of the logged-in credential
+- `--approval-wait <seconds>`: How long a tool call waits for an approval (default: 300; 0 returns at once)
+- `--openapi-url <url>`: OpenAPI document that lists the scopes each operation needs
+
+**Example:**
+
+```bash
+claude mcp add phala -- phala mcp
+```
+
+See [docs/mcp.md](docs/mcp.md) for the tool list and the approval flow.
+
 ## Examples
 
 Here are some examples of how to use the Phala Cloud CLI:
