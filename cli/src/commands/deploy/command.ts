@@ -19,6 +19,8 @@ import { z } from "zod";
 /**
  * Attestation platforms `requirements.platforms` may name. dstack refuses to
  * boot a compose that names any other value, so the CLI rejects it up front.
+ * Source of truth: the TeeVariant enum in the dstack repo
+ * (dstack-types/src/lib.rs) — mirror any new dstack platform here.
  */
 export const ATTESTATION_PLATFORMS = [
 	"dstack-tdx",
