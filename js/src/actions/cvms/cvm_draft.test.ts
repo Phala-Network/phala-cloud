@@ -364,7 +364,7 @@ it("returns accepted updates when the response has no operation ID to track", as
     Response.json(wire, { status: 202 }),
   );
   const request = { id: cvmId, composeHash: previewHash, transactionHash: "already-registered" };
-  const accepted = { correlationId: "", finalityWait, status: wire.status };
+  const accepted = { correlationId: "", finalityWait, status: wire.status, message: wire.message };
   await expect(confirmCvmPatch(client, request)).resolves.toEqual(accepted);
   await expect(commitCvmUpdate(client, { ...request, token: "token" })).resolves.toEqual(accepted);
   await expect(patchCvm(client, { id: cvmId, ...patch })).resolves.toEqual({
