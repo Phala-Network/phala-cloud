@@ -392,7 +392,8 @@ class CvmInfoV20260121(CloudModel):
     base_image: str | None = None
     features: list[str] | None = Field(default_factory=list)
     runner: str | None = None
-    manifest_version: str | None = None
+    # int 2 for legacy composes, "3" from dstack 0.6.0 on; never coerce between them.
+    manifest_version: int | str | None = None
     hourly_rate: CvmHourlyRateV20260121 | None = None
     billing_interval: str | None = None
     gpu_rental_order: CvmGpuRentalOrderInfoV20260121 | None = None
@@ -449,7 +450,8 @@ class CvmInfoV20260522(CloudModel):
     base_image: str | None = None
     features: list[str] | None = Field(default_factory=list)
     runner: str | None = None
-    manifest_version: str | None = None
+    # int 2 for legacy composes, "3" from dstack 0.6.0 on; never coerce between them.
+    manifest_version: int | str | None = None
     hourly_rate: CvmHourlyRateV20260121 | None = None
     billing_interval: str | None = None
     gpu_rental_order: CvmGpuRentalOrderInfoV20260121 | None = None
@@ -538,7 +540,8 @@ class ReplicaVM(CloudModel):
     vcpu: int
     memory: int
     disk_size: int
-    manifest_version: int | None = None
+    # int 2 for legacy composes, "3" from dstack 0.6.0 on; never coerce between them.
+    manifest_version: int | str | None = None
     version: str | None = None
     runner: str | None = None
     docker_compose_file: str | None = None

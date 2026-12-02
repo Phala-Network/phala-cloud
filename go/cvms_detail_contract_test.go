@@ -2,6 +2,7 @@ package phala
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -96,5 +97,32 @@ func TestCVMGPUStatus(t *testing.T) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != 404 {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestCVMInfoManifestVersionAcceptsNumberAndString(t *testing.T) {
+	// The backend returns manifest_version as a JSON number (2) for legacy
+	// composes and as a JSON string ("3") for dstack 0.6.0+ composes.
+	// A JSON null is kept verbatim as the 4-byte value `null` by
+	// json.RawMessage, so len==0 only means the field was absent.
+	for _, tc := range []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{"legacy number", `{"name":"app","resource":{},"status":"running","manifest_version":2}`, "2"},
+		{"string", `{"name":"app","resource":{},"status":"running","manifest_version":"3"}`, `"3"`},
+		{"absent", `{"name":"app","resource":{},"status":"running"}`, ""},
+		{"null is kept verbatim", `{"name":"app","resource":{},"status":"running","manifest_version":null}`, "null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var info CVMInfo
+			if err := json.Unmarshal([]byte(tc.payload), &info); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if string(info.ManifestVer) != tc.want {
+				t.Fatalf("ManifestVer = %s, want %s", info.ManifestVer, tc.want)
+			}
+		})
 	}
 }

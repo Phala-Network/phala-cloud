@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -364,6 +365,42 @@ func TestRedeployCVMRevisionAllowEnvMismatch(t *testing.T) {
 			}
 			if tc.wantAllow && got != true {
 				t.Errorf("allow_env_mismatch = %v, want true", got)
+			}
+		})
+	}
+}
+
+func TestReplicaVMManifestVersionAcceptsNumberAndString(t *testing.T) {
+	// The backend returns manifest_version as a JSON number (2) for legacy
+	// composes and as a JSON string ("3") for dstack 0.6.0+ composes.
+	// A JSON null is kept verbatim as the 4-byte value `null` by
+	// json.RawMessage, so len==0 only means the field was absent.
+	for _, tc := range []struct {
+		name    string
+		payload string
+		want    string
+	}{
+		{"legacy number", `{"id":"vm-1","name":"vm","status":"running","teepod_id":1,"app_id":"app-1","vcpu":2,"memory":4096,"disk_size":40,"created_at":"2026-01-01T00:00:00Z","manifest_version":2}`, "2"},
+		{"string", `{"id":"vm-1","name":"vm","status":"running","teepod_id":1,"app_id":"app-1","vcpu":2,"memory":4096,"disk_size":40,"created_at":"2026-01-01T00:00:00Z","manifest_version":"3"}`, `"3"`},
+		{"absent", `{"id":"vm-1","name":"vm","status":"running","teepod_id":1,"app_id":"app-1","vcpu":2,"memory":4096,"disk_size":40,"created_at":"2026-01-01T00:00:00Z"}`, ""},
+		{"null is kept verbatim", `{"id":"vm-1","name":"vm","status":"running","teepod_id":1,"app_id":"app-1","vcpu":2,"memory":4096,"disk_size":40,"created_at":"2026-01-01T00:00:00Z","manifest_version":null}`, "null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ReplicaVM
+			if err := json.Unmarshal([]byte(tc.payload), &vm); err != nil {
+				t.Fatalf("unmarshal ReplicaVM: %v", err)
+			}
+			if string(vm.ManifestVersion) != tc.want {
+				t.Fatalf("ReplicaVM.ManifestVersion = %s, want %s", vm.ManifestVersion, tc.want)
+			}
+
+			legacyPayload := strings.Replace(tc.payload, `"id":"vm-1"`, `"id":1`, 1)
+			var vmLegacy ReplicaVMV20260121
+			if err := json.Unmarshal([]byte(legacyPayload), &vmLegacy); err != nil {
+				t.Fatalf("unmarshal ReplicaVMV20260121: %v", err)
+			}
+			if string(vmLegacy.ManifestVersion) != tc.want {
+				t.Fatalf("ReplicaVMV20260121.ManifestVersion = %s, want %s", vmLegacy.ManifestVersion, tc.want)
 			}
 		})
 	}

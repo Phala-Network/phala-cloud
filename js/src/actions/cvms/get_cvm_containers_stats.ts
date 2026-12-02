@@ -52,7 +52,8 @@ export const CvmContainersStatsSchema = z.object({
   is_public: z.boolean().default(true),
   error: z.string().nullable(),
   docker_compose_file: z.string().nullable(),
-  manifest_version: z.coerce.number().nullable(),
+  // Legacy composes return integer 2; dstack 0.6.0+ returns string "3".
+  manifest_version: z.union([z.number(), z.string()]).nullable(),
   version: z.string().nullable(),
   runner: z.string().nullable(),
   features: z.array(z.string()).nullable(),

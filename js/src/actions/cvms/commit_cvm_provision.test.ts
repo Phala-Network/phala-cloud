@@ -105,6 +105,25 @@ describe("commitCvmProvision", () => {
     });
   });
 
+  describe("manifest_version", () => {
+    it("should preserve a string manifest_version (dstack 0.6.0+)", async () => {
+      // dstack 0.6.0+ serializes manifest_version as "3" instead of 3
+      mockPost.mockResolvedValueOnce({ ...mockCvmData, manifest_version: "3" });
+
+      const result = await commitCvmProvision(client, mockPayload);
+
+      expect(result.manifest_version).toBe("3");
+    });
+
+    it("should preserve a numeric manifest_version (legacy composes)", async () => {
+      mockPost.mockResolvedValueOnce({ ...mockCvmData, manifest_version: 2 });
+
+      const result = await commitCvmProvision(client, mockPayload);
+
+      expect(result.manifest_version).toBe(2);
+    });
+  });
+
   describe("error handling", () => {
     it("should throw on API errors", async () => {
       const apiError = new Error("Validation error");

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 
 from phala_cloud import PhalaCloud
 from phala_cloud.action_responses import WorkspaceResponse
@@ -11,6 +12,8 @@ from phala_cloud.models.auth import CurrentUserV20260121
 from phala_cloud.models.cvms import (
     ComposePatch,
     CvmInfoDetailV20261111,
+    CvmInfoV20260121,
+    CvmInfoV20260522,
     GetCvmListRequest,
     ReplicaVM,
 )
@@ -248,3 +251,41 @@ def test_replica_vm_does_not_require_resource() -> None:
             "created_at": "2026-01-01T00:00:00Z",
         }
     )
+
+
+def _replica_vm_payload(manifest_version: int | str) -> dict:
+    return {
+        "id": "cvm-1",
+        "name": "n",
+        "status": "starting",
+        "teepod_id": 1,
+        "app_id": "a",
+        "vcpu": 1,
+        "memory": 1,
+        "disk_size": 1,
+        "created_at": "2026-01-01T00:00:00Z",
+        "manifest_version": manifest_version,
+    }
+
+
+@pytest.mark.parametrize("value", [2, "3"])
+def test_replica_vm_manifest_version_preserves_wire_type(value: int | str) -> None:
+    vm = ReplicaVM.model_validate(_replica_vm_payload(value))
+    assert vm.manifest_version == value
+    assert type(vm.manifest_version) is type(value)
+
+
+@pytest.mark.parametrize("model", [CvmInfoV20260121, CvmInfoV20260522])
+@pytest.mark.parametrize("value", [2, "3"])
+def test_cvm_info_manifest_version_preserves_wire_type(model: type, value: int | str) -> None:
+    info = model.model_validate(
+        {
+            "id": "cvm-1",
+            "name": "app",
+            "status": "running",
+            "resource": {},
+            "manifest_version": value,
+        }
+    )
+    assert info.manifest_version == value
+    assert type(info.manifest_version) is type(value)
