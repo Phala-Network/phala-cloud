@@ -50,6 +50,7 @@ export {
   ServerError,
   UnknownError,
   ResourceError,
+  ApprovalRequiredError,
   // Formatting utilities
   formatValidationErrors,
   formatErrorMessage,
@@ -66,6 +67,7 @@ export {
   type StructuredErrorDetail,
   type ErrorLink,
   type StructuredErrorResponse,
+  type SentRequest,
   ApiErrorSchema,
   type ApiError,
 } from "./errors";

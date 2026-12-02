@@ -209,6 +209,17 @@ import {
   type UpdateOsImageResponse,
 } from "./actions/cvms/update_os_image";
 import {
+  getCredential,
+  safeGetCredential,
+  type CredentialInfo,
+} from "./actions/auth/get_credential";
+import {
+  getApprovalStatus,
+  safeGetApprovalStatus,
+  type GetApprovalStatusRequest,
+  type ApprovalStatusResponse,
+} from "./actions/approvals/get_approval_status";
+import {
   getCvmState,
   safeGetCvmState,
   type GetCvmStateRequest,
@@ -658,6 +669,10 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     readonly safeGetAppEnvEncryptPubKey: typeof safeGetAppEnvEncryptPubKey;
     readonly nextAppIds: typeof nextAppIds;
     readonly safeNextAppIds: typeof safeNextAppIds;
+    readonly getCredential: typeof getCredential;
+    readonly safeGetCredential: typeof safeGetCredential;
+    readonly getApprovalStatus: typeof getApprovalStatus;
+    readonly safeGetApprovalStatus: typeof safeGetApprovalStatus;
     readonly getCvmState: typeof getCvmState;
     readonly safeGetCvmState: typeof safeGetCvmState;
     readonly listSshKeys: typeof listSshKeys;
@@ -775,6 +790,10 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     safeGetAppEnvEncryptPubKey,
     nextAppIds,
     safeNextAppIds,
+    getCredential,
+    safeGetCredential,
+    getApprovalStatus,
+    safeGetApprovalStatus,
     getCvmState,
     safeGetCvmState,
     listSshKeys,
@@ -1655,6 +1674,39 @@ export interface Client<V extends ApiVersion = DefaultApiVersion>
   ): Promise<SafeResult<z.infer<T>>>;
   safeUpdateOsImage(
     request: UpdateOsImageRequest,
+    parameters: { schema: false },
+  ): Promise<SafeResult<unknown>>;
+
+  // Credential and approvals
+  getCredential(): Promise<CredentialInfo>;
+  getCredential<T extends z.ZodTypeAny>(parameters: { schema: T }): Promise<z.infer<T>>;
+  getCredential(parameters: { schema: false }): Promise<unknown>;
+
+  safeGetCredential(): Promise<SafeResult<CredentialInfo>>;
+  safeGetCredential<T extends z.ZodTypeAny>(parameters: {
+    schema: T;
+  }): Promise<SafeResult<z.infer<T>>>;
+  safeGetCredential(parameters: { schema: false }): Promise<SafeResult<unknown>>;
+
+  getApprovalStatus(request: GetApprovalStatusRequest): Promise<ApprovalStatusResponse>;
+  getApprovalStatus<T extends z.ZodTypeAny>(
+    request: GetApprovalStatusRequest,
+    parameters: { schema: T },
+  ): Promise<z.infer<T>>;
+  getApprovalStatus(
+    request: GetApprovalStatusRequest,
+    parameters: { schema: false },
+  ): Promise<unknown>;
+
+  safeGetApprovalStatus(
+    request: GetApprovalStatusRequest,
+  ): Promise<SafeResult<ApprovalStatusResponse>>;
+  safeGetApprovalStatus<T extends z.ZodTypeAny>(
+    request: GetApprovalStatusRequest,
+    parameters: { schema: T },
+  ): Promise<SafeResult<z.infer<T>>>;
+  safeGetApprovalStatus(
+    request: GetApprovalStatusRequest,
     parameters: { schema: false },
   ): Promise<SafeResult<unknown>>;
 

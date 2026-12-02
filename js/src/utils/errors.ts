@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { FetchError, FetchRequest } from "ofetch";
+import { ErrorCodes } from "./error_codes";
 
 /**
  * API Error Response Schema
@@ -62,6 +63,40 @@ export interface ValidationErrorItem {
   type: string;
   /** Additional context (e.g., { min_length: 4 }) */
   context?: Record<string, unknown>;
+}
+
+/**
+ * The request a 428 answered, kept so it can be sent again unchanged once a
+ * human has approved it. Credentials are never kept: the client adds them again.
+ */
+export interface SentRequest {
+  /** Absolute URL, query string included. */
+  url: string;
+  method: string;
+  /** Headers of the request, without credentials. */
+  headers: Record<string, string>;
+  /** The exact body that was sent. Only text bodies can be sent again. */
+  body?: string;
+}
+
+const CREDENTIAL_HEADERS = new Set(["x-api-key", "authorization", "cookie"]);
+
+function captureSentRequest(error: FetchError): SentRequest | undefined {
+  const request = error.request;
+  const url =
+    typeof request === "string" ? request : request instanceof URL ? request.href : request?.url;
+  if (!url) return undefined;
+  const headers: Record<string, string> = {};
+  new Headers(error.options?.headers as HeadersInit | undefined).forEach((value, name) => {
+    if (!CREDENTIAL_HEADERS.has(name.toLowerCase())) headers[name] = value;
+  });
+  const body = error.options?.body;
+  return {
+    url,
+    method: (extractRequestMethod(error.options?.method) ?? "GET").toUpperCase(),
+    headers,
+    ...(typeof body === "string" ? { body } : {}),
+  };
 }
 
 /**
@@ -130,10 +165,13 @@ export class RequestError extends PhalaCloudError implements ApiError {
   public readonly requestMethod?: string | undefined;
   public readonly response?: Response | undefined;
   public readonly type?: string | undefined;
+  /** Set on a 428 only: the request to send again once it is approved. */
+  public readonly sentRequest?: SentRequest | undefined;
 
   constructor(
     message: string,
     options?: {
+      sentRequest?: SentRequest | undefined;
       status?: number | undefined;
       statusText?: string | undefined;
       data?: unknown;
@@ -174,6 +212,7 @@ export class RequestError extends PhalaCloudError implements ApiError {
     this.requestMethod = options?.requestMethod;
     this.response = options?.response;
     this.type = options?.type;
+    this.sentRequest = options?.sentRequest;
   }
 
   /**
@@ -219,6 +258,7 @@ export class RequestError extends PhalaCloudError implements ApiError {
         code: parseResult.data.code ?? undefined,
         type: parseResult.data.type ?? undefined,
         requestId,
+        sentRequest: error.status === 428 ? captureSentRequest(error) : undefined,
       });
     }
 
@@ -531,6 +571,25 @@ export function parseApiError(requestError: RequestError): PhalaCloudError {
   // Try to parse as structured error first (new format with error codes)
   const structured = parseStructuredError(detail);
   if (structured) {
+    const approval = parseApprovalRequired(structured);
+    if (approval && status === 428) {
+      return new ApprovalRequiredError(structured.message, {
+        status,
+        statusText,
+        detail,
+        requestId: structured.request_id ?? requestError.requestId,
+        request: requestError.request,
+        requestMethod: requestError.requestMethod,
+        response: requestError.response,
+        data: requestError.data,
+        errorCode: structured.error_code,
+        structuredDetails: structured.details,
+        suggestions: structured.suggestions,
+        links: structured.links,
+        ...approval,
+        sentRequest: requestError.sentRequest,
+      });
+    }
     return new ResourceError(structured.message, {
       status,
       statusText,
@@ -823,6 +882,61 @@ export class ResourceError extends BusinessError {
     this.suggestions = data.suggestions;
     this.links = data.links;
   }
+}
+
+/**
+ * The request needs a human's approval (HTTP 428, code ERR-06-019).
+ *
+ * Tell it from the step-up 428 by the error code, never by the status: both
+ * answer 428. Once a person approves at `approvalUrl`, send the same request
+ * again with `X-Phala-Approval: <approvalId>` (see `Client.resendWithApproval`).
+ *
+ * Use instanceof to check: if (error instanceof ApprovalRequiredError) { ... }
+ */
+export class ApprovalRequiredError extends ResourceError {
+  public readonly isApprovalRequired = true as const;
+  public readonly approvalId: string;
+  public readonly approvalUrl: string;
+  public readonly pollUrl: string;
+  /** ISO 8601 time after which the approval request can no longer be approved. */
+  public readonly expiresAt: string;
+  /** The request to send again. Absent when it cannot be sent again unchanged. */
+  public readonly sentRequest?: SentRequest | undefined;
+
+  constructor(
+    message: string,
+    data: ConstructorParameters<typeof ResourceError>[1] & {
+      approvalId: string;
+      approvalUrl: string;
+      pollUrl: string;
+      expiresAt: string;
+      sentRequest?: SentRequest | undefined;
+    },
+  ) {
+    super(message, data);
+    this.approvalId = data.approvalId;
+    this.approvalUrl = data.approvalUrl;
+    this.pollUrl = data.pollUrl;
+    this.expiresAt = data.expiresAt;
+    this.sentRequest = data.sentRequest;
+  }
+}
+
+function parseApprovalRequired(
+  structured: StructuredErrorResponse,
+): { approvalId: string; approvalUrl: string; pollUrl: string; expiresAt: string } | null {
+  if (structured.error_code !== ErrorCodes.APPROVAL_REQUIRED) return null;
+  const fields = new Map((structured.details ?? []).map((item) => [item.field, item.value]));
+  const text = (name: string): string | null => {
+    const value = fields.get(name);
+    return typeof value === "string" && value.length > 0 ? value : null;
+  };
+  const approvalId = text("approval_id");
+  const approvalUrl = text("approval_url");
+  const pollUrl = text("poll_url");
+  const expiresAt = text("expires_at");
+  if (!approvalId || !approvalUrl || !pollUrl || !expiresAt) return null;
+  return { approvalId, approvalUrl, pollUrl, expiresAt };
 }
 
 /**

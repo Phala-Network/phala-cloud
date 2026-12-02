@@ -11,7 +11,12 @@ import {
   type DefaultApiVersion,
 } from "./types/client";
 import type { Prettify } from "./types/common";
-import { parseApiError, PhalaCloudError, RequestError } from "./utils/errors";
+import {
+  parseApiError,
+  PhalaCloudError,
+  RequestError,
+  type ApprovalRequiredError,
+} from "./utils/errors";
 import { defaultUserAgent } from "./user-agent";
 export type {
   SafeResult,
@@ -30,6 +35,9 @@ export const SUPPORTED_API_VERSIONS = [
 ] as const satisfies readonly ApiVersion[];
 export const DEFAULT_API_VERSION: DefaultApiVersion = "2026-11-11";
 const logger = debug("phala::api-client");
+
+/** Header that carries the id of an approved request when it is sent again. */
+export const APPROVAL_HEADER = "X-Phala-Approval";
 
 type BoundActions<A> = {
   [K in keyof A]: A[K] extends (client: never, ...args: infer P) => infer R
@@ -544,6 +552,50 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
       const phalaCloudError = this.emitError(requestError);
       throw phalaCloudError;
     }
+  }
+
+  /**
+   * Send again, unchanged, the request an `ApprovalRequiredError` answered,
+   * with the approval attached. Call it once a person has approved the request.
+   *
+   * The method, URL, query, body bytes and headers are those of the first
+   * request, so an action that builds its body with randomness (such as
+   * encrypting environment variables) still matches what was approved. It is
+   * sent once: a 409 (the approval was used before) is returned as an error and
+   * is never retried.
+   *
+   * @example
+   * ```typescript
+   * try {
+   *   await deleteCvm(client, { id })
+   * } catch (error) {
+   *   if (error instanceof ApprovalRequiredError) {
+   *     // ...wait until getApprovalStatus reports "approved"
+   *     await client.resendWithApproval(error)
+   *   }
+   * }
+   * ```
+   */
+  async resendWithApproval<T = unknown>(error: ApprovalRequiredError): Promise<T> {
+    const sent = error.sentRequest;
+    if (!sent) {
+      throw new RequestError("This request cannot be sent again unchanged", {
+        detail: "The approved request had no text body or URL to send again.",
+      });
+    }
+    const { baseURL } = this.config;
+    if (baseURL && new URL(sent.url).origin !== new URL(baseURL).origin) {
+      throw new RequestError("The approved request belongs to a different API endpoint", {
+        detail: "Send it again with the client that made it.",
+      });
+    }
+    return this.request<T>(sent.url, {
+      method: sent.method,
+      headers: { ...sent.headers, [APPROVAL_HEADER]: error.approvalId },
+      ...(sent.body === undefined ? {} : { body: sent.body }),
+      // A 409 means the approval was used already; do not ask again.
+      retry: 0,
+    });
   }
 
   // ===== Safe methods (return SafeResult) =====

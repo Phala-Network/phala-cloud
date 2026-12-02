@@ -6,6 +6,28 @@ export {
 } from "./get_current_user";
 
 export {
+  getCredential,
+  safeGetCredential,
+  CredentialInfoSchema,
+  CredentialScopeSchema,
+  CredentialScopeModeSchema,
+  type CredentialInfo,
+  type CredentialScope,
+  type CredentialScopeMode,
+} from "./auth/get_credential";
+
+export {
+  getApprovalStatus,
+  safeGetApprovalStatus,
+  ApprovalStatusSchema,
+  ApprovalStatusResponseSchema,
+  GetApprovalStatusRequestSchema,
+  type ApprovalStatus,
+  type ApprovalStatusResponse,
+  type GetApprovalStatusRequest,
+} from "./approvals/get_approval_status";
+
+export {
   getAvailableNodes,
   safeGetAvailableNodes,
   AvailableNodesSchema,
