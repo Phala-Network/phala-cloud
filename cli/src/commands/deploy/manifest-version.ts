@@ -34,6 +34,16 @@ export function integerManifestVersionWarning(release: string): string {
 	return `dstack OS ${release} runs this CVM's app compose with the integer manifest_version 2. dstack 0.5.x guests accept integer manifest versions, so this compose also boots on every 0.5.x OS image the KMS admits, including development images with sshd. Deploy a dstack 0.6.0+ OS image (--image), where the app compose carries the string manifest_version "3" that 0.5.x guests refuse to boot.`;
 }
 
+/**
+ * The fallback when the CVM's OS release is unknown: only the deployed
+ * compose's integer `manifest_version` is a fact, so the message states it
+ * instead of inferring a release below 0.6.0 (early 0.6 revisions also
+ * stored the integer form).
+ */
+function deployedIntegerManifestVersionWarning(): string {
+	return `This CVM's deployed app compose carries the integer manifest_version 2. dstack 0.5.x guests accept integer manifest versions, so if this CVM runs one, the compose also boots on every 0.5.x OS image the KMS admits, including development images with sshd. Deploy a dstack 0.6.0+ OS image (--image), where the app compose carries the string manifest_version "3" that 0.5.x guests refuse to boot.`;
+}
+
 function readMapping(value: unknown): Record<string, unknown> | undefined {
 	return typeof value === "object" && value !== null && !Array.isArray(value)
 		? (value as Record<string, unknown>)
@@ -83,6 +93,6 @@ export async function resolveManifestVersionWarning(
 	}
 	const manifestVersion = readMapping(cvm.compose_file)?.manifest_version;
 	return typeof manifestVersion === "number"
-		? integerManifestVersionWarning("below 0.6.0")
+		? deployedIntegerManifestVersionWarning()
 		: undefined;
 }

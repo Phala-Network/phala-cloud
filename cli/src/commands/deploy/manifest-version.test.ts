@@ -84,12 +84,16 @@ describe("resolveManifestVersionWarning", () => {
 	});
 
 	test("an update falls back to the deployed manifest_version type", async () => {
-		expect(
-			await resolveManifestVersionWarning({
-				cvm: { compose_file: { manifest_version: 2 } },
-				loadCatalog: failingCatalog,
-			}),
-		).toContain("below 0.6.0");
+		const warning = await resolveManifestVersionWarning({
+			cvm: { compose_file: { manifest_version: 2 } },
+			loadCatalog: failingCatalog,
+		});
+		// The OS release is unknown here, so the message states the deployed
+		// compose's integer form instead of asserting a release below 0.6.0.
+		expect(warning).toContain(
+			"deployed app compose carries the integer manifest_version 2",
+		);
+		expect(warning).not.toContain("dstack OS below 0.6.0");
 		expect(
 			await resolveManifestVersionWarning({
 				cvm: { compose_file: { manifest_version: "3" } },

@@ -36,7 +36,11 @@ import {
 	getChainFinalityEtaSeconds,
 	getFinalityTimeoutMs,
 } from "@/src/utils/finality";
-import { buildJsonCliError, normalizeCliError } from "@/src/utils/logger";
+import {
+	buildJsonCliError,
+	logger,
+	normalizeCliError,
+} from "@/src/utils/logger";
 import type { CommandContext } from "@/src/core/types";
 
 // Other test files replace @phala/cloud and @/src/lib/client with
@@ -290,7 +294,17 @@ beforeAll(async () => {
 							}));
 			}
 			if (req.method === "GET" && url.pathname === "/api/v1/os-images") {
+				// A function builds a fresh Response per request: a Response body
+				// can only be sent once, and the client retries failed reads.
+				if (typeof osImagesResponse === "function") return osImagesResponse();
 				return Response.json(osImagesResponse);
+			}
+			if (req.method === "PATCH" && url.pathname.startsWith("/api/v1/cvms/")) {
+				return Response.json({
+					status: "no_change",
+					message: "Compose configuration unchanged",
+					correlation_id: "",
+				});
 			}
 			if (req.method === "GET" && respondGet) return respondGet(url.pathname);
 			return Response.json({ detail: "unexpected" }, { status: 404 });
@@ -341,6 +355,7 @@ async function deploy(
 	argv: string[] = [],
 	timeoutSeconds = 1,
 	projectConfig: CommandContext["projectConfig"] = {},
+	cvmId?: string,
 ) {
 	let failure: unknown;
 	const context = {
@@ -353,7 +368,7 @@ async function deploy(
 		rawFlags: parseCommandArguments(argv, deployCommandMeta.options).flags,
 		projectConfig,
 		globalOptions: { timeout: timeoutSeconds },
-		cvmId: undefined,
+		cvmId: cvmId ? { id: cvmId } : undefined,
 		stdout: {
 			write: (chunk: string) => {
 				stdout += chunk;
@@ -1735,6 +1750,77 @@ describe("phala deploy (create)", () => {
 			expect(exitCode).toBe(0);
 			expect(requests.filter((r) => r.method === "GET")).toEqual([]);
 		});
+	});
+});
+
+describe("phala deploy manifest_version warning", () => {
+	function warnedAboutIntegerManifest(warn: ReturnType<typeof spyOn>): boolean {
+		return warn.mock.calls.some(([message]) =>
+			String(message).includes("integer manifest_version"),
+		);
+	}
+
+	test("warns when --image is below dstack 0.6.0 in the catalog", async () => {
+		const warn = spyOn(logger, "warn");
+		try {
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				image: "dstack-0.5.7",
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(warnedAboutIntegerManifest(warn)).toBe(true);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	// An update with --no-dev-os never reads the catalog for the dev OS plan,
+	// so the manifest_version check is the only catalog reader: its failed
+	// read must not block the update.
+	test("an update still deploys when the catalog read fails", async () => {
+		const cvmId = "ab".repeat(16);
+		const vmUuid = "cd".repeat(16);
+		osImagesResponse = () =>
+			Response.json({ detail: "catalog unavailable" }, { status: 503 });
+		respondGet = (path) =>
+			path === `/api/v1/cvms/${cvmId}`
+				? Response.json({
+						id: cvmId,
+						vm_uuid: vmUuid,
+						name: "my-app",
+						app_id: "abc",
+						status: "running",
+						resource: { memory_in_mb: 4096 },
+						gateway: {},
+						enabled_ssh_access: false,
+					})
+				: Response.json({ detail: "unexpected" }, { status: 404 });
+
+		const warn = spyOn(logger, "warn");
+		try {
+			const { exitCode, failure } = await deploy(
+				// --name is create-only; an update must not carry it.
+				{ name: undefined, compose: composePath, image: "dstack-0.5.7" },
+				[],
+				1,
+				{},
+				cvmId,
+			);
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(requests.some((r) => r.path === "/api/v1/os-images")).toBe(true);
+			expect(
+				requests.some(
+					(r) => r.method === "PATCH" && r.path === `/api/v1/cvms/${cvmId}`,
+				),
+			).toBe(true);
+			expect(warnedAboutIntegerManifest(warn)).toBe(false);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });
 
