@@ -1,3 +1,36 @@
+## [1.3.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.2.9...cli-v1.3.0-beta.1) (2026-12-02)
+
+### ⚠ BREAKING CHANGE
+
+- **cli:** phala deploy no longer injects a local ~/.ssh public key into DSTACK_AUTHORIZED_KEYS by default; pass --ssh-pubkey to keep the old result.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+### docs
+
+- **cli:** document gateway port policies ([1886c26](https://github.com/Phala-Network/phala-cloud/commit/1886c261c5c2d05f0386d96de228085a9521d136))
+- **cli:** document phala gpu-policy and the deploy GPU policy flags ([43e67c0](https://github.com/Phala-Network/phala-cloud/commit/43e67c066f186575bbafcf3fd0b9a5b80136840b))
+
+### feat
+
+- **cli:** add --gpu-policy flags to phala deploy ([1e2f42c](https://github.com/Phala-Network/phala-cloud/commit/1e2f42c6218b899140e842803a75f14f3bb68d50))
+- **cli:** add phala gpu-policy show, set and reset ([247df78](https://github.com/Phala-Network/phala-cloud/commit/247df78463f76bb7a49a04e7b1ceff8eda5f4b00))
+- **cli:** manage gateway port policies for CVMs and deployments ([585a55b](https://github.com/Phala-Network/phala-cloud/commit/585a55bd9e7ab7085c0b1bb404c54dc1c46440bb))
+- **cli:** set requirements.platforms with deploy --platform ([d827690](https://github.com/Phala-Network/phala-cloud/commit/d82769033ccb7169ca8005f0f7fb4319637971af))
+- **cli:** warn when a deploy runs an integer manifest_version ([93a3da5](https://github.com/Phala-Network/phala-cloud/commit/93a3da5eaa10535b7e8dd7bd5674c21feb631c90))
+
+### fix
+
+- **cli:** accurate GPU policy labels and deploy preset hint ([34c075b](https://github.com/Phala-Network/phala-cloud/commit/34c075b85792807a59be4844acab716711d69611))
+- **cli:** align the prepare-only pre-check with the PATCH hash ([2eac106](https://github.com/Phala-Network/phala-cloud/commit/2eac1063e662b5b55076bc00412e82d65706f061))
+- **cli:** bundle viem and @noble so the published CLI starts ([abedf93](https://github.com/Phala-Network/phala-cloud/commit/abedf93a2169a11d1afbf8228b5c884cbff34564))
+- **cli:** check the compose hash before a prepare-only update ([33bb3fa](https://github.com/Phala-Network/phala-cloud/commit/33bb3fad8de863a138ddfe1cb30628cb90f7da50))
+- **cli:** follow-ups to deploy manifest_version warning ([a318948](https://github.com/Phala-Network/phala-cloud/commit/a3189484a9ceaa97a9ff092ab1b2573914622ddf))
+- **cli:** mark phala gpu-policy as stable ([10b55d7](https://github.com/Phala-Network/phala-cloud/commit/10b55d7f87f69cf81767dc38e74190e542562f8f))
+- **cli:** rely on the server prepare-only result ([f591f63](https://github.com/Phala-Network/phala-cloud/commit/f591f631bedbe9f0bfb9548a6fc72948419a004c))
+- **cli:** sort deploy --platform values for stable compose hash ([9e87a56](https://github.com/Phala-Network/phala-cloud/commit/9e87a560f69c3550cd27f336ab30a9242c03f53c))
+- **cli:** stop sealing a local SSH key into new CVMs implicitly ([0f6141f](https://github.com/Phala-Network/phala-cloud/commit/0f6141f3cd487d9bceb88340116eb7560398983c))
+- **cli:** widen manifest_version to int|string in api type schemas ([b733965](https://github.com/Phala-Network/phala-cloud/commit/b733965e6c7d9d94772803d2e485752b1f91e606))
 ## [1.2.9](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.2.9-beta.4...cli-v1.2.9) (2026-11-26)
 
 ## [1.2.9-beta.4](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.2.9-beta.3...cli-v1.2.9-beta.4) (2026-11-26)
