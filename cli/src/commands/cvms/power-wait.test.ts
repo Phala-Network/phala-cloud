@@ -22,12 +22,19 @@ const vm = {
 const safeStopCvm = mock(() => Promise.resolve({ success: true, data: vm }));
 const safeStartCvm = mock(() => Promise.resolve({ success: true, data: vm }));
 const getClient = mock(() => Promise.resolve({}));
+const safeGetCvmInfo = mock((..._args: unknown[]) =>
+	Promise.resolve<{ success: boolean; data?: { status: string } }>({
+		success: true,
+		data: { status: "confirmed" },
+	}),
+);
 const waitForCvmPowerChange = mock((..._args: unknown[]) => Promise.resolve());
 
 mock.module("@phala/cloud", () => ({
 	...realCloud,
 	safeStopCvm,
 	safeStartCvm,
+	safeGetCvmInfo,
 }));
 mock.module("@/src/lib/client", () => ({ ...realClient, getClient }));
 mock.module("@/src/utils/cvms", () => ({ ...realCvms, waitForCvmPowerChange }));
@@ -35,7 +42,9 @@ mock.module("@/src/utils/cvms", () => ({ ...realCvms, waitForCvmPowerChange }));
 const { cvmsStopCommand } = await import("./stop/index");
 const { cvmsStartCommand } = await import("./start/index");
 
-function makeContext(): CommandContext {
+function makeContext(
+	success: (data: unknown) => void = () => {},
+): CommandContext {
 	return {
 		argv: [],
 		rawFlags: {},
@@ -47,7 +56,7 @@ function makeContext(): CommandContext {
 		stdin: process.stdin,
 		projectConfig: {},
 		globalOptions: { json: true },
-		success() {},
+		success,
 		fail() {},
 		failWithError() {},
 		cvmId: "app_abc",
@@ -62,6 +71,7 @@ afterAll(() => {
 
 beforeEach(() => {
 	waitForCvmPowerChange.mockClear();
+	safeGetCvmInfo.mockClear();
 });
 
 describe.each([
@@ -79,6 +89,31 @@ describe.each([
 		expect(waitForCvmPowerChange.mock.calls[0]?.[1]).toBe("vm-uuid");
 		expect(waitForCvmPowerChange.mock.calls[0]?.[2]).toBe("correlation-id");
 		expect(waitForCvmPowerChange.mock.calls[0]?.[4]).toBe(target);
+	});
+
+	test("reports the confirmed state after the wait", async () => {
+		const reported: unknown[] = [];
+		await command.run(
+			{ cvmId: "app_abc", interactive: false, wait: true },
+			makeContext((data) => reported.push(data)),
+		);
+
+		expect(safeGetCvmInfo.mock.calls[0]?.[1]).toEqual({ id: "vm-uuid" });
+		expect(reported[0]).toMatchObject({
+			cvm: { status: "confirmed" },
+			message: expect.stringMatching(/stopped|running/),
+		});
+	});
+
+	test("keeps the response state when the confirming read fails", async () => {
+		safeGetCvmInfo.mockResolvedValueOnce({ success: false });
+		const reported: unknown[] = [];
+		await command.run(
+			{ cvmId: "app_abc", interactive: false, wait: true },
+			makeContext((data) => reported.push(data)),
+		);
+
+		expect(reported[0]).toMatchObject({ cvm: { status: "stopping" } });
 	});
 
 	test("does not wait without --wait", async () => {

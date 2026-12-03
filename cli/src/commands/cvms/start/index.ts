@@ -1,4 +1,4 @@
-import { safeStartCvm, type VM } from "@phala/cloud";
+import { safeGetCvmInfo, safeStartCvm, type VM } from "@phala/cloud";
 import { CLOUD_URL } from "@/src/utils/constants";
 import { getClient } from "@/src/lib/client";
 import { waitForCvmPowerChange } from "@/src/utils/cvms";
@@ -43,15 +43,21 @@ async function runCvmsStartCommand(
 			return 1;
 		}
 
-		const response = result.data as VM;
+		let response = result.data as VM;
 		if (input.wait) {
+			const waitId = response.vm_uuid ?? `app_${response.app_id}`;
 			await waitForCvmPowerChange(
 				client,
-				response.vm_uuid ?? `app_${response.app_id}`,
+				waitId,
 				response.correlation_id,
 				context,
 				"Start",
 			);
+			// Show the confirmed state; the request response still has the old one.
+			const confirmed = await safeGetCvmInfo(client, { id: waitId });
+			if (confirmed.success) {
+				response = { ...response, status: confirmed.data.status };
+			}
 		}
 		if (isJson) {
 			context.success({

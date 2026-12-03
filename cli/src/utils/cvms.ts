@@ -122,6 +122,7 @@ export async function waitForCvmOperation(
 	correlationId: string,
 	timeoutMs: number,
 	label: "Update" | "Create" | "Stop" | "Start" = "Update",
+	progressIntervalMs = CVM_PROGRESS_INTERVAL_MS,
 ): Promise<void> {
 	const startedAt = Date.now();
 	const deadline = startedAt + Math.max(0, timeoutMs);
@@ -153,7 +154,7 @@ export async function waitForCvmOperation(
 			if (
 				operation?.status !== "completed" &&
 				(operation?.status !== lastStatus ||
-					now - lastReportedAt >= CVM_PROGRESS_INTERVAL_MS)
+					now - lastReportedAt >= progressIntervalMs)
 			) {
 				lastStatus = operation?.status;
 				lastReportedAt = now;

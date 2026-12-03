@@ -27,7 +27,6 @@ afterAll(() => {
 });
 const {
 	CVM_POLL_INTERVAL_MS,
-	CVM_PROGRESS_INTERVAL_MS,
 	waitForCvmCreated,
 	waitForCvmOperation,
 	waitForCvmPowerChange,
@@ -305,21 +304,23 @@ describe("waitForCvmOperation progress", () => {
 	test("repeats an unchanged status after the progress interval", async () => {
 		responses = operations("running", "running", "running", "completed");
 		const info = spyOn(logger, "info").mockImplementation(() => {});
-		let clock = 1_000_000;
-		const now = spyOn(Date, "now").mockImplementation(() => {
-			clock += CVM_PROGRESS_INTERVAL_MS / 2 + 1;
-			return clock;
-		});
 		try {
 			const client = await getClient(context());
-			await waitForCvmOperation(client, CVM_ID, "correlation-id", 3_600_000);
+			// A zero interval makes every poll due for a repeat, without touching the clock.
+			await waitForCvmOperation(
+				client,
+				CVM_ID,
+				"correlation-id",
+				5000,
+				"Update",
+				0,
+			);
 			const lines = info.mock.calls.map(([message]) => message);
 			expect(lines.length).toBeGreaterThanOrEqual(2);
 			expect(lines.every((line) => line.endsWith("operation: running"))).toBe(
 				true,
 			);
 		} finally {
-			now.mockRestore();
 			info.mockRestore();
 		}
 	});
