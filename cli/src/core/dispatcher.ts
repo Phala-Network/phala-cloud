@@ -13,7 +13,7 @@ import { ZodError } from "zod";
 import { isValidApiVersion, setApiVersionOverride } from "./api-version";
 import { formatCommandHelp, formatGlobalHelp, formatGroupHelp } from "./help";
 import { buildCommandSchemaInput } from "./input-builder";
-import { isInJsonMode, setJsonMode } from "./json-mode";
+import { setJsonMode } from "./json-mode";
 import { hoistLeadingGlobalOptions, parseCommandArguments } from "./parser";
 import type { CommandRegistry } from "./registry";
 import type { CommandContext, CommandDefinition } from "./types";
@@ -151,7 +151,14 @@ export async function dispatchCommand(
 			definition.meta.options,
 		);
 
-		setJsonMode(parsedArguments.flags["--json"] === true);
+		// Capture the JSON flag for this dispatch. The module-level json-mode
+		// global is still updated for isInteractive() consumers, but every
+		// output render below must read this local: in-process runners can
+		// interleave another dispatch that flips the global while this
+		// command is still awaiting, which would misroute this command's
+		// JSON output to the human renderer.
+		const jsonMode = parsedArguments.flags["--json"] === true;
+		setJsonMode(jsonMode);
 
 		const rawApiVersion = parsedArguments.flags["--api-version"];
 		if (typeof rawApiVersion === "string") {
@@ -181,7 +188,7 @@ export async function dispatchCommand(
 			projectConfig = getProjectConfig(cwd);
 		} catch (error) {
 			const envelope = normalizeCliError(error);
-			if (isInJsonMode()) {
+			if (jsonMode) {
 				stdout.write(
 					`${JSON.stringify(buildJsonCliError(envelope), null, 2)}\n`,
 				);
@@ -354,7 +361,7 @@ export async function dispatchCommand(
 			},
 
 			success(data: unknown): void {
-				if (isInJsonMode()) {
+				if (jsonMode) {
 					const output =
 						typeof data === "string"
 							? { success: true, message: data }
@@ -377,7 +384,7 @@ export async function dispatchCommand(
 			},
 
 			fail(message: string, details?: unknown): void {
-				if (isInJsonMode()) {
+				if (jsonMode) {
 					stdout.write(
 						`${JSON.stringify(
 							{
@@ -407,7 +414,7 @@ export async function dispatchCommand(
 				},
 			): void {
 				const envelope = normalizeCliError(error);
-				if (isInJsonMode()) {
+				if (jsonMode) {
 					const payload = buildJsonCliError(envelope, {
 						operation: options?.operation,
 						debug: options?.debug,
@@ -465,12 +472,12 @@ export async function dispatchCommand(
 		const result = await definition.run(handlerInput, context);
 		const updateNotice = await updateNoticePromise;
 		if (typeof result === "number") {
-			if (result === 0 && updateNotice && !isInJsonMode()) {
+			if (result === 0 && updateNotice && !jsonMode) {
 				stderr.write(updateNotice.message);
 			}
 			return result;
 		}
-		if (updateNotice && !isInJsonMode()) {
+		if (updateNotice && !jsonMode) {
 			stderr.write(updateNotice.message);
 		}
 		return 0;
