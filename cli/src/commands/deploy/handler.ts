@@ -2028,6 +2028,7 @@ const updateCvm = async (
 	if (validatedOptions.wait && !untracked) {
 		// A CVM that is not running (including a failed boot) stays stopped.
 		const expectedStatus = cvm.status === "running" ? "running" : "stopped";
+		const waitStartedAt = Date.now();
 		if (trackedOperation) {
 			await waitForAcceptedCvmOperation(client, cvmId, trackedOperation, {
 				chainId,
@@ -2039,12 +2040,12 @@ const updateCvm = async (
 				trackedOperation.correlation_id,
 				context,
 				expectedStatus,
+				waitStartedAt,
 			);
 		} else {
 			logger.info("Waiting for update to complete...");
 			try {
 				const timeoutMs = 300_000;
-				const startedAt = Date.now();
 				// Check the operation before waiting for power state so that a
 				// failed update surfaces its own error rather than just a timeout.
 				if (correlationId) {
@@ -2057,11 +2058,12 @@ const updateCvm = async (
 				}
 				await waitForCvmReady(
 					target.id,
-					timeoutMs - (Date.now() - startedAt),
+					timeoutMs - (Date.now() - waitStartedAt),
 					context,
 					expectedStatus,
 					false,
 					client,
+					waitStartedAt,
 				);
 			} catch (error: unknown) {
 				const waitError = new Error(
@@ -2139,6 +2141,7 @@ async function waitForUpdatedCvmReady(
 	correlationId: string,
 	context: CommandContext,
 	expectedStatus: "running" | "stopped",
+	startedAt: number,
 ): Promise<void> {
 	try {
 		await waitForCvmReady(
@@ -2148,6 +2151,7 @@ async function waitForUpdatedCvmReady(
 			expectedStatus,
 			false,
 			client,
+			startedAt,
 		);
 	} catch (error) {
 		throw acceptedCvmOperationWaitError(error, cvmId, correlationId);
@@ -2238,6 +2242,7 @@ const commitCvmUpdate = async (
 	);
 
 	if (validatedOptions.wait && correlationId) {
+		const waitStartedAt = Date.now();
 		if (acceptance) {
 			await waitForAcceptedCvmOperation(client, cvmId, acceptance, {
 				onProgress: deployProgress(stderr),
@@ -2260,6 +2265,7 @@ const commitCvmUpdate = async (
 			correlationId,
 			context,
 			expectedStatus,
+			waitStartedAt,
 		);
 	}
 

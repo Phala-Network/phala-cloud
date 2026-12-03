@@ -27,11 +27,14 @@ afterAll(() => {
 });
 const {
 	CVM_POLL_INTERVAL_MS,
+	CVM_PROGRESS_INTERVAL_MS,
 	waitForCvmCreated,
 	waitForCvmOperation,
+	waitForCvmPowerChange,
 	waitForCvmReady,
 } = await import("./cvms");
 const { getClient } = await import("@/src/lib/client");
+const { logger } = await import("./logger");
 
 const CVM_ID = "0123456789abcdef0123456789abcdef";
 
@@ -124,6 +127,25 @@ const context = () =>
 	}) as unknown as CommandContext;
 
 describe("waitForCvmReady", () => {
+	test("reports the time since the wait started, not since this phase", async () => {
+		statuses = ["running"];
+		const success = spyOn(logger, "success").mockImplementation(() => {});
+		try {
+			await waitForCvmReady(
+				CVM_ID,
+				20000,
+				context(),
+				"running",
+				false,
+				undefined,
+				Date.now() - 95_000,
+			);
+			expect(success).toHaveBeenCalledWith("CVM is ready (took 95s)");
+		} finally {
+			success.mockRestore();
+		}
+	});
+
 	test("keeps waiting for running when the CVM starts from error (cvms restart)", async () => {
 		// The first poll still sees the status from before the restart.
 		statuses = ["error", "error", "running"];
@@ -249,6 +271,120 @@ describe("waitForCvmOperation", () => {
 		await waitForCvmOperation(client, CVM_ID, "correlation-id", 5000);
 
 		expect(reads).toBe(3);
+	});
+});
+
+describe("waitForCvmOperation progress", () => {
+	const operations = (...statuses: string[]): QueuedResponse[] =>
+		statuses.map((status) => ({
+			body: { items: [{ correlation_id: "correlation-id", status }] },
+		}));
+
+	test("prints the operation status only when it changes", async () => {
+		responses = operations(
+			"pending",
+			"pending",
+			"running",
+			"running",
+			"completed",
+		);
+		const info = spyOn(logger, "info").mockImplementation(() => {});
+		try {
+			const client = await getClient(context());
+			await waitForCvmOperation(client, CVM_ID, "correlation-id", 5000);
+			const lines = info.mock.calls.map(([message]) => message);
+			expect(lines).toEqual([
+				"  [0s] update operation: pending",
+				"  [0s] update operation: running",
+			]);
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	test("repeats an unchanged status after the progress interval", async () => {
+		responses = operations("running", "running", "running", "completed");
+		const info = spyOn(logger, "info").mockImplementation(() => {});
+		let clock = 1_000_000;
+		const now = spyOn(Date, "now").mockImplementation(() => {
+			clock += CVM_PROGRESS_INTERVAL_MS / 2 + 1;
+			return clock;
+		});
+		try {
+			const client = await getClient(context());
+			await waitForCvmOperation(client, CVM_ID, "correlation-id", 3_600_000);
+			const lines = info.mock.calls.map(([message]) => message);
+			expect(lines.length).toBeGreaterThanOrEqual(2);
+			expect(lines.every((line) => line.endsWith("operation: running"))).toBe(
+				true,
+			);
+		} finally {
+			now.mockRestore();
+			info.mockRestore();
+		}
+	});
+});
+
+describe("waitForCvmPowerChange", () => {
+	test("follows the operation, then waits for the target state", async () => {
+		responses = [
+			{
+				body: {
+					items: [{ correlation_id: "correlation-id", status: "completed" }],
+				},
+			},
+			{ body: cvmInfo("stopped") },
+		];
+		const success = spyOn(logger, "success").mockImplementation(() => {});
+		try {
+			const client = await getClient(context());
+			await waitForCvmPowerChange(
+				client,
+				CVM_ID,
+				"correlation-id",
+				context(),
+				"Stop",
+			);
+			expect(reads).toBe(2);
+			expect(success).toHaveBeenCalledTimes(1);
+		} finally {
+			success.mockRestore();
+		}
+	});
+
+	test("fails with the operation error when the start fails", async () => {
+		responses = [
+			{
+				body: {
+					items: [
+						{
+							correlation_id: "correlation-id",
+							status: "failed",
+							error_message: "boot failed",
+						},
+					],
+				},
+			},
+		];
+		const client = await getClient(context());
+		await expect(
+			waitForCvmPowerChange(
+				client,
+				CVM_ID,
+				"correlation-id",
+				context(),
+				"Start",
+			),
+		).rejects.toThrow("Start failed: boot failed");
+	});
+
+	test("waits on the CVM status alone when no operation ID is returned", async () => {
+		statuses = ["running", "stopped"];
+		const client = await getClient(context());
+
+		await waitForCvmPowerChange(client, CVM_ID, null, context(), "Stop");
+
+		expect(reads).toBe(2);
 	});
 });
 

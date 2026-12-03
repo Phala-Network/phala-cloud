@@ -1,6 +1,7 @@
 import { safeStopCvm, type VM } from "@phala/cloud";
 import { CLOUD_URL } from "@/src/utils/constants";
 import { getClient } from "@/src/lib/client";
+import { waitForCvmPowerChange } from "@/src/utils/cvms";
 import { logger } from "@/src/utils/logger";
 import { retryOnConflict } from "@/src/utils/retry";
 import { defineCommand } from "@/src/core/define-command";
@@ -43,11 +44,20 @@ async function runCvmsStopCommand(
 		}
 
 		const response = result.data as VM;
+		if (input.wait) {
+			await waitForCvmPowerChange(
+				client,
+				response.vm_uuid ?? `app_${response.app_id}`,
+				response.correlation_id,
+				context,
+				"Stop",
+			);
+		}
 		if (isJson) {
 			context.success({
 				cvm: response,
 				dashboardUrl: `${CLOUD_URL}/dashboard/cvms/app_${response.app_id}`,
-				message: "CVM stop requested",
+				message: input.wait ? "CVM stopped" : "CVM stop requested",
 			});
 			return 0;
 		}
@@ -65,7 +75,7 @@ async function runCvmsStopCommand(
 
 		logger.break();
 		logger.success(
-			`Your CVM is being stopped. You can check the dashboard for more details:
+			`Your CVM is ${input.wait ? "stopped" : "being stopped"}. You can check the dashboard for more details:
 ${CLOUD_URL}/dashboard/cvms/app_${response.app_id}`,
 		);
 		return 0;
