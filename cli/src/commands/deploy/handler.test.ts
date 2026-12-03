@@ -108,10 +108,16 @@ describe("deploy --platform", () => {
 		]);
 	});
 
+	test("expands short platform aliases", () => {
+		expect(
+			deployCommandSchema.parse({ platform: ["tdx", "snp", "gcp"] }).platform,
+		).toEqual(["dstack-tdx", "dstack-amd-sev-snp", "dstack-gcp-tdx"]);
+	});
+
 	test("rejects a platform dstack does not know", () => {
-		expect(deployCommandSchema.safeParse({ platform: ["tdx"] }).success).toBe(
-			false,
-		);
+		expect(
+			deployCommandSchema.safeParse({ platform: ["hyperv"] }).success,
+		).toBe(false);
 		expect(deployCommandSchema.safeParse({ platform: [] }).success).toBe(false);
 	});
 });

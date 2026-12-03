@@ -30,6 +30,30 @@ export const ATTESTATION_PLATFORMS = [
 	"dstack-aws-nitro-tpm",
 ] as const;
 
+/**
+ * Short aliases `--platform` accepts next to the full names. Unknown values
+ * still fail the enum.
+ */
+export const PLATFORM_ALIASES: Readonly<
+	Record<string, (typeof ATTESTATION_PLATFORMS)[number]>
+> = {
+	tdx: "dstack-tdx",
+	gcp: "dstack-gcp-tdx",
+	sev: "dstack-amd-sev-snp",
+	snp: "dstack-amd-sev-snp",
+	tpm: "dstack-aws-nitro-tpm",
+	nitro: "dstack-nitro-enclave",
+};
+
+/** Expands a platform flag value: aliases resolve, full names pass through. */
+export function expandPlatformAlias(
+	value: string,
+): (typeof ATTESTATION_PLATFORMS)[number] {
+	return (
+		PLATFORM_ALIASES[value] ?? (value as (typeof ATTESTATION_PLATFORMS)[number])
+	);
+}
+
 export const deployCommandMeta: CommandMeta = {
 	name: "deploy",
 	category: "deploy",
@@ -319,7 +343,7 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "platform",
 			description:
-				"Attestation platform the CVM may boot on (repeatable): dstack-tdx, dstack-gcp-tdx, dstack-amd-sev-snp, dstack-nitro-enclave or dstack-aws-nitro-tpm. Sets requirements.platforms (dstack OS 0.6.0+); without it the CVM boots on any platform the KMS admits. On update, replaces the current list.",
+				"Attestation platform the CVM may boot on (repeatable): dstack-tdx, dstack-gcp-tdx, dstack-amd-sev-snp, dstack-nitro-enclave or dstack-aws-nitro-tpm, or the aliases tdx, gcp, sev/snp, nitro and tpm. Sets requirements.platforms (dstack OS 0.6.0+); without it the CVM boots on any platform the KMS admits. On update, replaces the current list.",
 			type: "string[]",
 			target: "platform",
 			group: "advanced",
@@ -600,7 +624,13 @@ export const deployCommandSchema = z
 		ephemeralDataDisk: z.boolean().optional(),
 		gpuPolicy: z.string().optional(),
 		gpuPolicyFile: z.string().optional(),
-		platform: z.array(z.enum(ATTESTATION_PLATFORMS)).min(1).optional(),
+		platform: z
+			.array(
+				z.enum([...ATTESTATION_PLATFORMS, ...Object.keys(PLATFORM_ALIASES)]),
+			)
+			.min(1)
+			.transform((platforms) => platforms.map(expandPlatformAlias))
+			.optional(),
 		gateway: z.boolean().optional(),
 		confirmDataWipe: z.boolean().optional(),
 		confirmClose: z.array(portClosureSchema).optional(),

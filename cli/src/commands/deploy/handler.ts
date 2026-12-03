@@ -116,7 +116,7 @@ import {
 	confirmGatewayClosures,
 	portPolicyErrorGuidance,
 } from "@/src/lib/port-policy-confirmation";
-import type { DeployCommandInput } from "./command";
+import { type DeployCommandInput, expandPlatformAlias } from "./command";
 import {
 	createRecoveryError,
 	getNewContractEnvPubkey,
@@ -327,11 +327,15 @@ function composeFieldsFromOptions(options: Options): Record<string, unknown> {
 		requirements.gpu_policy = gpuPolicy;
 	}
 	if (options.platform !== undefined) {
-		// A repeated platform adds nothing; send each once. Sort so the same set
-		// always serializes identically: canonical JSON preserves array order,
-		// and dstack's guest check is order-insensitive, so sorting keeps the
-		// compose hash stable regardless of flag order.
-		requirements.platforms = [...new Set(options.platform)].sort();
+		// Resolve the short aliases here, the one place both create and update
+		// build the field, so a caller skipping the schema still sends full
+		// names. A repeated platform adds nothing; send each once. Sort so the
+		// same set always serializes identically: canonical JSON preserves
+		// array order, and dstack's guest check is order-insensitive, so
+		// sorting keeps the compose hash stable regardless of flag order.
+		requirements.platforms = [
+			...new Set(options.platform.map(expandPlatformAlias)),
+		].sort();
 	}
 	if (Object.keys(requirements).length > 0) {
 		fields.requirements = requirements;

@@ -1162,6 +1162,31 @@ describe("phala deploy (create)", () => {
 		});
 	});
 
+	test("expands --platform aliases and dedups them against full names", async () => {
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			platform: ["tdx", "snp", "dstack-amd-sev-snp", "nitro", "tpm", "gcp"],
+			ephemeralDataDisk: false,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const composeFile = prepareRequest().body?.compose_file as Record<
+			string,
+			unknown
+		>;
+		expect(composeFile.requirements).toEqual({
+			ephemeral_data_disk: false,
+			platforms: [
+				"dstack-amd-sev-snp",
+				"dstack-aws-nitro-tpm",
+				"dstack-gcp-tdx",
+				"dstack-nitro-enclave",
+				"dstack-tdx",
+			],
+		});
+	});
+
 	test("leaves requirements out without a requirements flag", async () => {
 		const { exitCode } = await deploy({ compose: composePath });
 
