@@ -114,6 +114,19 @@ describe("deploy --platform", () => {
 		).toEqual(["dstack-tdx", "dstack-amd-sev-snp", "dstack-gcp-tdx"]);
 	});
 
+	test("expands a comma-separated --platform value", () => {
+		const parsed = parseCommandArguments(
+			["--platform", "tdx,snp", "--platform", "nitro"],
+			deployCommandMeta.options,
+		);
+		const input = buildCommandSchemaInput(deployCommandMeta, parsed);
+		expect(deployCommandSchema.parse(input.options).platform).toEqual([
+			"dstack-tdx",
+			"dstack-amd-sev-snp",
+			"dstack-nitro-enclave",
+		]);
+	});
+
 	test("rejects a platform dstack does not know", () => {
 		expect(
 			deployCommandSchema.safeParse({ platform: ["hyperv"] }).success,

@@ -1187,6 +1187,65 @@ describe("phala deploy (create)", () => {
 		});
 	});
 
+	test("expands a comma-separated --platform entry on the wire", async () => {
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			platform: ["tdx,snp"],
+			ephemeralDataDisk: false,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const composeFile = prepareRequest().body?.compose_file as Record<
+			string,
+			unknown
+		>;
+		expect(composeFile.requirements).toEqual({
+			ephemeral_data_disk: false,
+			platforms: ["dstack-amd-sev-snp", "dstack-tdx"],
+		});
+	});
+
+	test("falls back to phala.toml platforms on create", async () => {
+		const { exitCode, failure } = await deploy(
+			{ compose: composePath, ephemeralDataDisk: false },
+			[],
+			1,
+			{ platforms: ["dstack-tdx", "dstack-amd-sev-snp"] },
+		);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const composeFile = prepareRequest().body?.compose_file as Record<
+			string,
+			unknown
+		>;
+		expect(composeFile.requirements).toEqual({
+			ephemeral_data_disk: false,
+			platforms: ["dstack-amd-sev-snp", "dstack-tdx"],
+		});
+	});
+
+	test("--platform wins over phala.toml platforms", async () => {
+		const { exitCode, failure } = await deploy(
+			{ compose: composePath, platform: ["nitro"], ephemeralDataDisk: false },
+			[],
+			1,
+			{ platforms: ["dstack-tdx"] },
+		);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const composeFile = prepareRequest().body?.compose_file as Record<
+			string,
+			unknown
+		>;
+		expect(composeFile.requirements).toEqual({
+			ephemeral_data_disk: false,
+			platforms: ["dstack-nitro-enclave"],
+		});
+	});
+
 	test("leaves requirements out without a requirements flag", async () => {
 		const { exitCode } = await deploy({ compose: composePath });
 

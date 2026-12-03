@@ -61,13 +61,14 @@ These keys are read only when `phala deploy` creates a new CVM. An update of an
 existing CVM ignores them. To change these settings on an existing CVM, pass the
 matching `phala deploy` flag.
 
-| Key              | Type    | Default | What it does                                                     |
-| ---------------- | ------- | ------- | ---------------------------------------------------------------- |
-| `public_logs`    | Boolean | `true`  | Anyone can read the CVM's guest logs without logging in.         |
-| `public_sysinfo` | Boolean | `true`  | Anyone can read the CVM's system information without logging in. |
-| `public_tcbinfo` | Boolean | `true`  | Anyone can read the CVM's attestation data without logging in.   |
-| `secure_time`    | Boolean | `false` | Turns secure time in the guest on or off.                        |
-| `listed`         | Boolean | `false` | Lists the CVM on the public Trust Center.                        |
+| Key              | Type             | Default | What it does                                                                                                                                                                                                               |
+| ---------------- | ---------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `public_logs`    | Boolean          | `true`  | Anyone can read the CVM's guest logs without logging in.                                                                                                                                                                   |
+| `public_sysinfo` | Boolean          | `true`  | Anyone can read the CVM's system information without logging in.                                                                                                                                                           |
+| `public_tcbinfo` | Boolean          | `true`  | Anyone can read the CVM's attestation data without logging in.                                                                                                                                                             |
+| `secure_time`    | Boolean          | `false` | Turns secure time in the guest on or off.                                                                                                                                                                                  |
+| `listed`         | Boolean          | `false` | Lists the CVM on the public Trust Center.                                                                                                                                                                                  |
+| `platforms`      | Array of strings |         | Attestation platforms the CVM may boot on; sets `requirements.platforms` (dstack OS 0.6.0+). Accepts the same names, aliases and comma-separated entries as [`--platform`](./deploy.md#restricting-attestation-platforms). |
 
 A `phala deploy` flag wins over the key in this file.
 

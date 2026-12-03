@@ -7,6 +7,7 @@ import {
 	CvmIdSchema,
 	SUPPORTED_API_VERSIONS,
 } from "@phala/cloud";
+import { platformListSchema } from "@/src/lib/attestation-platforms";
 import {
 	gatewayPortPolicySchema,
 	PORT_POLICY_TOML_EXAMPLE,
@@ -25,6 +26,9 @@ export const ProjectConfigSchema = CvmIdObjectSchema.extend({
 	compose_file: z.string().optional(),
 	env_file: z.string().optional(),
 	port_policy: gatewayPortPolicySchema.optional(),
+	// Attestation platforms for a newly created CVM; read only on create, an
+	// update ignores it (pass --platform to change an existing CVM's list).
+	platforms: platformListSchema.optional(),
 	// Privacy settings
 	public_logs: z.boolean().optional(),
 	public_sysinfo: z.boolean().optional(),

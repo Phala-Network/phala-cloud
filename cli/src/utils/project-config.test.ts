@@ -155,6 +155,31 @@ name = "name-field"
 		expect(config.gateway_domain).toBe("gateway.example.com");
 	});
 
+	test("should expand platform aliases and comma-separated entries", () => {
+		fs.writeFileSync(
+			path.join(tmpDir, "phala.toml"),
+			'platforms = ["tdx,snp", "dstack-nitro-enclave"]',
+			"utf8",
+		);
+
+		const config = loadProjectConfig();
+		expect(config.platforms).toEqual([
+			"dstack-tdx",
+			"dstack-amd-sev-snp",
+			"dstack-nitro-enclave",
+		]);
+	});
+
+	test("should reject a platform dstack does not know", () => {
+		fs.writeFileSync(
+			path.join(tmpDir, "phala.toml"),
+			'platforms = ["hyperv"]',
+			"utf8",
+		);
+
+		expect(() => loadProjectConfig()).toThrow();
+	});
+
 	test("should throw error when file does not exist", () => {
 		expect(() => loadProjectConfig()).toThrow(/not found/);
 	});
