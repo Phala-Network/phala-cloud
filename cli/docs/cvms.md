@@ -141,15 +141,17 @@ Start a stopped CVM.
 
 #### Options
 
-| Flag                   | Default | Description      |
-| ---------------------- | ------- | ---------------- |
-| `--interactive` / `-i` | false   | Interactive mode |
+| Flag                   | Default | Description                   |
+| ---------------------- | ------- | ----------------------------- |
+| `--interactive` / `-i` | false   | Interactive mode              |
+| `--wait`               |         | Wait until the CVM is running |
 
 #### Examples
 
     $ phala cvms start
     $ phala cvms start app_abc123
     $ phala cvms start --interactive
+    $ phala cvms start app_abc123 --wait
 
 ---
 
@@ -169,15 +171,17 @@ Stop a running CVM.
 
 #### Options
 
-| Flag                   | Default | Description      |
-| ---------------------- | ------- | ---------------- |
-| `--interactive` / `-i` | false   | Interactive mode |
+| Flag                   | Default | Description                   |
+| ---------------------- | ------- | ----------------------------- |
+| `--interactive` / `-i` | false   | Interactive mode              |
+| `--wait`               |         | Wait until the CVM is stopped |
 
 #### Examples
 
     $ phala cvms stop
     $ phala cvms stop app_abc123
     $ phala cvms stop --interactive
+    $ phala cvms stop app_abc123 --wait
 
 ---
 

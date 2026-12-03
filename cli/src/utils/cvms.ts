@@ -7,6 +7,9 @@ import { getRateLimitRetryDelayMs, sleepWithinDeadline } from "./rate-limit";
 /** Pause between status polls while waiting on a CVM or one of its operations. */
 export const CVM_POLL_INTERVAL_MS = 2000;
 
+/** Repeat an unchanged operation status at this interval so a long wait shows life. */
+export const CVM_PROGRESS_INTERVAL_MS = 15_000;
+
 /** A wait that can no longer succeed; unlike a failed poll, it is not retried. */
 class CvmWaitError extends Error {}
 
@@ -18,6 +21,8 @@ class CvmWaitError extends Error {}
  * @param timeoutMs Maximum time to wait in milliseconds
  * @param expectedStatus Status that counts as ready (default: running)
  * @param existingClient Reuse the caller's client when it already has credentials.
+ * @param startedAt When the whole wait began (default: now). A caller that waited
+ * for an operation first passes its own start so the reported time is the total.
  * @returns Promise that resolves when CVM is in expectedStatus and not in_progress, or rejects on timeout.
  * With failOnError, a CVM that settles in error rejects at once; only use it
  * when the CVM cannot start from error (a restart of an error CVM would fail
@@ -30,10 +35,10 @@ export async function waitForCvmReady(
 	expectedStatus = "running",
 	failOnError = false,
 	existingClient?: CliApiClient,
+	startedAt = Date.now(),
 ): Promise<void> {
 	const client = existingClient ?? (await getClient(context));
-	const startTime = Date.now();
-	const deadline = startTime + Math.max(0, timeoutMs);
+	const deadline = Date.now() + Math.max(0, timeoutMs);
 	let rateLimitAttempt = 0;
 
 	logger.info("Waiting for CVM to be ready...");
@@ -66,13 +71,12 @@ export async function waitForCvmReady(
 				const currentStatus = cvmInfo.status;
 				const inProgress = cvmInfo.in_progress;
 
-				const elapsed = Math.floor((Date.now() - startTime) / 1000);
+				const elapsed = Math.floor((Date.now() - startedAt) / 1000);
 				logger.info(
 					`  [${elapsed}s] status=${currentStatus}, in_progress=${inProgress}`,
 				);
 
 				if (currentStatus === expectedStatus && !inProgress) {
-					const elapsed = Math.floor((Date.now() - startTime) / 1000);
 					logger.success(`CVM is ready (took ${elapsed}s)`);
 					return;
 				}
@@ -117,10 +121,14 @@ export async function waitForCvmOperation(
 	cvmId: string,
 	correlationId: string,
 	timeoutMs: number,
-	label: "Update" | "Create" = "Update",
+	label: "Update" | "Create" | "Stop" | "Start" = "Update",
+	progressIntervalMs = CVM_PROGRESS_INTERVAL_MS,
 ): Promise<void> {
-	const deadline = Date.now() + Math.max(0, timeoutMs);
+	const startedAt = Date.now();
+	const deadline = startedAt + Math.max(0, timeoutMs);
 	let rateLimitAttempt = 0;
+	let lastStatus: string | undefined;
+	let lastReportedAt = 0;
 	do {
 		let nextDelayMs = CVM_POLL_INTERVAL_MS;
 		try {
@@ -142,6 +150,18 @@ export async function waitForCvmOperation(
 				(items.length === 1 && items[0]?.correlation_id === undefined
 					? items[0]
 					: undefined);
+			const now = Date.now();
+			if (
+				operation?.status !== "completed" &&
+				(operation?.status !== lastStatus ||
+					now - lastReportedAt >= progressIntervalMs)
+			) {
+				lastStatus = operation?.status;
+				lastReportedAt = now;
+				logger.info(
+					`  [${Math.floor((now - startedAt) / 1000)}s] ${label.toLowerCase()} operation: ${operation?.status ?? "not reported yet"}`,
+				);
+			}
 			if (operation?.status === "completed") return;
 			if (operation?.status === "failed" || operation?.status === "cancelled") {
 				throw new CvmWaitError(
@@ -221,5 +241,35 @@ export async function waitForCvmCreated(
 		"running",
 		true,
 		client,
+		startedAt,
+	);
+}
+
+/**
+ * Wait for a stop or start request to finish: follow its operation when the
+ * API returned one, then wait for the CVM to settle in the target state.
+ * Without an operation ID, only the CVM status can be checked.
+ */
+export async function waitForCvmPowerChange(
+	client: CliApiClient,
+	cvmId: string,
+	correlationId: string | null | undefined,
+	context: Pick<CommandContext, "env" | "projectConfig" | "globalOptions">,
+	target: "Stop" | "Start",
+	timeoutMs = 300_000,
+): Promise<void> {
+	const startedAt = Date.now();
+	const deadline = startedAt + timeoutMs;
+	if (correlationId) {
+		await waitForCvmOperation(client, cvmId, correlationId, timeoutMs, target);
+	}
+	await waitForCvmReady(
+		cvmId,
+		deadline - Date.now(),
+		context,
+		target === "Stop" ? "stopped" : "running",
+		false,
+		client,
+		startedAt,
 	);
 }

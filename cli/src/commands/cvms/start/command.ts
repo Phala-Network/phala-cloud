@@ -7,7 +7,14 @@ export const cvmsStartCommandMeta: CommandMeta = {
 	description: "Start a stopped CVM",
 	stability: "stable",
 	arguments: [cvmIdArgument],
-	options: [interactiveOption],
+	options: [
+		interactiveOption,
+		{
+			name: "wait",
+			description: "Wait until the CVM is running",
+			type: "boolean",
+		},
+	],
 	examples: [
 		{
 			name: "Start CVM by app_id",
@@ -21,12 +28,17 @@ export const cvmsStartCommandMeta: CommandMeta = {
 			name: "Start CVM by name",
 			value: "phala cvms start my-app",
 		},
+		{
+			name: "Start CVM and wait until it is running",
+			value: "phala cvms start app_123 --wait",
+		},
 	],
 };
 
 export const cvmsStartCommandSchema = z.object({
 	cvmId: z.string().optional(),
 	interactive: z.boolean().default(false),
+	wait: z.boolean().default(false),
 });
 
 export type CvmsStartCommandInput = z.infer<typeof cvmsStartCommandSchema>;
