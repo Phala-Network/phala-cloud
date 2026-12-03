@@ -108,10 +108,29 @@ describe("deploy --platform", () => {
 		]);
 	});
 
-	test("rejects a platform dstack does not know", () => {
-		expect(deployCommandSchema.safeParse({ platform: ["tdx"] }).success).toBe(
-			false,
+	test("expands short platform aliases", () => {
+		expect(
+			deployCommandSchema.parse({ platform: ["tdx", "snp", "gcp"] }).platform,
+		).toEqual(["dstack-tdx", "dstack-amd-sev-snp", "dstack-gcp-tdx"]);
+	});
+
+	test("expands a comma-separated --platform value", () => {
+		const parsed = parseCommandArguments(
+			["--platform", "tdx,snp", "--platform", "nitro"],
+			deployCommandMeta.options,
 		);
+		const input = buildCommandSchemaInput(deployCommandMeta, parsed);
+		expect(deployCommandSchema.parse(input.options).platform).toEqual([
+			"dstack-tdx",
+			"dstack-amd-sev-snp",
+			"dstack-nitro-enclave",
+		]);
+	});
+
+	test("rejects a platform dstack does not know", () => {
+		expect(
+			deployCommandSchema.safeParse({ platform: ["hyperv"] }).success,
+		).toBe(false);
 		expect(deployCommandSchema.safeParse({ platform: [] }).success).toBe(false);
 	});
 });

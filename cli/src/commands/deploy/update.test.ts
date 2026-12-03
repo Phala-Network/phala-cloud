@@ -318,6 +318,7 @@ afterEach(() => {
 function makeContext(
 	auth: Record<string, string>,
 	cvmId: { id: string } = { id: CVM_ID },
+	projectConfig: CommandContext["projectConfig"] = {},
 ): {
 	context: CommandContext;
 	failure: () => unknown;
@@ -332,7 +333,7 @@ function makeContext(
 			PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}/api/v1`,
 			PHALA_CLOUD_DIR: tmpDir,
 		},
-		projectConfig: {},
+		projectConfig,
 		cvmId,
 		stdout: { write: () => true },
 		stderr: { write: () => true },
@@ -348,8 +349,13 @@ async function deploy(
 	input: Record<string, unknown>,
 	auth: Record<string, string> = { PHALA_CLOUD_API_KEY: "test-key" },
 	cvmId: { id: string } = { id: CVM_ID },
+	projectConfig: CommandContext["projectConfig"] = {},
 ) {
-	const { context, failure, guidance } = makeContext(auth, cvmId);
+	const { context, failure, guidance } = makeContext(
+		auth,
+		cvmId,
+		projectConfig,
+	);
 	const exitCode = await runDeploy(
 		{ compose: composePath, json: true, ...input } as Parameters<
 			typeof runDeploy
@@ -1774,6 +1780,20 @@ describe("phala deploy --cvm-id", () => {
 				platforms: ["dstack-amd-sev-snp"],
 				launch_token_hash: null,
 			},
+		});
+	});
+
+	test("ignores phala.toml platforms on update", async () => {
+		const { exitCode } = await deploy(
+			{ launchTokenHash: "" },
+			{ PHALA_CLOUD_API_KEY: "test-key" },
+			{ id: CVM_ID },
+			{ platforms: ["dstack-tdx"] },
+		);
+
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body?.compose).toEqual({
+			requirements: { launch_token_hash: null },
 		});
 	});
 

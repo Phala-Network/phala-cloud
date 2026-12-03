@@ -126,10 +126,11 @@ Phala Cloud sets the app compose's `manifest_version` from the OS image, whateve
 
 `requirements.platforms` lists the attestation platforms a compose may boot on: `dstack-tdx`, `dstack-gcp-tdx`, `dstack-amd-sev-snp`, `dstack-nitro-enclave` and `dstack-aws-nitro-tpm`. The guest checks it at boot and refuses to start anywhere else. Unset, the compose boots on any platform the KMS admits. It is part of the compose hash and needs dstack OS 0.6.0+, whose app compose carries the string `manifest_version` `"3"`; Phala Cloud rejects a compose that sets it on OS images below dstack 0.6.0 at deploy time. The CLI sends each platform once, sorted, so flag order does not change the compose hash.
 
-Deploy leaves it unset unless you pass `--platform`, so existing composes and their hashes do not change. Pass the platform the CVM runs on, repeating the flag to allow more than one:
+Deploy leaves it unset unless you pass `--platform` or set `platforms` in [phala.toml](./phala.toml.md), so existing composes and their hashes do not change. Pass the platform the CVM runs on, repeating the flag — or separating values with commas — to allow more than one. The flag also takes short aliases: `tdx` (`dstack-tdx`), `gcp` (`dstack-gcp-tdx`), `sev` or `snp` (`dstack-amd-sev-snp`), `nitro` (`dstack-nitro-enclave`) and `tpm` (`dstack-aws-nitro-tpm`).
 
 ```bash
-phala deploy -c docker-compose.yml --image <0.6.0+ image> --platform dstack-tdx
+phala deploy -c docker-compose.yml --image <0.6.0+ image> --platform tdx
+phala deploy -c docker-compose.yml --image <0.6.0+ image> --platform tdx,snp
 ```
 
 A list that leaves out the platform the CVM is placed on makes it fail to boot. On update, `--platform` replaces the list. To remove it, stage `{"compose": {"requirements": {"platforms": null}}}` with `phala cvms draft stage <cvm> --patch-file <file>`. In an `--app-compose` file, set `requirements.platforms` directly.

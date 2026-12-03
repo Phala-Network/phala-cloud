@@ -7,6 +7,7 @@ import {
 	uuidOption,
 } from "@/src/core/common-flags";
 import type { CommandMeta } from "@/src/core/types";
+import { platformListSchema } from "@/src/lib/attestation-platforms";
 import { portClosureSchema } from "@/src/lib/port-policy";
 import { confirmPortClosureOption } from "@/src/lib/port-policy-confirmation";
 import {
@@ -16,19 +17,11 @@ import {
 } from "@/src/utils/constants";
 import { z } from "zod";
 
-/**
- * Attestation platforms `requirements.platforms` may name. dstack refuses to
- * boot a compose that names any other value, so the CLI rejects it up front.
- * Source of truth: the TeeVariant enum in the dstack repo
- * (dstack-types/src/lib.rs) — mirror any new dstack platform here.
- */
-export const ATTESTATION_PLATFORMS = [
-	"dstack-tdx",
-	"dstack-gcp-tdx",
-	"dstack-amd-sev-snp",
-	"dstack-nitro-enclave",
-	"dstack-aws-nitro-tpm",
-] as const;
+export {
+	ATTESTATION_PLATFORMS,
+	expandPlatformAlias,
+	PLATFORM_ALIASES,
+} from "@/src/lib/attestation-platforms";
 
 export const deployCommandMeta: CommandMeta = {
 	name: "deploy",
@@ -319,7 +312,7 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "platform",
 			description:
-				"Attestation platform the CVM may boot on (repeatable): dstack-tdx, dstack-gcp-tdx, dstack-amd-sev-snp, dstack-nitro-enclave or dstack-aws-nitro-tpm. Sets requirements.platforms (dstack OS 0.6.0+); without it the CVM boots on any platform the KMS admits. On update, replaces the current list.",
+				"Attestation platform the CVM may boot on (repeatable, or comma-separated): dstack-tdx, dstack-gcp-tdx, dstack-amd-sev-snp, dstack-nitro-enclave or dstack-aws-nitro-tpm, or the aliases tdx, gcp, sev/snp, nitro and tpm. Sets requirements.platforms (dstack OS 0.6.0+); without it the CVM boots on any platform the KMS admits. On update, replaces the current list.",
 			type: "string[]",
 			target: "platform",
 			group: "advanced",
@@ -600,7 +593,7 @@ export const deployCommandSchema = z
 		ephemeralDataDisk: z.boolean().optional(),
 		gpuPolicy: z.string().optional(),
 		gpuPolicyFile: z.string().optional(),
-		platform: z.array(z.enum(ATTESTATION_PLATFORMS)).min(1).optional(),
+		platform: platformListSchema.optional(),
 		gateway: z.boolean().optional(),
 		confirmDataWipe: z.boolean().optional(),
 		confirmClose: z.array(portClosureSchema).optional(),

@@ -116,6 +116,7 @@ import {
 	confirmGatewayClosures,
 	portPolicyErrorGuidance,
 } from "@/src/lib/port-policy-confirmation";
+import { splitPlatformFlag } from "@/src/lib/attestation-platforms";
 import type { DeployCommandInput } from "./command";
 import {
 	createRecoveryError,
@@ -125,7 +126,7 @@ import {
 
 type PrivacyConfig = Pick<
 	RuntimeProjectConfig,
-	"public_logs" | "public_sysinfo" | "listed"
+	"public_logs" | "public_sysinfo" | "listed" | "platforms"
 > & { public_tcbinfo?: boolean; secure_time?: boolean };
 
 interface Options {
@@ -309,8 +310,16 @@ export function assertCreateOptions(options: Options): void {
 	}
 }
 
-/** Compose fields set by flags; a create puts them in compose_file, an update in compose. */
-function composeFieldsFromOptions(options: Options): Record<string, unknown> {
+/**
+ * Compose fields set by flags; a create puts them in compose_file, an update
+ * in compose. `platformFallback` is phala.toml's `platforms`, supplied only
+ * on create: an update must not silently replace the CVM's list just because
+ * the project file names one (same rule as the privacy keys).
+ */
+function composeFieldsFromOptions(
+	options: Options,
+	platformFallback?: string[],
+): Record<string, unknown> {
 	const fields: Record<string, unknown> = {};
 	if (options.gateway !== undefined) {
 		fields.gateway_enabled = options.gateway;
@@ -326,12 +335,18 @@ function composeFieldsFromOptions(options: Options): Record<string, unknown> {
 	if (gpuPolicy !== undefined) {
 		requirements.gpu_policy = gpuPolicy;
 	}
-	if (options.platform !== undefined) {
-		// A repeated platform adds nothing; send each once. Sort so the same set
-		// always serializes identically: canonical JSON preserves array order,
-		// and dstack's guest check is order-insensitive, so sorting keeps the
-		// compose hash stable regardless of flag order.
-		requirements.platforms = [...new Set(options.platform)].sort();
+	const platforms = options.platform ?? platformFallback;
+	if (platforms !== undefined) {
+		// Resolve aliases and comma-separated entries here, the one place both
+		// create and update build the field, so a caller skipping the schema
+		// still sends full names. A repeated platform adds nothing; send each
+		// once. Sort so the same set always serializes identically: canonical
+		// JSON preserves array order, and dstack's guest check is
+		// order-insensitive, so sorting keeps the compose hash stable
+		// regardless of flag order.
+		requirements.platforms = [
+			...new Set(platforms.flatMap(splitPlatformFlag)),
+		].sort();
 	}
 	if (Object.keys(requirements).length > 0) {
 		fields.requirements = requirements;
@@ -1191,6 +1206,7 @@ function buildComposeFile(
 	envs: EnvVar[],
 	privacySettings: PrivacySettings,
 	preLaunchScriptContent?: string,
+	platformFallback?: string[],
 ): Record<string, unknown> {
 	const composeFile: Record<string, unknown> = {
 		name: "", // Required by backend schema, defaults to empty string
@@ -1199,7 +1215,7 @@ function buildComposeFile(
 		public_sysinfo: privacySettings.publicSysinfo,
 		public_tcbinfo: privacySettings.publicTcbinfo,
 		secure_time: privacySettings.secureTime,
-		...composeFieldsFromOptions(options),
+		...composeFieldsFromOptions(options, platformFallback),
 		...(options.portPolicy ? { port_policy: options.portPolicy } : {}),
 	};
 	// The bash runner runs a script instead of Docker Compose YAML.
@@ -1245,6 +1261,7 @@ export const buildProvisionPayload = (
 	preResolvedKmsSelection?: ReturnType<typeof resolveKmsSelection>,
 	preLaunchScriptContent?: string,
 	devOsMode?: DevOsMode,
+	platformFallback?: string[],
 ) => {
 	const payload: ProvisionCvmRequest = options.appCompose
 		? // The file is the whole app compose; the API parses it.
@@ -1261,6 +1278,7 @@ export const buildProvisionPayload = (
 					envs,
 					privacySettings,
 					preLaunchScriptContent,
+					platformFallback,
 				),
 				listed: privacySettings.listed,
 			};
@@ -1507,6 +1525,7 @@ const deployNewCvm = async (
 		kmsSelection,
 		preLaunchScriptContent,
 		devOsMode,
+		projectConfig?.platforms,
 	);
 
 	logger.info(`Provisioning CVM ${name}...`);
