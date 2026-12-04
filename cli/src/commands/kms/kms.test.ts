@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { kmsInfoCommandMeta } from "./info/command";
+import { kmsListCommandMeta } from "./list/command";
 import { RequestScopes } from "@/src/test-utils/request-scopes";
 
 const dir = mkdtempSync(join(tmpdir(), "phala-kms-test-"));
@@ -52,6 +53,161 @@ async function runCli(
 describe("phala kms commands", () => {
 	test("phala kms info ships as stable", () => {
 		expect(kmsInfoCommandMeta.stability).toBe("stable");
+	});
+
+	test("phala kms list ships as stable", () => {
+		expect(kmsListCommandMeta.stability).toBe("stable");
+	});
+
+	describe("phala kms list", () => {
+		const eth = "0x1111111111111111111111111111111111111111";
+		const base = "0x2222222222222222222222222222222222222222";
+		const legacy = "0x3333333333333333333333333333333333333333";
+		const pages = [
+			{
+				items: [
+					{
+						id: "kc_eth",
+						slug: "eth",
+						label: "Ethereum",
+						contract_address: eth,
+						chain_id: 1,
+						k256_pubkey: "02aa",
+						ca_pubkey: "04bb",
+						node_count: 3,
+						block_tag: "finalized",
+						finality_eta_seconds: 780,
+					},
+					{
+						id: "kc_fast_eth",
+						slug: "fast-eth",
+						label: "Ethereum (Fast Finality)",
+						contract_address: eth,
+						chain_id: 1,
+						k256_pubkey: "02aa",
+						ca_pubkey: "04bb",
+						node_count: 2,
+						block_tag: "latest",
+						finality_eta_seconds: 0,
+					},
+				],
+				total: 4,
+				page: 1,
+				page_size: 2,
+				pages: 2,
+			},
+			{
+				items: [
+					{
+						id: "kc_phala",
+						slug: "phala",
+						label: "Phala KMS",
+						contract_address: "phala",
+						chain_id: 0,
+						k256_pubkey: "02aa",
+						ca_pubkey: "04bb",
+						node_count: 5,
+						block_tag: null,
+					},
+					{
+						id: "kc_base",
+						slug: "base",
+						label: null,
+						contract_address: base,
+						chain_id: 8453,
+						k256_pubkey: "02aa",
+						ca_pubkey: "04bb",
+						node_count: 1,
+					},
+				],
+				total: 4,
+				page: 2,
+				page_size: 2,
+				pages: 2,
+			},
+		];
+
+		function pagedHandler(requested: string[]) {
+			return (_request: Request, url: URL) => {
+				requested.push(url.searchParams.get("page") ?? "");
+				const page = Number(url.searchParams.get("page") ?? "1");
+				return Response.json(pages[page - 1]);
+			};
+		}
+
+		test("fetches every page and renders a sorted FINALITY table", async () => {
+			const requested: string[] = [];
+			const result = await runCli(pagedHandler(requested), "kms", "list");
+			expect(result.code, result.stderr).toBe(0);
+			expect(requested).toEqual(["1", "2"]);
+			const rows = result.stdout
+				.trim()
+				.split("\n")
+				.map((line) => line.trim().split(/\s{2,}/));
+			expect(rows).toEqual([
+				["SLUG", "LABEL", "CHAIN", "CONTRACT_ADDRESS", "FINALITY", "NODES"],
+				["phala", "Phala KMS", "phala", "phala", "-", "5"],
+				["base", "-", "base", base, "-", "1"],
+				["eth", "Ethereum", "ethereum", eth, "finalized (~13m)", "3"],
+				[
+					"fast-eth",
+					"Ethereum (Fast Finality)",
+					"ethereum",
+					eth,
+					"latest (~0s)",
+					"2",
+				],
+			]);
+		});
+
+		test("--json contains the items of all pages in backend order", async () => {
+			const requested: string[] = [];
+			const result = await runCli(
+				pagedHandler(requested),
+				"kms",
+				"list",
+				"--json",
+			);
+			expect(result.code, result.stderr).toBe(0);
+			const data = JSON.parse(result.stdout);
+			expect(data.items.map((c: { slug: string }) => c.slug)).toEqual([
+				"eth",
+				"fast-eth",
+				"phala",
+				"base",
+			]);
+			expect(data.total).toBe(4);
+			expect(data.pages).toBe(1);
+		});
+
+		test("keeps a contract without a slug listed with '-'", async () => {
+			const result = await runCli(
+				() =>
+					Response.json({
+						items: [
+							{
+								id: "kc_legacy",
+								slug: null,
+								label: null,
+								contract_address: legacy,
+								chain_id: 1,
+								k256_pubkey: null,
+								ca_pubkey: null,
+								node_count: 0,
+							},
+						],
+						total: 1,
+						page: 1,
+						page_size: 100,
+						pages: 1,
+					}),
+				"kms",
+				"list",
+			);
+			expect(result.code, result.stderr).toBe(0);
+			expect(result.stdout).toContain(legacy);
+			expect(result.stdout.split("\n")[1]?.trim().startsWith("-")).toBe(true);
+		});
 	});
 
 	test("phala kms info <slug> fetches and renders contract details", async () => {

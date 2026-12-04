@@ -2,6 +2,7 @@ import { safeGetKmsContract } from "@phala/cloud";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
 import { getClient } from "@/src/lib/client";
+import { formatEtaDuration } from "@/src/utils/finality";
 import {
 	type KmsInfoCommandInput,
 	kmsInfoCommandMeta,
@@ -89,7 +90,7 @@ async function runKmsInfoCommand(
 		}
 		if (contract.block_tag) kv("Block tag", contract.block_tag);
 		if (contract.finality_eta_seconds != null) {
-			kv("Finality ETA", `${contract.finality_eta_seconds}s`);
+			kv("Finality ETA", formatEtaDuration(contract.finality_eta_seconds));
 		}
 		if (contract.finality_confirmations != null) {
 			kv("Confirmations", String(contract.finality_confirmations));

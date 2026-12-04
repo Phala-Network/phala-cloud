@@ -33,6 +33,7 @@ For installation and quick start, see the [README](../README.md).
 | [domains](./domains.md)         | Manage custom domains and the dstack-ingress sidecar    |
 | [port-policy](./port-policy.md) | Read or change a CVM's gateway port policy              |
 | [nodes](./nodes.md)             | List TEE worker nodes                                   |
+| [kms](./kms.md)                 | List and inspect KMS contracts                          |
 | [ssh-keys](./ssh-keys.md)       | Manage account SSH keys and per-CVM authorization       |
 
 ## CVM Operations

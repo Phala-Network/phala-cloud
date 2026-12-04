@@ -35,6 +35,12 @@ export function getFinalityTimeoutMs(etaSeconds: number | null): number {
 		: Math.min(2_147_483_647, etaSeconds * 1000 + FINALITY_TIMEOUT_MARGIN_MS);
 }
 
+/** Compact duration for tables and key-value output: "0s", "45s", "19m". */
+export function formatEtaDuration(etaSeconds: number): string {
+	if (etaSeconds < 60) return `${etaSeconds}s`;
+	return `${Math.ceil(etaSeconds / 60)}m`;
+}
+
 export function formatFinalityEta(etaSeconds: number | null): string {
 	if (etaSeconds == null) return "Finality ETA: unavailable.";
 	if (etaSeconds < 60) return "Finality ETA: less than a minute.";
