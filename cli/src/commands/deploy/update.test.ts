@@ -2124,7 +2124,6 @@ describe("phala deploy --cvm-id", () => {
 		[{ fs: "ext4" }, "--fs"],
 		[{ skipGateway: true }, "--skip-gateway"],
 		[{ kms: "base" }, "--kms"],
-		[{ kmsId: "kms-1" }, "--kms-id"],
 		[{ kmsContract: "0xabc" }, "--kms-contract"],
 		[{ kmsContractId: "contract_1" }, "--kms-contract-id"],
 		[

@@ -138,18 +138,11 @@ export const deployCommandMeta: CommandMeta = {
 		},
 		{
 			name: "kms",
-			description: "KMS type: phala (default), ethereum/eth, or base",
+			description:
+				"KMS contract slug (default: phala; e.g. phala, eth, fast-eth, base — run 'phala kms list' to see available contracts)",
 			type: "string",
 			target: "kms",
 			group: "basic",
-		},
-		{
-			name: "kms-id",
-			description: "Use --kms instead",
-			type: "string",
-			target: "kmsId",
-			deprecated: true,
-			group: "deprecated",
 		},
 		{
 			name: "kms-contract",
@@ -482,7 +475,11 @@ export const deployCommandMeta: CommandMeta = {
 		},
 		{
 			name: "Deploy with Ethereum KMS",
-			value: "phala deploy --kms ethereum --private-key <key> --rpc-url <url>",
+			value: "phala deploy --kms eth --private-key <key> --rpc-url <url>",
+		},
+		{
+			name: "Deploy with Fast Ethereum KMS",
+			value: "phala deploy --kms fast-eth --private-key <key> --rpc-url <url>",
 		},
 		// --- Update Existing CVM Examples ---
 		{
@@ -553,9 +550,13 @@ export const deployCommandSchema = z
 		envFile: z.string().optional(),
 		interactive: z.boolean().default(false),
 		// No schema default: an update must tell an explicit --kms apart from
-		// the PHALA default that resolveKmsSelection applies on create.
-		kms: z.enum(["phala", "ethereum", "eth", "base"]).optional(),
-		kmsId: z.string().optional(),
+		// the phala default that resolveKmsSelection applies on create.
+		kms: z
+			.string()
+			.trim()
+			.min(1)
+			.regex(/^[a-z0-9]+(-[a-z0-9]+)*$/i, "Invalid KMS contract slug")
+			.optional(),
 		kmsContract: z.string().optional(),
 		kmsContractId: z.string().optional(),
 		keyProviderMode: z.enum(["kms", "local"]).optional(),

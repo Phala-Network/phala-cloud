@@ -50,6 +50,11 @@ async function testCommandFlags(
 			continue;
 		}
 
+		if (flag.long === "--kms-id") {
+			expect(hasFlag(helpText, "--kms")).toBe(true);
+			continue;
+		}
+
 		expect(hasFlag(helpText, flag.long)).toBe(true);
 		if (flag.short) {
 			expect(hasFlag(helpText, flag.short)).toBe(true);

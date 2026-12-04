@@ -144,7 +144,6 @@ interface Options {
 	envFile?: string | boolean;
 	interactive?: boolean;
 	kms?: string;
-	kmsId?: string;
 	kmsContract?: string;
 	kmsContractId?: string;
 	keyProviderMode?: "kms" | "local";
@@ -230,7 +229,6 @@ const CREATE_ONLY_FLAGS: ReadonlyArray<readonly [keyof Options, string]> = [
 	["fs", "--fs"],
 	["skipGateway", "--skip-gateway"],
 	["kms", "--kms"],
-	["kmsId", "--kms-id"],
 	["kmsContract", "--kms-contract"],
 	["kmsContractId", "--kms-contract-id"],
 	["experimentalKeyProviderType", "--experimental-key-provider-type"],
@@ -504,13 +502,13 @@ async function readDockerComposeFile({
 
                            Usage examples:
                            phala deploy -c docker-compose.yml
-                       phala deploy --kms ethereum --private-key <your-private-key> --rpc-url <rpc-url> -c docker-compose.yml
+                       phala deploy --kms eth --private-key <your-private-key> --rpc-url <rpc-url> -c docker-compose.yml
 
                        Minimal required parameters:
                            -c, --compose <path>    Path to docker-compose.yml
 
                        For on-chain KMS, also provide:
-                           --kms <type>            KMS type (phala, ethereum, base)
+                           --kms <slug>            KMS contract slug (e.g., phala, eth, fast-eth, base)
                            --private-key <key>     Private key for deployment
                            --rpc-url <url>         RPC URL for the blockchain
 
@@ -827,31 +825,20 @@ const validatePrivateKey = async (
 	return privateKey;
 };
 
-function resolveKmsSelection(options: Options): {
-	kmsType: "PHALA" | "ETHEREUM" | "BASE";
-	deprecatedKmsId?: string;
+const KMS_SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+export function resolveKmsSelection(options: Options): {
+	kmsSlug: string;
 } {
-	if (options.kmsId) {
-		logger.warn("--kms-id is deprecated. Use --kms instead.");
+	const raw = (options.kms ?? "phala").trim().toLowerCase();
+	if (!raw || !KMS_SLUG_PATTERN.test(raw)) {
+		throw new Error(`Invalid KMS contract slug: "${options.kms}"`);
 	}
-
-	const kmsInput = (options.kms ?? "phala").toLowerCase();
-
-	let kmsType: "PHALA" | "ETHEREUM" | "BASE";
-	switch (kmsInput) {
-		case "eth":
-		case "ethereum":
-			kmsType = "ETHEREUM";
-			break;
-		case "base":
-			kmsType = "BASE";
-			break;
-		default:
-			kmsType = "PHALA";
-			break;
+	if (raw === "ethereum") {
+		logger.warn("'--kms ethereum' is deprecated; use '--kms eth' instead.");
+		return { kmsSlug: "eth" };
 	}
-
-	return { kmsType, deprecatedKmsId: options.kmsId };
+	return { kmsSlug: raw };
 }
 
 const validateName = async (options: Options): Promise<string | undefined> => {
@@ -1296,8 +1283,7 @@ export const buildProvisionPayload = (
 		payload.generate_launch_token = options.generateLaunchToken;
 	}
 
-	const { kmsType, deprecatedKmsId } =
-		preResolvedKmsSelection ?? resolveKmsSelection(options);
+	const { kmsSlug } = preResolvedKmsSelection ?? resolveKmsSelection(options);
 
 	// Only add user-specified parameters - let backend auto-match the rest
 	if (options.instanceType) {
@@ -1328,12 +1314,8 @@ export const buildProvisionPayload = (
 		payload.image = options.image;
 	}
 
-	// Always set kms type (defaults to PHALA)
-	payload.kms = kmsType;
-	// `--kms-id` is deprecated and now a no-op: the backend identifies the KMS
-	// by its on-chain contract (kms_contract_id), not a single node id. The flag
-	// is retained for one more release to avoid breaking existing invocations.
-	void deprecatedKmsId;
+	// Always set kms contract slug (defaults to "phala")
+	payload.kms = kmsSlug;
 	if (options.kmsContract) {
 		payload.kms_contract = options.kmsContract;
 	}
@@ -1351,14 +1333,14 @@ export const buildProvisionPayload = (
 	// when the user names none. The API treats an omitted prefer_dev with no
 	// image as "prefer a development image", so the CLI states the preference
 	// itself; the web console does the same.
-	// - On-chain KMS (ETHEREUM/BASE) always sends false: dev images may not be
+	// - On-chain KMS always sends false: dev images may not be
 	//   available there.
 	// - With --image the preference is not needed (the API ignores it for a named
 	//   image), so it stays omitted except for the cases above.
 	// - dstack 0.6+ has no dev image at all: there `--dev` injected the
 	//   dev-box service into the compose, so the release image is the right one
 	//   and prefer_dev must stay false.
-	const isOnchainKms = kmsType === "ETHEREUM" || kmsType === "BASE";
+	const isOnchainKms = kmsSlug !== "phala";
 	if (options.devOs !== undefined) {
 		payload.prefer_dev = devOsMode === "dev-image";
 	} else if (isOnchainKms || !options.image) {
@@ -1370,7 +1352,7 @@ export const buildProvisionPayload = (
 		payload.app_id = options.customAppId;
 
 		// For PHALA KMS, nonce is required with custom app_id
-		if (kmsType === "PHALA") {
+		if (kmsSlug === "phala") {
 			if (!options.nonce) {
 				throw new Error(
 					"--nonce is required when using --custom-app-id with PHALA KMS.",
@@ -1596,7 +1578,10 @@ const deployNewCvm = async (
 		}
 
 		registration = deploy_result.data;
-		const kmsRef = provisionKmsInfo.slug || provisionKmsInfo.id;
+		const kmsRef =
+			(validatedOptions.kms ? kmsSelection.kmsSlug : undefined) ||
+			provisionKmsInfo.slug ||
+			provisionKmsInfo.id;
 		let submission: "not_submitted" | "unknown" = "not_submitted";
 		try {
 			let encryptedEnv: string | undefined;
@@ -1622,7 +1607,6 @@ const deployNewCvm = async (
 				app_id: registration.appId,
 				encrypted_env: encryptedEnv,
 				compose_hash: app.compose_hash,
-				kms_id: kmsRef,
 				contract_address: registration.appAuthAddress,
 				deployer_address: registration.deployer,
 				transaction_hash: registration.transactionHash,
@@ -1666,7 +1650,6 @@ const deployNewCvm = async (
 			app_id: app.app_id,
 			encrypted_env: encrypted_env_vars,
 			compose_hash: app.compose_hash,
-			kms_id: kmsSelection.deprecatedKmsId,
 		});
 	}
 

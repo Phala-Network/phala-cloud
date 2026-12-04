@@ -441,7 +441,7 @@ describe("phala deploy on-chain create finality", () => {
 		privateKey: PRIVATE_KEY,
 		rpcUrl: rpcUrl(),
 	});
-	const pubkeyPath = `/api/v1/kms/base-test/pubkey/${APP_ID}`;
+	const pubkeyPath = `/api/v1/kms/base/pubkey/${APP_ID}`;
 	const configureProvision = (existing = false) => {
 		provisionOverride = {
 			app_id: existing ? APP_ID : null,
@@ -534,8 +534,8 @@ describe("phala deploy on-chain create finality", () => {
 			app_id: APP_ID,
 			contract_address: APP_ID,
 			transaction_hash: TX_HASH,
-			kms_id: "base-test",
 		});
+		expect(commit()?.body).not.toHaveProperty("kms_id");
 		expect(commit()?.body).not.toHaveProperty("encrypted_env");
 		expect(JSON.parse(stdout)).toMatchObject({
 			success: true,
@@ -1346,7 +1346,7 @@ describe("phala deploy (create)", () => {
 			// provision request matters here.
 			expect(exitCode === 0 || exitCode === 1).toBe(true);
 			const body = prepareRequest().body as Record<string, unknown>;
-			expect(body.kms).toBe("BASE");
+			expect(body.kms).toBe("base");
 			expect(body.prefer_dev).toBe(false);
 		});
 
