@@ -95,13 +95,17 @@ func IntKMSContractID(value int) *KMSContractID {
 
 // KMSInfo represents KMS server information.
 type KMSInfo struct {
-	ID                 string  `json:"id"`
-	Slug               *string `json:"slug,omitempty"`
-	URL                string  `json:"url"`
-	Version            string  `json:"version"`
-	ChainID            *int    `json:"chain_id,omitempty"`
-	KMSContractAddress *string `json:"kms_contract_address,omitempty"`
-	GatewayAppID       *string `json:"gateway_app_id,omitempty"`
+	ID                    string  `json:"id"`
+	Slug                  *string `json:"slug,omitempty"`
+	URL                   string  `json:"url"`
+	Version               string  `json:"version"`
+	ChainID               *int    `json:"chain_id,omitempty"`
+	KMSContractAddress    *string `json:"kms_contract_address,omitempty"`
+	GatewayAppID          *string `json:"gateway_app_id,omitempty"`
+	K256Pubkey            *string `json:"k256_pubkey,omitempty"`
+	BlockTag              *string `json:"block_tag,omitempty"`
+	FinalityETASeconds    *int    `json:"finality_eta_seconds,omitempty"`
+	FinalityConfirmations *int    `json:"finality_confirmations,omitempty"`
 }
 
 // GetKMSListResponse is the paginated list of KMS servers.
@@ -114,14 +118,17 @@ type GetKMSListResponse = Paginated[KMSInfo]
 //
 // Available from API version 2026-06-23.
 type KMSContract struct {
-	ID              string  `json:"id"`
-	Slug            *string `json:"slug,omitempty"`
-	Label           *string `json:"label,omitempty"`
-	ContractAddress string  `json:"contract_address"`
-	ChainID         int     `json:"chain_id"`
-	K256Pubkey      *string `json:"k256_pubkey,omitempty"`
-	CAPubkey        *string `json:"ca_pubkey,omitempty"`
-	NodeCount       int     `json:"node_count"`
+	ID                    string  `json:"id"`
+	Slug                  *string `json:"slug,omitempty"`
+	Label                 *string `json:"label,omitempty"`
+	ContractAddress       string  `json:"contract_address"`
+	ChainID               int     `json:"chain_id"`
+	K256Pubkey            *string `json:"k256_pubkey,omitempty"`
+	CAPubkey              *string `json:"ca_pubkey,omitempty"`
+	NodeCount             int     `json:"node_count"`
+	BlockTag              *string `json:"block_tag,omitempty"`
+	FinalityETASeconds    *int    `json:"finality_eta_seconds,omitempty"`
+	FinalityConfirmations *int    `json:"finality_confirmations,omitempty"`
 }
 
 // ListKMSContractsResponse is the paginated list of KMS contracts.
@@ -158,6 +165,8 @@ type KMSOnChainDetail struct {
 
 // OnChainKMSContract represents an on-chain KMS contract.
 type OnChainKMSContract struct {
+	Slug                   *string          `json:"slug,omitempty"`
+	Label                  *string          `json:"label,omitempty"`
 	ContractAddress        string           `json:"contract_address"`
 	ChainID                int              `json:"chain_id"`
 	ChainName              string           `json:"chain_name"`

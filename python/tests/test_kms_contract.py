@@ -86,3 +86,25 @@ def test_get_kms_list_stays_on_legacy_version() -> None:
     client = _client(handler)
     result = client.get_kms_list()
     assert result.total == 0
+
+
+def test_kms_info_finality_and_pubkey_fields() -> None:
+    from phala_cloud.models.kms import KmsInfo
+
+    info = KmsInfo.model_validate(
+        {
+            "id": "kms_1",
+            "slug": "fast-eth",
+            "url": "https://kms.example.com",
+            "version": "0.6.5",
+            "chain_id": 1,
+            "k256_pubkey": "0x02aa",
+            "block_tag": "latest",
+            "finality_eta_seconds": 0,
+            "finality_confirmations": 0,
+        }
+    )
+    assert info.k256_pubkey == "0x02aa"
+    assert info.block_tag == "latest"
+    assert info.finality_eta_seconds == 0
+    assert info.finality_confirmations == 0

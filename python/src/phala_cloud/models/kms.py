@@ -13,6 +13,10 @@ class KmsInfo(CloudModel):
     chain_id: int | None = None
     kms_contract_address: str | None = None
     gateway_app_id: str | None = None
+    k256_pubkey: str | None = None
+    block_tag: str | None = None
+    finality_eta_seconds: int | None = None
+    finality_confirmations: int | None = None
 
 
 class GetKmsListRequest(CloudModel):
