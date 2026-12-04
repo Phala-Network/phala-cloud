@@ -38,14 +38,36 @@ describe("listKmsContracts", () => {
     expect(result.items[0].node_count).toBe(16);
   });
 
-  it("safeListKmsContracts returns a SafeResult", async () => {
-    mockGet.mockResolvedValue(mockData);
+  it("keeps a Cloud identity separate from its on-chain policy", async () => {
+    const address = "0x1234567890abcdef1234567890abcdef12345678";
+    mockGet.mockResolvedValue({
+      ...mockData,
+      items: [{ ...mockContract, policy_chain_id: 8453, policy_contract_address: address }],
+    });
+
+    const result = await listKmsContracts(client);
+
+    expect(result.items[0]).toMatchObject({
+      chain_id: 0,
+      contract_address: "phala",
+      policy_chain_id: 8453,
+      policy_contract_address: address,
+    });
+  });
+
+  it.each([undefined, null])("accepts a Cloud policy value of %s", async (value) => {
+    mockGet.mockResolvedValue({
+      ...mockData,
+      items: [{ ...mockContract, policy_chain_id: value, policy_contract_address: value }],
+    });
 
     const result = await safeListKmsContracts(client);
 
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.total).toBe(1);
+      expect(result.data.items[0].policy_chain_id).toBe(value);
+      expect(result.data.items[0].policy_contract_address).toBe(value);
     }
   });
 });

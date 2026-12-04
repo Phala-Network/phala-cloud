@@ -38,6 +38,30 @@ describe("getAppAttestation", () => {
     expect(result.kms_info.chain_id).toBe(8453);
   });
 
+  it("keeps the Cloud attestation identity absent while exposing its on-chain boot policy", async () => {
+    const body = buildResponse(null);
+    const address = "0x1234567890abcdef1234567890abcdef12345678";
+    vi.spyOn(client, "get").mockResolvedValue({
+      ...body,
+      kms_info: {
+        ...body.kms_info,
+        contract_address: "",
+        policy_chain_id: 8453,
+        policy_contract_address: address,
+        kms_type: "phala",
+      },
+    });
+
+    const result = await getAppAttestation(client, { appId: "app" });
+
+    expect(result.kms_info).toMatchObject({
+      chain_id: null,
+      contract_address: "",
+      policy_chain_id: 8453,
+      policy_contract_address: address,
+    });
+  });
+
   it("accepts a null chain_id (no-KMS branch)", async () => {
     vi.spyOn(client, "get").mockResolvedValue(buildResponse(null));
 
