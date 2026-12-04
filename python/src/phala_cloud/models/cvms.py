@@ -20,7 +20,8 @@ from .kms import KmsInfo
 from .nodes import DeviceIdEntry
 
 BillingPeriod = Literal["skip", "hourly", "monthly"]
-KmsType = Literal["phala", "ethereum", "base", "legacy"]
+# Open string: known values are phala, ethereum, base, and legacy.
+KmsType = str
 
 SUPPORTED_CHAINS: dict[int, dict[str, Any]] = {
     1: {"id": 1, "name": "Ethereum", "network": "mainnet"},
