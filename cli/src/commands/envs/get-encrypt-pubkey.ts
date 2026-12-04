@@ -102,12 +102,12 @@ export async function getEncryptPubkey(
 		} | null;
 	},
 ): Promise<string> {
-	const isDecentralized = cvm.kms_info?.chain_id != null;
+	const isDecentralized = (cvm.kms_info?.chain_id ?? 0) > 0;
 
 	if (isDecentralized) {
 		const kmsSlug =
-			cvm.kms_type ||
 			cvm.kms_info?.slug ||
+			cvm.kms_type ||
 			(typeof cvm.kms_info?.id === "string" ? cvm.kms_info.id : null);
 		if (!kmsSlug) {
 			throw new Error("KMS type is required for decentralized KMS");

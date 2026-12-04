@@ -195,6 +195,7 @@ type CvmAvailableOSImage struct {
 
 // CvmKmsInfo holds CVM KMS information.
 type CvmKmsInfo struct {
+	Slug               *string `json:"slug,omitempty"`
 	ChainID            *int    `json:"chain_id,omitempty"`
 	DstackKmsAddress   *string `json:"dstack_kms_address,omitempty"`
 	DstackAppAddress   *string `json:"dstack_app_address,omitempty"`

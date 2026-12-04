@@ -11,6 +11,7 @@ from phala_cloud.action_responses import WorkspaceResponse
 from phala_cloud.client import DEFAULT_TIMEOUT
 from phala_cloud.models.cvms import (
     CvmAvailableOSImage,
+    CvmInfoDetailV20261111,
     CvmInfoV20260121,
     CvmInfoV20260522,
     CvmResourceUsage,
@@ -177,3 +178,22 @@ class TestDefaultTimeout:
     def test_clients_apply_it(self) -> None:
         assert PhalaCloud(api_key="k").config.timeout == 60.0
         assert AsyncPhalaCloud(api_key="k").config.timeout == 60.0
+
+
+class TestKmsType:
+    def test_accepts_known_and_unknown_future_values(self) -> None:
+        detail_resource = {
+            "instance_type": "tdx.small",
+            "vcpu": 1,
+            "memory_in_gb": 1,
+            "memory_in_mb": 1024,
+        }
+        for value in ("phala", "ethereum", "base", "legacy", "fast-eth", "future-kms-v2"):
+            assert CvmInfoV20260121.model_validate(_cvm_info(kms_type=value)).kms_type == value
+            assert CvmInfoV20260522.model_validate(_cvm_info(kms_type=value)).kms_type == value
+            assert (
+                CvmInfoDetailV20261111.model_validate(
+                    _cvm_info(kms_type=value, resource=detail_resource)
+                ).kms_type
+                == value
+            )
