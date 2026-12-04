@@ -792,6 +792,19 @@ describe("buildProvisionPayload", () => {
 		test("normalizes whitespace and case in resolveKmsSelection and rejects invalid slugs", () => {
 			expect(resolveKmsSelection({ kms: "  Fast-Eth " })).toEqual({
 				kmsSlug: "fast-eth",
+				explicitKms: true,
+			});
+			expect(resolveKmsSelection({})).toEqual({
+				kmsSlug: "phala",
+				explicitKms: false,
+			});
+			expect(resolveKmsSelection({ kmsContract: "0xbase" })).toEqual({
+				kmsSlug: undefined,
+				explicitKms: false,
+			});
+			expect(resolveKmsSelection({ kmsContractId: "kc_1" })).toEqual({
+				kmsSlug: undefined,
+				explicitKms: false,
 			});
 			expect(() => resolveKmsSelection({ kms: "" })).toThrow(
 				"Invalid KMS contract slug",
@@ -857,6 +870,31 @@ describe("buildProvisionPayload", () => {
 			expect(payload.key_provider_mode).toBe("local");
 			expect(payload.skip_gateway).toBe(true);
 		});
+
+		test.each([{ kmsContract: "0xbase" }, { kmsContractId: "kc_base_1" }])(
+			"omits payload.kms and sets prefer_dev=false with --image when %p is given without --kms",
+			(kmsSelector) => {
+				const payload = buildProvisionPayload(
+					{
+						...kmsSelector,
+						image: "dstack-0.6.3",
+					},
+					defaultName,
+					defaultDockerCompose,
+					defaultEnvs,
+					defaultPrivacySettings,
+				);
+
+				expect("kms" in payload).toBe(false);
+				expect(payload.prefer_dev).toBe(false);
+				if (kmsSelector.kmsContract) {
+					expect(payload.kms_contract).toBe(kmsSelector.kmsContract);
+				}
+				if (kmsSelector.kmsContractId) {
+					expect(payload.kms_contract_id).toBe(kmsSelector.kmsContractId);
+				}
+			},
+		);
 
 		test("should default to prefer_dev=false when using base KMS", () => {
 			const options = {
@@ -1113,6 +1151,28 @@ describe("buildProvisionPayload", () => {
 			expect(payload.app_id).toBe("af457f534bb2154fcb9da3a0f29254659b504768");
 			expect("nonce" in payload).toBe(false);
 		});
+
+		test.each([{ kmsContract: "0xbase" }, { kmsContractId: "kc_base_1" }])(
+			"allows --custom-app-id without --nonce when %p is given without --kms",
+			(kmsSelector) => {
+				const options = {
+					customAppId: "af457f534bb2154fcb9da3a0f29254659b504768",
+					...kmsSelector,
+				};
+
+				const payload = buildProvisionPayload(
+					options,
+					defaultName,
+					defaultDockerCompose,
+					defaultEnvs,
+					defaultPrivacySettings,
+				);
+
+				expect("kms" in payload).toBe(false);
+				expect(payload.app_id).toBe("af457f534bb2154fcb9da3a0f29254659b504768");
+				expect("nonce" in payload).toBe(false);
+			},
+		);
 
 		test("should not include app_id or nonce in payload when neither is specified", () => {
 			const options = {};

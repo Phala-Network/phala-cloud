@@ -31,6 +31,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { deployCommandMeta } from "./command";
+import { buildCommandSchemaInput } from "@/src/core/input-builder";
 import { parseCommandArguments } from "@/src/core/parser";
 import {
 	getChainFinalityEtaSeconds,
@@ -441,7 +442,7 @@ describe("phala deploy on-chain create finality", () => {
 		privateKey: PRIVATE_KEY,
 		rpcUrl: rpcUrl(),
 	});
-	const pubkeyPath = `/api/v1/kms/base/pubkey/${APP_ID}`;
+	const pubkeyPath = `/api/v1/kms/${KMS_INFO.slug}/pubkey/${APP_ID}`;
 	const configureProvision = (existing = false) => {
 		provisionOverride = {
 			app_id: existing ? APP_ID : null,
@@ -998,6 +999,124 @@ describe("phala deploy on-chain create finality", () => {
 		expect(JSON.stringify(json)).not.toContain(LAUNCH_TOKEN);
 		expect(requests.filter((request) => request.body?.token)).toHaveLength(1);
 	});
+
+	test.each([
+		{
+			label: "--kms-contract",
+			flag: `--kms-contract=${KMS_CONTRACT}`,
+			inputSelector: { kmsContract: KMS_CONTRACT },
+			payloadKey: "kms_contract" as const,
+			payloadValue: KMS_CONTRACT,
+		},
+		{
+			label: "--kms-contract-id",
+			flag: "--kms-contract-id=kc_base_1",
+			inputSelector: { kmsContractId: "kc_base_1" },
+			payloadKey: "kms_contract_id" as const,
+			payloadValue: "kc_base_1",
+		},
+	])(
+		"$label without --kms omits payload.kms, sets prefer_dev=false with --image, polls prepared slug, and reruns existingContractCommand without --nonce",
+		async ({ flag, inputSelector, payloadKey, payloadValue }) => {
+			configureProvision();
+			respondGet = (urlPath) => {
+				expect(urlPath).toBe(pubkeyPath);
+				return Response.json(
+					{
+						error_code: "ERR-12-009",
+						message: "The app is not registered yet.",
+					},
+					{ status: 404 },
+				);
+			};
+
+			const initialFlags = [
+				flag,
+				"-c",
+				composePath,
+				"--image",
+				"dstack-0.6.3",
+				"--private-key",
+				PRIVATE_KEY,
+				`--rpc-url=${rpcUrl()}`,
+				"-e",
+				"SETTINGS=some-value",
+				"--no-dev-os",
+				"--json",
+			];
+			const initialRun = await deploy(
+				{
+					compose: composePath,
+					image: "dstack-0.6.3",
+					privateKey: PRIVATE_KEY,
+					rpcUrl: rpcUrl(),
+					env: ["SETTINGS=some-value"],
+					...inputSelector,
+				},
+				initialFlags,
+			);
+
+			expect(initialRun.exitCode).toBe(1);
+			const initialPrepare = prepareRequest();
+			expect(initialPrepare.body).not.toHaveProperty("kms");
+			expect(initialPrepare.body?.[payloadKey]).toBe(payloadValue);
+			expect(initialPrepare.body?.prefer_dev).toBe(false);
+			expect(
+				requests.filter((request) => request.path === pubkeyPath),
+			).toHaveLength(1);
+
+			const recoveryMessage = expectRecovery(initialRun.failure);
+			const resumeLine = recoveryMessage
+				.split("\n")
+				.find((line) => line.startsWith("phala deploy "));
+			expect(resumeLine).toBeDefined();
+
+			const shell = Bun.spawnSync(
+				["sh", "-c", `phala() { printf '%s\\0' "$@"; }; ${resumeLine}`],
+				{
+					env: {
+						PHALA_DEPLOY_ENV_1: "SETTINGS=some-value",
+					},
+				},
+			);
+			expect(shell.exitCode).toBe(0);
+			const [subcommand, ...resumeArgv] = shell.stdout
+				.toString()
+				.split("\0")
+				.slice(0, -1);
+			expect(subcommand).toBe("deploy");
+			expect(resumeArgv).not.toContain("--kms");
+			expect(resumeArgv).not.toContain("--nonce");
+
+			const parsedResume = parseCommandArguments(
+				resumeArgv,
+				deployCommandMeta.options,
+			);
+			const resumeInput = buildCommandSchemaInput(
+				deployCommandMeta,
+				parsedResume,
+			).options;
+
+			requests = [];
+			stdout = "";
+			stderr = "";
+			rpcCalls = [];
+			configureProvision(true);
+			accept(true);
+
+			const rerun = await deploy(resumeInput, resumeArgv);
+			expect(rerun.failure).toBeUndefined();
+			expect(rerun.exitCode).toBe(0);
+			const rerunPrepare = prepareRequest();
+			expect(rerunPrepare.body).not.toHaveProperty("kms");
+			expect(rerunPrepare.body?.[payloadKey]).toBe(payloadValue);
+			expect(rerunPrepare.body?.app_id).toBe(APP_ID);
+			expect(rerunPrepare.body).not.toHaveProperty("nonce");
+			expect(rerunPrepare.body?.prefer_dev).toBe(false);
+			expect(rpcCalls).toEqual([]);
+			expect(commit()?.body?.encrypted_env).toEqual(expect.any(String));
+		},
+	);
 
 	test.each([false, true])(
 		"a 200 without an operation ID reports the accepted CVM as untracked, existing=%s",

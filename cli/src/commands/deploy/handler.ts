@@ -828,17 +828,24 @@ const validatePrivateKey = async (
 const KMS_SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 export function resolveKmsSelection(options: Options): {
-	kmsSlug: string;
+	kmsSlug: string | undefined;
+	explicitKms: boolean;
 } {
-	const raw = (options.kms ?? "phala").trim().toLowerCase();
+	if (options.kms === undefined) {
+		if (options.kmsContract || options.kmsContractId) {
+			return { kmsSlug: undefined, explicitKms: false };
+		}
+		return { kmsSlug: "phala", explicitKms: false };
+	}
+	const raw = options.kms.trim().toLowerCase();
 	if (!raw || !KMS_SLUG_PATTERN.test(raw)) {
 		throw new Error(`Invalid KMS contract slug: "${options.kms}"`);
 	}
 	if (raw === "ethereum") {
 		logger.warn("'--kms ethereum' is deprecated; use '--kms eth' instead.");
-		return { kmsSlug: "eth" };
+		return { kmsSlug: "eth", explicitKms: true };
 	}
-	return { kmsSlug: raw };
+	return { kmsSlug: raw, explicitKms: true };
 }
 
 const validateName = async (options: Options): Promise<string | undefined> => {
@@ -1245,7 +1252,10 @@ export const buildProvisionPayload = (
 	dockerComposeYml: string,
 	envs: EnvVar[],
 	privacySettings: PrivacySettings,
-	preResolvedKmsSelection?: ReturnType<typeof resolveKmsSelection>,
+	preResolvedKmsSelection?: {
+		kmsSlug: string | undefined;
+		explicitKms?: boolean;
+	},
 	preLaunchScriptContent?: string,
 	devOsMode?: DevOsMode,
 	platformFallback?: string[],
@@ -1314,8 +1324,10 @@ export const buildProvisionPayload = (
 		payload.image = options.image;
 	}
 
-	// Always set kms contract slug (defaults to "phala")
-	payload.kms = kmsSlug;
+	// Set kms contract slug when resolved; omit it when targeting by --kms-contract / --kms-contract-id without --kms
+	if (kmsSlug !== undefined) {
+		payload.kms = kmsSlug;
+	}
 	if (options.kmsContract) {
 		payload.kms_contract = options.kmsContract;
 	}
@@ -1340,7 +1352,7 @@ export const buildProvisionPayload = (
 	// - dstack 0.6+ has no dev image at all: there `--dev` injected the
 	//   dev-box service into the compose, so the release image is the right one
 	//   and prefer_dev must stay false.
-	const isOnchainKms = kmsSlug !== "phala";
+	const isOnchainKms = kmsSlug !== undefined ? kmsSlug !== "phala" : true;
 	if (options.devOs !== undefined) {
 		payload.prefer_dev = devOsMode === "dev-image";
 	} else if (isOnchainKms || !options.image) {
@@ -1579,9 +1591,7 @@ const deployNewCvm = async (
 
 		registration = deploy_result.data;
 		const kmsRef =
-			(validatedOptions.kms ? kmsSelection.kmsSlug : undefined) ||
-			provisionKmsInfo.slug ||
-			provisionKmsInfo.id;
+			provisionKmsInfo.slug || kmsSelection.kmsSlug || provisionKmsInfo.id;
 		let submission: "not_submitted" | "unknown" = "not_submitted";
 		try {
 			let encryptedEnv: string | undefined;
