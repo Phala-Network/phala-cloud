@@ -26,7 +26,6 @@ function getGitInfo(): string {
 
 export default defineConfig({
 	clean: true,
-	dts: true,
 	entry: ["src/index.ts", "src/api/index.ts"],
 	format: ["esm"],
 	sourcemap: true,
