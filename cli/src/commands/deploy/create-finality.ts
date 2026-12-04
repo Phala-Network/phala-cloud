@@ -213,7 +213,10 @@ function resolveKmsFinalityEtaSeconds(kms: {
 	}
 	return kms.blockTag === "latest"
 		? 0
-		: getChainFinalityEtaSeconds(kms.chainId);
+		: getChainFinalityEtaSeconds(
+				kms.chainId,
+				kms.blockTag === "safe" ? "safe" : "finalized",
+			);
 }
 
 export function createRecoveryError(

@@ -197,7 +197,10 @@ const revoke = defineCommand({
 					? finalityEtaSeconds
 					: blockTag === "latest"
 						? 0
-						: getChainFinalityEtaSeconds(chain.id, "finalized");
+						: getChainFinalityEtaSeconds(
+								chain.id,
+								blockTag === "safe" ? "safe" : "finalized",
+							);
 			if (json) {
 				context.success({
 					app_id: input.appId,
