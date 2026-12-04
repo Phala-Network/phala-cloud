@@ -19,6 +19,9 @@ const KmsInfoBaseSchema = z
       .nullable()
       .transform((val) => val as Hex),
     k256_pubkey: z.string().nullable().optional(),
+    block_tag: z.string().nullable().optional(),
+    finality_eta_seconds: z.number().int().nullable().optional(),
+    finality_confirmations: z.number().int().nullable().optional(),
   })
   .passthrough();
 

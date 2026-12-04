@@ -12,6 +12,7 @@ export type GetKmsInfoRequest = z.infer<typeof GetKmsInfoRequestSchema>;
 /**
  * Get information about a specific KMS
  *
+ * @deprecated Use getKmsContract instead.
  * @param client - The API client
  * @param request - Request parameters
  * @param request.kms_id - ID of the KMS to get information for

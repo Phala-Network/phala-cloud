@@ -269,6 +269,35 @@ describe("ProvisionCvmRequestSchema", () => {
       }
     });
   });
+
+  describe("kms contract slug", () => {
+    const baseInput = {
+      name: "test-app",
+      compose_file: { docker_compose_file: "services: {}" },
+    };
+
+    it.each(["phala", "eth", "fast-eth", "base"])(
+      "accepts KMS contract slug %s in kms field",
+      (kms) => {
+        const result = ProvisionCvmRequestSchema.safeParse({
+          ...baseInput,
+          kms,
+        });
+        expect(result.success).toBe(true);
+        if (result.success) {
+          expect(result.data.kms).toBe(kms);
+        }
+      },
+    );
+
+    it("rejects empty kms string", () => {
+      const result = ProvisionCvmRequestSchema.safeParse({
+        ...baseInput,
+        kms: "",
+      });
+      expect(result.success).toBe(false);
+    });
+  });
 });
 
 describe("provisionCvm (wire-level)", () => {
