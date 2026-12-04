@@ -10,11 +10,11 @@ export const kmsListCommandMeta: CommandMeta = {
 	options: [jsonOption],
 	examples: [
 		{
-			name: "List KMS contracts",
+			name: "List KMS contracts. `CHAIN` and `CONTRACT_ADDRESS` identify the KMS. `POLICY_CHAIN` and `POLICY_CONTRACT_ADDRESS` show on-chain boot policy separately, or `-` when there is none.",
 			value: "phala kms list",
 		},
 		{
-			name: "Output as JSON",
+			name: "Show `chain_id`, `contract_address`, `policy_chain_id`, and `policy_contract_address` as JSON. Cloud-managed KMS keeps `chain_id: 0` even with on-chain policy. Without on-chain policy, the API returns `null` for the policy fields.",
 			value: "phala kms list --json",
 		},
 	],
