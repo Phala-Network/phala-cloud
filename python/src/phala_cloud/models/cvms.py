@@ -253,6 +253,7 @@ class CvmAvailableOSImage(CloudModel):
 
 
 class CvmKmsInfoV20260121(CloudModel):
+    slug: str | None = None
     chain_id: int | None = None
     dstack_kms_address: str | None = None
     dstack_app_address: str | None = None

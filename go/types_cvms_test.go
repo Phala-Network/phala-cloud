@@ -406,3 +406,24 @@ func TestCVMResourceUsageDiskFields(t *testing.T) {
 		t.Fatal("disk fields set when absent from the payload, want nil")
 	}
 }
+
+func TestCvmKmsInfo_SlugDeserialization(t *testing.T) {
+	var info CvmKmsInfo
+	if err := json.Unmarshal([]byte(`{"slug":"fast-eth","chain_id":1}`), &info); err != nil {
+		t.Fatalf("unmarshal CvmKmsInfo: %v", err)
+	}
+	if info.Slug == nil || *info.Slug != "fast-eth" {
+		t.Fatalf("Slug = %v, want %q", info.Slug, "fast-eth")
+	}
+	if info.ChainID == nil || *info.ChainID != 1 {
+		t.Fatalf("ChainID = %v, want 1", info.ChainID)
+	}
+
+	var absent CvmKmsInfo
+	if err := json.Unmarshal([]byte(`{"chain_id":8453}`), &absent); err != nil {
+		t.Fatalf("unmarshal CvmKmsInfo without slug: %v", err)
+	}
+	if absent.Slug != nil {
+		t.Fatalf("Slug = %v, want nil when absent", absent.Slug)
+	}
+}
