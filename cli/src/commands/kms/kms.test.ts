@@ -1,0 +1,141 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { RequestScopes } from "@/src/test-utils/request-scopes";
+
+const dir = mkdtempSync(join(tmpdir(), "phala-kms-test-"));
+const scopes = new RequestScopes<(request: Request, url: URL) => Response>();
+
+const server = Bun.serve({
+	port: 0,
+	fetch(request) {
+		const url = new URL(request.url);
+		const handler = scopes.take(url);
+		return handler(request, url);
+	},
+});
+
+afterAll(() => {
+	server.stop(true);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+async function runCli(
+	handler: (request: Request, url: URL) => Response,
+	...args: string[]
+) {
+	const prefix = scopes.add(handler);
+	const child = Bun.spawn([process.execPath, "cli/src/index.ts", ...args], {
+		cwd: join(import.meta.dir, "../../../.."),
+		env: {
+			...process.env,
+			PHALA_CLOUD_API_KEY: "test-key",
+			PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${server.port}${prefix}/api/v1`,
+			PHALA_CLOUD_REQUESTS_PER_MINUTE: "60000",
+			PHALA_DISABLE_UPDATE_CHECK: "1",
+			PHALA_CLOUD_DIR: dir,
+		},
+		stdin: "ignore",
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [code, stdout, stderr] = await Promise.all([
+		child.exited,
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+	]);
+	return { code, stdout, stderr };
+}
+
+describe("phala kms commands", () => {
+	test("phala kms info <slug> fetches and renders contract details", async () => {
+		let requestedPath = "";
+		let apiVersion = "";
+		const result = await runCli(
+			(request, url) => {
+				requestedPath = url.pathname;
+				apiVersion = request.headers.get("X-Phala-Version") ?? "";
+				return Response.json({
+					id: "kc_fast_eth",
+					slug: "fast-eth",
+					label: "Ethereum (Fast Finality)",
+					contract_address: "0x1111111111111111111111111111111111111111",
+					chain_id: 1,
+					k256_pubkey: "02aabbcc",
+					ca_pubkey: "04ddeeff",
+					node_count: 2,
+					block_tag: "latest",
+					finality_eta_seconds: 0,
+				});
+			},
+			"kms",
+			"info",
+			"fast-eth",
+		);
+		expect(result.code, result.stderr).toBe(0);
+		expect(requestedPath).toEndWith("/kms/fast-eth");
+		expect(apiVersion).toBe("2026-06-23");
+		expect(result.stdout).toContain("Slug            fast-eth");
+		expect(result.stdout).toContain("Label           Ethereum (Fast Finality)");
+		expect(result.stdout).toContain("Block tag       latest");
+		expect(result.stdout).toContain("Finality ETA    0s");
+	});
+
+	test("phala kms ethereum prints Slug and Label for each contract", async () => {
+		const result = await runCli(
+			() =>
+				Response.json({
+					chain_name: "Ethereum",
+					chain_id: 1,
+					contracts: [
+						{
+							slug: "fast-eth",
+							label: "Ethereum (Fast Finality)",
+							contract_address: "0x1111111111111111111111111111111111111111",
+							chain_id: 1,
+							chain_name: "Ethereum",
+							k256_pubkey: "02aa",
+							ca_pubkey: "04bb",
+							devices: [],
+							os_images: [],
+						},
+					],
+				}),
+			"kms",
+			"ethereum",
+		);
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stdout).toContain("Slug         fast-eth");
+		expect(result.stdout).toContain("Label        Ethereum (Fast Finality)");
+	});
+
+	test("phala kms phala prints policy_chain_id and policy_contract_address when present", async () => {
+		const result = await runCli(
+			() =>
+				Response.json({
+					id: "kc_phala",
+					slug: "phala",
+					label: "Phala KMS",
+					contract_address: "phala",
+					chain_id: 0,
+					k256_pubkey: "02aa",
+					ca_pubkey: "04bb",
+					node_count: 1,
+					policy_chain_id: 8453,
+					policy_contract_address: "0x2222222222222222222222222222222222222222",
+				}),
+			"kms",
+			"phala",
+		);
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stdout).toContain("Slug         phala");
+		expect(result.stdout).toContain("Policy chain 8453");
+		expect(result.stdout).toContain(
+			"Policy       0x2222222222222222222222222222222222222222",
+		);
+		expect(result.stdout).toContain(
+			"https://basescan.org/address/0x2222222222222222222222222222222222222222",
+		);
+	});
+});

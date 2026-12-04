@@ -363,11 +363,15 @@ test.concurrent("accepts a draft apply without an operation ID even with --wait 
 	]);
 });
 
-function appKmsInfo(chainId: number | null = base.id) {
+function appKmsInfo(
+	chainId: number | null = base.id,
+	extra: Record<string, unknown> = {},
+) {
 	return Response.json({
 		is_onchain_kms: true,
 		chain_id: chainId,
 		app_contract_address: APP_CONTRACT,
+		...extra,
 	});
 }
 
@@ -731,6 +735,36 @@ for (const json of [false, true]) {
 		).toEqual(["eth_getTransactionReceipt"]);
 	});
 }
+
+test.concurrent("uses server finality_eta_seconds and block_tag latest on compose-hashes revoke", async () => {
+	const api = fakeApi();
+	const rpc = walletRpc(
+		() => {},
+		() => {},
+		1,
+	);
+	api.route = (request, url) => {
+		if (url.pathname === "/rpc") return rpc(request);
+		return url.pathname.endsWith("/kms-info")
+			? appKmsInfo(1, { block_tag: "latest", finality_eta_seconds: 0 })
+			: hashList("unused");
+	};
+	const result = await api.run(
+		"apps",
+		"compose-hashes",
+		"revoke",
+		APP_ID,
+		PREVIEW_HASH,
+		"--yes",
+		"--json",
+	);
+	expect(result.code).toBe(0);
+	expect(JSON.parse(result.stdout)).toMatchObject({
+		success: true,
+		chain_id: 1,
+		eta_seconds: 0,
+	});
+});
 
 test.concurrent("keeps the reviewed entry order through registration and emits only one JSON object", async () => {
 	const api = fakeApi();

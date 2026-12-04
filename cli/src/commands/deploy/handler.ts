@@ -1589,7 +1589,12 @@ const deployNewCvm = async (
 				const response = await getNewContractEnvPubkey(
 					client,
 					registration,
-					{ reference: kmsRef, chainId: provisionKmsInfo.chain_id },
+					{
+						reference: kmsRef,
+						chainId: provisionKmsInfo.chain_id,
+						finalityEtaSeconds: provisionKmsInfo.finality_eta_seconds,
+						blockTag: provisionKmsInfo.block_tag,
+					},
 					onProgress,
 				);
 				const pubkey = verifyAndExtractEnvEncryptPubkey(
@@ -1624,6 +1629,8 @@ const deployNewCvm = async (
 				{
 					chainId: provisionKmsInfo.chain_id,
 					address: provisionKmsInfo.kms_contract_address,
+					finalityEtaSeconds: provisionKmsInfo.finality_eta_seconds,
+					blockTag: provisionKmsInfo.block_tag,
 				},
 				{ flags: context.rawFlags, composeFilePath },
 				submission,

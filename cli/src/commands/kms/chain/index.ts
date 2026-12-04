@@ -87,6 +87,12 @@ function createChainHandler(chain: string) {
 			data.contracts.forEach((contract, index) => {
 				if (index > 0) console.log("");
 
+				const extra = contract as {
+					slug?: string | null;
+					label?: string | null;
+				};
+				if (extra.slug) kv("Slug", extra.slug);
+				if (extra.label) kv("Label", extra.label);
 				kv("Contract", contract.contract_address);
 				const contractUrl = explorerUrl(
 					contract.chain_id,
@@ -171,8 +177,7 @@ export const kmsBaseCommand = defineCommand({
 	handler: createChainHandler("base"),
 });
 
-// The Phala KMS is off-chain (no chain, no device/OS whitelist), so it only
-// has its root keys to show.
+// Show the off-chain Phala KMS root keys and optional policy contract details.
 async function runKmsPhalaCommand(
 	input: KmsChainCommandInput,
 	context: CommandContext,
@@ -196,7 +201,25 @@ async function runKmsPhalaCommand(
 			return 0;
 		}
 
+		const extra = contract as {
+			policy_chain_id?: number | null;
+			policy_contract_address?: string | null;
+		};
+		if (contract.slug) kv("Slug", contract.slug);
 		if (contract.label) kv("Name", contract.label);
+		if (extra.policy_chain_id != null) {
+			kv("Policy chain", String(extra.policy_chain_id));
+		}
+		if (extra.policy_contract_address) {
+			kv("Policy", extra.policy_contract_address);
+			if (extra.policy_chain_id != null) {
+				const policyUrl = explorerUrl(
+					extra.policy_chain_id,
+					extra.policy_contract_address,
+				);
+				if (policyUrl) kv("", policyUrl);
+			}
+		}
 		kv("K256 pubkey", hex(contract.k256_pubkey));
 		kv("CA pubkey", hex(contract.ca_pubkey));
 		return 0;

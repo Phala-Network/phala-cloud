@@ -838,6 +838,57 @@ describe("phala deploy on-chain create finality", () => {
 		},
 	);
 
+	test.each([
+		{ block_tag: "latest", finality_eta_seconds: 0 },
+		{ block_tag: "latest", finality_eta_seconds: null },
+	])(
+		"uses server finality_eta_seconds and block_tag latest instead of hardcoded chain ETA (%p)",
+		async (finalityFields) => {
+			configureProvision();
+			provisionOverride = {
+				...provisionOverride,
+				kms_info: {
+					...KMS_INFO,
+					chain_id: 8453,
+					...finalityFields,
+				},
+			};
+			accept();
+			const keyResponse = await signedPubkey();
+			let keyReads = 0;
+			respondGet = () =>
+				++keyReads === 1
+					? Response.json(
+							{ error_code: "ERR-12-008", message: "pending" },
+							{ status: 409 },
+						)
+					: Response.json(keyResponse);
+			const nativeTimeout = globalThis.setTimeout;
+			const seenTimeouts: number[] = [];
+			const fastPoll = spyOn(globalThis, "setTimeout").mockImplementation(((
+				fn,
+				delay,
+				...args
+			) => {
+				if (typeof delay === "number") seenTimeouts.push(delay);
+				return nativeTimeout(fn, delay === 15_000 ? 1 : delay, ...args);
+			}) as typeof setTimeout);
+			try {
+				const { exitCode, failure } = await deploy({
+					...input(),
+					env: ["SETTINGS=some-value"],
+				});
+				expect(failure).toBeUndefined();
+				expect(exitCode).toBe(0);
+				expect(seenTimeouts).toContain(getFinalityTimeoutMs(0));
+				expect(seenTimeouts).not.toContain(getFinalityTimeoutMs(1235));
+				expect(stderr).toContain("Finality ETA: less than a minute.");
+			} finally {
+				fastPoll.mockRestore();
+			}
+		},
+	);
+
 	test.each([[undefined], [["SETTINGS=some-value"]]])(
 		"resumes a provisioned existing contract through finality with env=%j",
 		async (env) => {

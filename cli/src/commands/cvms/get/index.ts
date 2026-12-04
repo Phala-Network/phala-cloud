@@ -64,10 +64,12 @@ async function runCvmsGetCommand(
 					? chalk.red(cvm.status)
 					: chalk.yellow(cvm.status);
 
+		const kmsLabel = cvm.kms_info?.slug || cvm.kms_type;
 		logger.keyValueTable({
 			Name: cvm.name,
 			"App ID": `app_${cvm.app_id}`,
 			Status: statusColour,
+			...(kmsLabel ? { KMS: kmsLabel } : {}),
 			vCPU: cvm.resource.vcpu,
 			Memory:
 				"memory_in_mb" in cvm.resource &&

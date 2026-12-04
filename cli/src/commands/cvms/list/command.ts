@@ -59,11 +59,20 @@ export const cvmsListCommandMeta: CommandMeta = {
 			group: "basic",
 		},
 		{
+			name: "kms",
+			description:
+				"Filter by KMS contract slug (e.g. phala, eth, fast-eth, base)",
+			type: "string",
+			target: "kmsSlug",
+			group: "basic",
+		},
+		{
 			name: "kms-type",
-			description: "Filter by KMS type",
+			description: "Filter by KMS type (deprecated: use --kms instead)",
 			type: "string",
 			target: "kmsType",
-			group: "basic",
+			deprecated: true,
+			group: "deprecated",
 		},
 		{
 			name: "node",
@@ -113,6 +122,7 @@ export const cvmsListCommandSchema = z.object({
 	listed: z.boolean().optional(),
 	baseImage: z.string().optional(),
 	instanceType: z.string().optional(),
+	kmsSlug: z.string().optional(),
 	kmsType: z.string().optional(),
 	node: z.string().optional(),
 	region: z.string().optional(),
