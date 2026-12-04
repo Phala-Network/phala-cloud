@@ -25,7 +25,7 @@ import { isValidHostname } from "../../utils/hostname";
  * The new matching engine automatically selects optimal resources based on your requirements:
  * - **Node Selection**: Specify `node` or `region`, or omit both for automatic best-match selection
  * - **OS Image**: Specify exact image name or let system choose the latest stable version
- * - **KMS**: Choose KMS type via `kms` parameter (defaults to PHALA) or specify `kms_id` directly
+ * - **KMS**: Choose KMS contract via `kms` slug parameter (defaults to `"phala"`, e.g., `"phala"`, `"eth"`, `"fast-eth"`, `"base"`)
  *
  * @example
  * ```typescript
@@ -62,7 +62,7 @@ import { isValidHostname } from "../../utils/hostname";
  * const provision = await provisionCvm(client, {
  *   name: 'my-app',
  *   node: 'usw5',                 // Specific node
- *   kms: 'PHALA',                 // KMS type (PHALA, BASE, ETHEREUM)
+ *   kms: 'phala',                 // KMS contract slug (e.g., 'phala', 'eth', 'fast-eth', 'base')
  *   disk_size: 40,
  *   image: 'dstack-0.5.5',
  *   compose_file: { /* ... *\/ },
@@ -81,7 +81,7 @@ import { isValidHostname } from "../../utils/hostname";
  * const provision = await provisionCvm(client, {
  *   name: 'my-app-with-manual-nonce',
  *   instance_type: 'tdx.small',
- *   kms: 'PHALA',                 // Required: only works with PHALA KMS
+ *   kms: 'phala',                 // Required: only works with centralized PHALA KMS
  *   nonce: nonce,                 // Use predicted nonce
  *   app_id: app_id,               // Use predicted app_id
  *   compose_file: { /* ... *\/ },
@@ -130,7 +130,7 @@ import { isValidHostname } from "../../utils/hostname";
  *   - Specify a specific image name if needed (e.g., "dstack-0.5.5")
  *
  * ### KMS Configuration
- * - **kms**: KMS type - "PHALA" (default), "ETHEREUM", or "BASE"
+ * - **kms**: KMS contract slug - `"phala"` (default), `"eth"`, `"fast-eth"`, or `"base"`
  * - **kms_contract**: (Advanced) Specific KMS contract address
  *   - Omit to let the system automatically select an appropriate KMS contract
  *   - Specify only when: migrating KMS contracts, or selecting a specific contract on networks with multiple deployments
@@ -275,8 +275,9 @@ export const ProvisionCvmRequestSchema = z
     annotations: z.record(z.string(), z.string()).optional(),
     guest_agent_gateway_access: z.literal("closed").optional(),
     listed: z.boolean().optional(),
+    /** @deprecated Pass the KMS contract slug in `kms` instead. */
     kms_id: z.string().optional(),
-    kms: z.enum(["PHALA", "ETHEREUM", "BASE"]).optional(), // KMS type selection (defaults to PHALA)
+    kms: z.string().min(1).optional(), // KMS contract slug (defaults to "phala")
     kms_contract: z.string().optional(), // KMS contract address for on-chain KMS
     kms_contract_id: z.string().optional(),
     key_provider_mode: z.enum(["kms", "local"]).optional(),

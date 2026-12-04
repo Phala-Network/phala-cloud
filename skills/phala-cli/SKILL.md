@@ -245,11 +245,14 @@ phala cvms attestation --json | jq '.quote'   # extract quote for verification
 
 ## On-chain KMS Deploy
 
-For Ethereum or Base KMS instead of the default Phala KMS:
+For on-chain KMS contracts (`eth`, `fast-eth`, `base`) instead of the default `phala` KMS (run `phala kms list` to see available slugs, or `phala kms info <slug>` to inspect one):
 
 ```bash
 phala deploy -n my-app -c docker-compose.yml \
-  --kms ethereum --private-key 0x... --rpc-url https://eth.merkle.io
+  --kms eth --private-key 0x... --rpc-url https://eth.merkle.io
+
+phala deploy -n my-app -c docker-compose.yml \
+  --kms fast-eth --private-key 0x... --rpc-url https://eth.merkle.io
 
 phala deploy -n my-app -c docker-compose.yml \
   --kms base --private-key 0x... --rpc-url https://mainnet.base.org

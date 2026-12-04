@@ -10,6 +10,7 @@ import {
 	getHelpText,
 	hasFlag,
 	prefetchHelpTexts,
+	runCommand,
 } from "./helpers/command-runner";
 import { v1_0_40_interface } from "./helpers/v1-0-40-baseline";
 
@@ -47,6 +48,20 @@ async function testCommandFlags(
 			// Numeric node/teepod IDs were replaced by physical node names.
 			// deploy --node-id and cvms replicate --teepod-id are gone; --node is the replacement.
 			expect(hasFlag(helpText, "--node")).toBe(true);
+			continue;
+		}
+
+		if (flag.long === "--kms-id") {
+			// Removed: hidden from help, and passing it fails with a migration hint
+			// (never silently ignored). --kms <slug> is the replacement.
+			expect(hasFlag(helpText, "--kms-id")).toBe(false);
+			expect(hasFlag(helpText, "--kms")).toBe(true);
+			const result = await runCommand("deploy --kms-id kms-1", {
+				expectError: true,
+			});
+			expect(result.success).toBe(false);
+			expect(result.stderr).toContain("--kms-id has been removed");
+			expect(result.stderr).not.toContain("unknown or unexpected option");
 			continue;
 		}
 

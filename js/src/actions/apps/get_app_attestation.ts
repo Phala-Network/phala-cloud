@@ -2,15 +2,18 @@ import { z } from "zod";
 import { CertificateSchema, TcbInfoSchema } from "../cvms/get_cvm_attestation";
 import { defineAction } from "../../utils/define-action";
 
-const KmsInfoSchema = z.object({
-  contract_address: z.string(),
-  chain_id: z.number().nullable(),
-  version: z.string(),
-  url: z.string(),
-  gateway_app_id: z.string().nullable(),
-  gateway_app_url: z.string(),
-  kms_type: z.string(),
-});
+const KmsInfoSchema = z
+  .object({
+    contract_address: z.string(),
+    chain_id: z.number().nullable(),
+    version: z.string(),
+    url: z.string(),
+    gateway_app_id: z.string().nullable(),
+    gateway_app_url: z.string(),
+    kms_type: z.string(),
+    slug: z.string().nullable().optional(),
+  })
+  .passthrough();
 
 const GuestAgentInfoSchema = z
   .object({

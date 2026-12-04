@@ -23,6 +23,8 @@ const getInfo = mock(async (_client: unknown, _request: unknown) => ({
 		name: "my-app",
 		app_id: "abc",
 		status: "running",
+		kms_type: "ethereum",
+		kms_info: { slug: "fast-eth" },
 		resource: { vcpu: 2, memory_in_mb: 1536, disk_in_gb: 20 },
 	},
 }));
@@ -103,7 +105,7 @@ describe("CVM detail commands", () => {
 			),
 		).toBe(0);
 		expect(table).toHaveBeenCalledWith(
-			expect.objectContaining({ Memory: "1536 MB" }),
+			expect.objectContaining({ Memory: "1536 MB", KMS: "fast-eth" }),
 		);
 		table.mockRestore();
 	});

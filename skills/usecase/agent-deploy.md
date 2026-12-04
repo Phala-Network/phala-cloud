@@ -113,7 +113,7 @@ phala deploy -n my-agent -c docker-compose.yml \
   --kms phala
 ```
 
-`--kms phala` (default) seals to Phala's managed KMS. For ETH multi-sig gating, use `--kms ethereum` with `--private-key` and `--rpc-url`.
+`--kms phala` (default) seals to Phala's managed KMS. For ETH multi-sig gating, use `--kms eth` (or `--kms fast-eth`) with `--private-key` and `--rpc-url`.
 
 ---
 

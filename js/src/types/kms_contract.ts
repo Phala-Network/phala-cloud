@@ -19,6 +19,11 @@ export const KmsContractInfoSchema = z
     k256_pubkey: z.string().nullable(),
     ca_pubkey: z.string().nullable(),
     node_count: z.number(),
+    policy_chain_id: z.number().nullable().optional(),
+    policy_contract_address: z.string().nullable().optional(),
+    block_tag: z.string().nullable().optional(),
+    finality_eta_seconds: z.number().int().nullable().optional(),
+    finality_confirmations: z.number().int().nullable().optional(),
   })
   .passthrough();
 

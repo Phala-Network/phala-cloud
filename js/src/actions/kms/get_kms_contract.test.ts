@@ -41,4 +41,23 @@ describe("getKmsContract", () => {
 
     expect(result.success).toBe(true);
   });
+
+  it("parses policy and finality fields on KmsContractInfoSchema", async () => {
+    mockGet.mockResolvedValue({
+      ...mockContract,
+      policy_chain_id: 8453,
+      policy_contract_address: "0x2222222222222222222222222222222222222222",
+      block_tag: "safe",
+      finality_eta_seconds: 73,
+      finality_confirmations: 64,
+    });
+
+    const result = await getKmsContract(client, { slug: "base" });
+
+    expect(result.policy_chain_id).toBe(8453);
+    expect(result.policy_contract_address).toBe("0x2222222222222222222222222222222222222222");
+    expect(result.block_tag).toBe("safe");
+    expect(result.finality_eta_seconds).toBe(73);
+    expect(result.finality_confirmations).toBe(64);
+  });
 });

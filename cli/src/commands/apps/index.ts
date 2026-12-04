@@ -34,6 +34,7 @@ async function runAppsCommand(
 			listed: input.listed,
 			baseImage: input.baseImage,
 			instanceType: input.instanceType,
+			kmsSlug: input.kmsSlug,
 			kmsType: input.kmsType,
 			node: input.node,
 			region: input.region,

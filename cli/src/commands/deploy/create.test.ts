@@ -31,6 +31,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { deployCommandMeta } from "./command";
+import { buildCommandSchemaInput } from "@/src/core/input-builder";
 import { parseCommandArguments } from "@/src/core/parser";
 import {
 	getChainFinalityEtaSeconds,
@@ -441,7 +442,7 @@ describe("phala deploy on-chain create finality", () => {
 		privateKey: PRIVATE_KEY,
 		rpcUrl: rpcUrl(),
 	});
-	const pubkeyPath = `/api/v1/kms/base-test/pubkey/${APP_ID}`;
+	const pubkeyPath = `/api/v1/kms/${KMS_INFO.slug}/pubkey/${APP_ID}`;
 	const configureProvision = (existing = false) => {
 		provisionOverride = {
 			app_id: existing ? APP_ID : null,
@@ -534,8 +535,8 @@ describe("phala deploy on-chain create finality", () => {
 			app_id: APP_ID,
 			contract_address: APP_ID,
 			transaction_hash: TX_HASH,
-			kms_id: "base-test",
 		});
+		expect(commit()?.body).not.toHaveProperty("kms_id");
 		expect(commit()?.body).not.toHaveProperty("encrypted_env");
 		expect(JSON.parse(stdout)).toMatchObject({
 			success: true,
@@ -838,6 +839,103 @@ describe("phala deploy on-chain create finality", () => {
 		},
 	);
 
+	test.each([
+		{ block_tag: "latest", finality_eta_seconds: 0 },
+		{ block_tag: "latest", finality_eta_seconds: null },
+	])(
+		"uses server finality_eta_seconds and block_tag latest instead of hardcoded chain ETA (%p)",
+		async (finalityFields) => {
+			configureProvision();
+			provisionOverride = {
+				...provisionOverride,
+				kms_info: {
+					...KMS_INFO,
+					chain_id: 8453,
+					...finalityFields,
+				},
+			};
+			accept();
+			const keyResponse = await signedPubkey();
+			let keyReads = 0;
+			respondGet = () =>
+				++keyReads === 1
+					? Response.json(
+							{ error_code: "ERR-12-008", message: "pending" },
+							{ status: 409 },
+						)
+					: Response.json(keyResponse);
+			const nativeTimeout = globalThis.setTimeout;
+			const seenTimeouts: number[] = [];
+			const fastPoll = spyOn(globalThis, "setTimeout").mockImplementation(((
+				fn,
+				delay,
+				...args
+			) => {
+				if (typeof delay === "number") seenTimeouts.push(delay);
+				return nativeTimeout(fn, delay === 15_000 ? 1 : delay, ...args);
+			}) as typeof setTimeout);
+			try {
+				const { exitCode, failure } = await deploy({
+					...input(),
+					env: ["SETTINGS=some-value"],
+				});
+				expect(failure).toBeUndefined();
+				expect(exitCode).toBe(0);
+				expect(seenTimeouts).toContain(getFinalityTimeoutMs(0));
+				expect(seenTimeouts).not.toContain(getFinalityTimeoutMs(1235));
+				expect(stderr).toContain("Finality ETA: less than a minute.");
+			} finally {
+				fastPoll.mockRestore();
+			}
+		},
+	);
+
+	test("uses safe finality ETA when block_tag is safe and finality_eta_seconds is null", async () => {
+		configureProvision();
+		provisionOverride = {
+			...provisionOverride,
+			kms_info: {
+				...KMS_INFO,
+				chain_id: 8453,
+				block_tag: "safe",
+				finality_eta_seconds: null,
+			},
+		};
+		accept();
+		const keyResponse = await signedPubkey();
+		let keyReads = 0;
+		respondGet = () =>
+			++keyReads === 1
+				? Response.json(
+						{ error_code: "ERR-12-008", message: "pending" },
+						{ status: 409 },
+					)
+				: Response.json(keyResponse);
+		const nativeTimeout = globalThis.setTimeout;
+		const seenTimeouts: number[] = [];
+		const fastPoll = spyOn(globalThis, "setTimeout").mockImplementation(((
+			fn,
+			delay,
+			...args
+		) => {
+			if (typeof delay === "number") seenTimeouts.push(delay);
+			return nativeTimeout(fn, delay === 15_000 ? 1 : delay, ...args);
+		}) as typeof setTimeout);
+		try {
+			const { exitCode, failure } = await deploy({
+				...input(),
+				env: ["SETTINGS=some-value"],
+			});
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(seenTimeouts).toContain(getFinalityTimeoutMs(73));
+			expect(seenTimeouts).not.toContain(getFinalityTimeoutMs(1235));
+			expect(stderr).toContain("Finality ETA: about 2 minutes.");
+		} finally {
+			fastPoll.mockRestore();
+		}
+	});
+
 	test.each([[undefined], [["SETTINGS=some-value"]]])(
 		"resumes a provisioned existing contract through finality with env=%j",
 		async (env) => {
@@ -947,6 +1045,124 @@ describe("phala deploy on-chain create finality", () => {
 		expect(JSON.stringify(json)).not.toContain(LAUNCH_TOKEN);
 		expect(requests.filter((request) => request.body?.token)).toHaveLength(1);
 	});
+
+	test.each([
+		{
+			label: "--kms-contract",
+			flag: `--kms-contract=${KMS_CONTRACT}`,
+			inputSelector: { kmsContract: KMS_CONTRACT },
+			payloadKey: "kms_contract" as const,
+			payloadValue: KMS_CONTRACT,
+		},
+		{
+			label: "--kms-contract-id",
+			flag: "--kms-contract-id=kc_base_1",
+			inputSelector: { kmsContractId: "kc_base_1" },
+			payloadKey: "kms_contract_id" as const,
+			payloadValue: "kc_base_1",
+		},
+	])(
+		"$label without --kms omits payload.kms, sets prefer_dev=false with --image, polls prepared slug, and reruns existingContractCommand without --nonce",
+		async ({ flag, inputSelector, payloadKey, payloadValue }) => {
+			configureProvision();
+			respondGet = (urlPath) => {
+				expect(urlPath).toBe(pubkeyPath);
+				return Response.json(
+					{
+						error_code: "ERR-12-009",
+						message: "The app is not registered yet.",
+					},
+					{ status: 404 },
+				);
+			};
+
+			const initialFlags = [
+				flag,
+				"-c",
+				composePath,
+				"--image",
+				"dstack-0.6.3",
+				"--private-key",
+				PRIVATE_KEY,
+				`--rpc-url=${rpcUrl()}`,
+				"-e",
+				"SETTINGS=some-value",
+				"--no-dev-os",
+				"--json",
+			];
+			const initialRun = await deploy(
+				{
+					compose: composePath,
+					image: "dstack-0.6.3",
+					privateKey: PRIVATE_KEY,
+					rpcUrl: rpcUrl(),
+					env: ["SETTINGS=some-value"],
+					...inputSelector,
+				},
+				initialFlags,
+			);
+
+			expect(initialRun.exitCode).toBe(1);
+			const initialPrepare = prepareRequest();
+			expect(initialPrepare.body).not.toHaveProperty("kms");
+			expect(initialPrepare.body?.[payloadKey]).toBe(payloadValue);
+			expect(initialPrepare.body?.prefer_dev).toBe(false);
+			expect(
+				requests.filter((request) => request.path === pubkeyPath),
+			).toHaveLength(1);
+
+			const recoveryMessage = expectRecovery(initialRun.failure);
+			const resumeLine = recoveryMessage
+				.split("\n")
+				.find((line) => line.startsWith("phala deploy "));
+			expect(resumeLine).toBeDefined();
+
+			const shell = Bun.spawnSync(
+				["sh", "-c", `phala() { printf '%s\\0' "$@"; }; ${resumeLine}`],
+				{
+					env: {
+						PHALA_DEPLOY_ENV_1: "SETTINGS=some-value",
+					},
+				},
+			);
+			expect(shell.exitCode).toBe(0);
+			const [subcommand, ...resumeArgv] = shell.stdout
+				.toString()
+				.split("\0")
+				.slice(0, -1);
+			expect(subcommand).toBe("deploy");
+			expect(resumeArgv).not.toContain("--kms");
+			expect(resumeArgv).not.toContain("--nonce");
+
+			const parsedResume = parseCommandArguments(
+				resumeArgv,
+				deployCommandMeta.options,
+			);
+			const resumeInput = buildCommandSchemaInput(
+				deployCommandMeta,
+				parsedResume,
+			).options;
+
+			requests = [];
+			stdout = "";
+			stderr = "";
+			rpcCalls = [];
+			configureProvision(true);
+			accept(true);
+
+			const rerun = await deploy(resumeInput, resumeArgv);
+			expect(rerun.failure).toBeUndefined();
+			expect(rerun.exitCode).toBe(0);
+			const rerunPrepare = prepareRequest();
+			expect(rerunPrepare.body).not.toHaveProperty("kms");
+			expect(rerunPrepare.body?.[payloadKey]).toBe(payloadValue);
+			expect(rerunPrepare.body?.app_id).toBe(APP_ID);
+			expect(rerunPrepare.body).not.toHaveProperty("nonce");
+			expect(rerunPrepare.body?.prefer_dev).toBe(false);
+			expect(rpcCalls).toEqual([]);
+			expect(commit()?.body?.encrypted_env).toEqual(expect.any(String));
+		},
+	);
 
 	test.each([false, true])(
 		"a 200 without an operation ID reports the accepted CVM as untracked, existing=%s",
@@ -1346,7 +1562,7 @@ describe("phala deploy (create)", () => {
 			// provision request matters here.
 			expect(exitCode === 0 || exitCode === 1).toBe(true);
 			const body = prepareRequest().body as Record<string, unknown>;
-			expect(body.kms).toBe("BASE");
+			expect(body.kms).toBe("base");
 			expect(body.prefer_dev).toBe(false);
 		});
 

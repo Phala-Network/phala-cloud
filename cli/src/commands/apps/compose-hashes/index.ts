@@ -55,11 +55,15 @@ const list = defineCommand({
 	},
 });
 
-const appKmsInfoSchema = z.object({
-	is_onchain_kms: z.boolean(),
-	chain_id: z.number().int().nullish(),
-	app_contract_address: z.string().nullish(),
-});
+const appKmsInfoSchema = z
+	.object({
+		is_onchain_kms: z.boolean(),
+		chain_id: z.number().int().nullish(),
+		app_contract_address: z.string().nullish(),
+		block_tag: z.string().nullish(),
+		finality_eta_seconds: z.number().int().nullish(),
+	})
+	.passthrough();
 
 async function getAppContract(client: CliApiClient, appId: string) {
 	// The app ID is not necessarily its contract address. The KMS endpoint can
@@ -83,7 +87,12 @@ async function getAppContract(client: CliApiClient, appId: string) {
 	if (!isAddress(appAddress, { strict: false })) {
 		throw new Error("Phala Cloud did not return a valid app contract address.");
 	}
-	return { chain, appAddress };
+	return {
+		chain,
+		appAddress,
+		blockTag: info.block_tag,
+		finalityEtaSeconds: info.finality_eta_seconds,
+	};
 }
 
 async function requireUnused(
@@ -148,7 +157,8 @@ const revoke = defineCommand({
 				);
 			}
 			const client = await getClient(context);
-			const { chain, appAddress } = await getAppContract(client, input.appId);
+			const { chain, appAddress, blockTag, finalityEtaSeconds } =
+				await getAppContract(client, input.appId);
 			const composeHash = hashKey(input.composeHash);
 			await requireUnused(client, input.appId, composeHash);
 			context.stderr.write(
@@ -182,7 +192,15 @@ const revoke = defineCommand({
 			).catch((error: unknown) => {
 				throw signingError(error, privateKey);
 			});
-			const etaSeconds = getChainFinalityEtaSeconds(chain.id, "finalized");
+			const etaSeconds =
+				finalityEtaSeconds !== undefined && finalityEtaSeconds !== null
+					? finalityEtaSeconds
+					: blockTag === "latest"
+						? 0
+						: getChainFinalityEtaSeconds(
+								chain.id,
+								blockTag === "safe" ? "safe" : "finalized",
+							);
 			if (json) {
 				context.success({
 					app_id: input.appId,
@@ -193,6 +211,10 @@ const revoke = defineCommand({
 					block_number: result.blockNumber.toString(),
 					eta_seconds: etaSeconds,
 				});
+			} else if (etaSeconds === 0) {
+				context.stdout.write(
+					`Revocation included in block ${result.blockNumber}. The KMS uses the latest block and stops honoring this hash once that block is indexed.\n`,
+				);
 			} else {
 				const estimate =
 					etaSeconds === null

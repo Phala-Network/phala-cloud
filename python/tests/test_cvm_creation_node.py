@@ -53,6 +53,11 @@ def test_creation_model_without_node() -> None:
     assert CvmCreationRequest(name="test").model_dump(exclude_unset=True) == {"name": "test"}
 
 
+def test_creation_model_accepts_kms_contract_slug() -> None:
+    body = CvmCreationRequest(name="test", kms="fast-eth").model_dump(exclude_unset=True)
+    assert body == {"name": "test", "kms": "fast-eth"}
+
+
 @pytest.mark.parametrize("key", ["node_id", "teepod_id"])
 @pytest.mark.parametrize("value", [None, 0, 12, "legacy"])
 def test_creation_model_rejects_legacy_selection(key: str, value: object) -> None:

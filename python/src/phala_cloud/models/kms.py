@@ -13,6 +13,10 @@ class KmsInfo(CloudModel):
     chain_id: int | None = None
     kms_contract_address: str | None = None
     gateway_app_id: str | None = None
+    k256_pubkey: str | None = None
+    block_tag: str | None = None
+    finality_eta_seconds: int | None = None
+    finality_confirmations: int | None = None
 
 
 class GetKmsListRequest(CloudModel):
@@ -47,6 +51,11 @@ class KmsContract(CloudModel):
     k256_pubkey: str | None = None
     ca_pubkey: str | None = None
     node_count: int
+    policy_chain_id: int | None = None
+    policy_contract_address: str | None = None
+    block_tag: str | None = None
+    finality_eta_seconds: int | None = None
+    finality_confirmations: int | None = None
 
 
 class ListKmsContractsResponse(CloudModel):
@@ -89,12 +98,16 @@ class OnChainOsImage(CloudModel):
 
 
 class OnChainKmsContract(CloudModel):
+    slug: str | None = None
+    label: str | None = None
     contract_address: str
     chain_id: int
     chain_name: str
     k256_pubkey: str | None = None
     ca_pubkey: str | None = None
     gateway_contract_address: str | None = None
+    policy_chain_id: int | None = None
+    policy_contract_address: str | None = None
     devices: list[OnChainDevice] = Field(default_factory=list)
     os_images: list[OnChainOsImage] = Field(default_factory=list)
 

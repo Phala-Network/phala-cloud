@@ -24,12 +24,16 @@ export type OnChainOsImage = z.infer<typeof OnChainOsImageSchema>;
 
 export const OnChainKmsContractSchema = z
   .object({
+    slug: z.string().nullable().optional(),
+    label: z.string().nullable().optional(),
     contract_address: z.string(),
     chain_id: z.number(),
     chain_name: z.string(),
     k256_pubkey: z.string().nullable().optional(),
     ca_pubkey: z.string().nullable().optional(),
     gateway_contract_address: z.string().nullable().optional(),
+    policy_chain_id: z.number().nullable().optional(),
+    policy_contract_address: z.string().nullable().optional(),
     devices: z.array(OnChainDeviceSchema),
     os_images: z.array(OnChainOsImageSchema),
   })

@@ -203,16 +203,37 @@ export function isDefinitiveCreateRejection(error: unknown): boolean {
 	);
 }
 
+function resolveKmsFinalityEtaSeconds(kms: {
+	chainId: number;
+	finalityEtaSeconds?: number | null;
+	blockTag?: string | null;
+}): number | null {
+	if (kms.finalityEtaSeconds !== undefined && kms.finalityEtaSeconds !== null) {
+		return kms.finalityEtaSeconds;
+	}
+	return kms.blockTag === "latest"
+		? 0
+		: getChainFinalityEtaSeconds(
+				kms.chainId,
+				kms.blockTag === "safe" ? "safe" : "finalized",
+			);
+}
+
 export function createRecoveryError(
 	error: unknown,
 	registration: DeployAppAuth,
-	kms: { chainId: number; address: string },
+	kms: {
+		chainId: number;
+		address: string;
+		finalityEtaSeconds?: number | null;
+		blockTag?: string | null;
+	},
 	resume: { flags: CommandContext["rawFlags"]; composeFilePath?: string },
 	submission: "not_submitted" | "unknown",
 ): Error {
 	const { appId } = registration;
 	const { flags, composeFilePath } = resume;
-	const eta = getChainFinalityEtaSeconds(kms.chainId);
+	const eta = resolveKmsFinalityEtaSeconds(kms);
 	const generatedToken =
 		flags["--generate-launch-token"] && !flags["--launch-token"];
 	return addCreateErrorContext(error, [
@@ -228,7 +249,7 @@ export function createRecoveryError(
 				]
 			: [
 					existingContractCommand(flags, appId, kms.address, composeFilePath),
-					...(eta == null
+					...(eta == null || eta <= 0
 						? []
 						: [
 								`If the key is still unavailable, wait about ${Math.ceil(eta / 60)} min and rerun.`,
@@ -248,11 +269,16 @@ function registrationProof(registration: DeployAppAuth): string[] {
 export async function getNewContractEnvPubkey(
 	client: CliApiClient,
 	registration: DeployAppAuth,
-	kms: { reference: string; chainId: number },
+	kms: {
+		reference: string;
+		chainId: number;
+		finalityEtaSeconds?: number | null;
+		blockTag?: string | null;
+	},
 	onProgress: (message: string) => void,
 ) {
 	const { appId, transactionHash } = registration;
-	const eta = getChainFinalityEtaSeconds(kms.chainId);
+	const eta = resolveKmsFinalityEtaSeconds(kms);
 	const timeoutMs = getFinalityTimeoutMs(eta);
 	const startedAt = Date.now();
 	const deadline = startedAt + timeoutMs;

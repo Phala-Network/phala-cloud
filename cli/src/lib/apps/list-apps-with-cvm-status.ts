@@ -10,6 +10,7 @@ export interface AppsListWithStatusOptions {
 	readonly listed?: boolean;
 	readonly baseImage?: string;
 	readonly instanceType?: string;
+	readonly kmsSlug?: string;
 	readonly kmsType?: string;
 	readonly node?: string;
 	readonly region?: string;
@@ -51,6 +52,7 @@ export async function listAppsWithCvmStatus(
 		listed: options.listed,
 		base_image: options.baseImage,
 		instance_type: options.instanceType,
+		kms_slug: options.kmsSlug,
 		kms_type: options.kmsType,
 		node: options.node,
 		region: options.region,

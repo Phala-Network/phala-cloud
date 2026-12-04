@@ -51,7 +51,8 @@ const server = Bun.serve({
 				name: "source",
 				vm_uuid: SOURCE,
 				status: "running",
-				kms_type: "base",
+				kms_type: "ethereum",
+				kms_info: { slug: "fast-eth" },
 				resource: { memory_in_mb: 4096 },
 				gateway: {},
 			});
@@ -106,6 +107,7 @@ test.concurrent.each([false, true])(
 			expect(JSON.parse(stdout)).toEqual({ success: true, ...vm });
 		} else {
 			expect(stdout).toContain(`Status:          ${vm.status}`);
+			expect(stdout).toContain("KMS:             fast-eth");
 			expect(stdout).toContain("On-chain stage: safe.");
 			expect(stdout).toContain(
 				`/cvms/${REPLICA}/operations?correlation_id=${OPERATION}`,

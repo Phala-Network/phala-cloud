@@ -56,4 +56,16 @@ describe("getAppAttestation", () => {
 
     expect(result.success).toBe(false);
   });
+
+  it("preserves kms_info.slug and unknown fields via passthrough", async () => {
+    const response = buildResponse(1);
+    (response.kms_info as Record<string, unknown>).slug = "fast-eth";
+    (response.kms_info as Record<string, unknown>).block_tag = "latest";
+    vi.spyOn(client, "get").mockResolvedValue(response);
+
+    const result = await getAppAttestation(client, { appId: "app" });
+
+    expect(result.kms_info.slug).toBe("fast-eth");
+    expect((result.kms_info as Record<string, unknown>).block_tag).toBe("latest");
+  });
 });

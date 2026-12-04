@@ -24,6 +24,7 @@ import {
 	buildUpdatePatchBody,
 	composeForDevOs,
 	readSshPubkey,
+	resolveKmsSelection,
 	resolveSshKeyChannel,
 	runDeploy,
 } from "./handler";
@@ -423,6 +424,54 @@ describe("deploy --no-pre-launch-script", () => {
 		);
 	});
 
+	test.each([
+		["create", undefined],
+		["update", "11111111-1111-4111-8111-111111111111"],
+	])(
+		"fails %s with a migration message when --kms-id is passed, before any request",
+		async (_mode, cvmId) => {
+			const fetchSpy = spyOn(globalThis, "fetch");
+			let failure: unknown;
+			const context = {
+				env: {},
+				cvmId,
+				projectConfig: {},
+				stdout: { write: () => true },
+				stderr: { write: () => true },
+				failWithError: (error: unknown) => {
+					failure = error;
+				},
+			} as unknown as CommandContext;
+			try {
+				const exitCode = await runDeploy(
+					{ kmsId: "kms-1" } as Parameters<typeof runDeploy>[0],
+					context,
+				);
+				expect(exitCode).toBe(1);
+				expect((failure as Error).message).toBe(
+					"--kms-id has been removed. Use --kms <slug> instead; run `phala kms list` to see available KMS contracts.",
+				);
+				expect(fetchSpy).not.toHaveBeenCalled();
+			} finally {
+				fetchSpy.mockRestore();
+			}
+		},
+	);
+
+	test("recognizes --kms-id in the parser but keeps it out of help", () => {
+		const option = deployCommandMeta.options?.find((o) => o.name === "kms-id");
+		expect(option?.hidden).toBe(true);
+		const parsed = parseCommandArguments(
+			["--kms-id", "kms-1"],
+			deployCommandMeta.options,
+		);
+		expect(
+			deployCommandSchema.parse(
+				buildCommandSchemaInput(deployCommandMeta, parsed).options,
+			).kmsId,
+		).toBe("kms-1");
+	});
+
 	test("sends an explicit empty pre-launch script on create", () => {
 		const payload = buildProvisionPayload(
 			{ noPreLaunchScript: true },
@@ -451,7 +500,7 @@ describe("deploy --no-pre-launch-script", () => {
 				pre_launch_script: "",
 			},
 			listed: false,
-			kms: "PHALA",
+			kms: "phala",
 			prefer_dev: false,
 		});
 	});
@@ -667,7 +716,6 @@ describe("buildProvisionPayload", () => {
 				node: "usw5",
 				region: "us-west",
 				image: "dstack-dev-0.5.0",
-				kmsId: "phala",
 				devOs: true,
 			};
 
@@ -691,12 +739,11 @@ describe("buildProvisionPayload", () => {
 			expect(payload.teepod_id).toBeUndefined();
 			expect(payload.region).toBe("us-west");
 			expect(payload.image).toBe("dstack-dev-0.5.0");
-			// --kms-id is deprecated and now a no-op; it is no longer sent.
 			expect(payload.kms_id).toBeUndefined();
 			expect(payload.prefer_dev).toBe(true);
 		});
 
-		test("should default kms to PHALA when not specified", () => {
+		test("should default kms to phala when not specified", () => {
 			const options = {};
 
 			const payload = buildProvisionPayload(
@@ -707,10 +754,10 @@ describe("buildProvisionPayload", () => {
 				defaultPrivacySettings,
 			);
 
-			expect(payload.kms).toBe("PHALA");
+			expect(payload.kms).toBe("phala");
 		});
 
-		test("should set kms to PHALA when kms is 'phala'", () => {
+		test("should set kms to phala when kms is 'phala'", () => {
 			const options = {
 				kms: "phala",
 			};
@@ -723,26 +770,30 @@ describe("buildProvisionPayload", () => {
 				defaultPrivacySettings,
 			);
 
-			expect(payload.kms).toBe("PHALA");
+			expect(payload.kms).toBe("phala");
 		});
 
-		test("should set kms to ETHEREUM when kms is 'ethereum'", () => {
-			const options = {
-				kms: "ethereum",
-			};
+		test("should normalize 'ethereum' to 'eth' and log a deprecation warning", () => {
+			const warnSpy = spyOn(logger, "warn").mockImplementation(() => {});
+			try {
+				const payload = buildProvisionPayload(
+					{ kms: "ethereum" },
+					defaultName,
+					defaultDockerCompose,
+					defaultEnvs,
+					defaultPrivacySettings,
+				);
 
-			const payload = buildProvisionPayload(
-				options,
-				defaultName,
-				defaultDockerCompose,
-				defaultEnvs,
-				defaultPrivacySettings,
-			);
-
-			expect(payload.kms).toBe("ETHEREUM");
+				expect(payload.kms).toBe("eth");
+				expect(warnSpy).toHaveBeenCalledWith(
+					"'--kms ethereum' is deprecated; use '--kms eth' instead.",
+				);
+			} finally {
+				warnSpy.mockRestore();
+			}
 		});
 
-		test("should set kms to ETHEREUM when kms is 'eth' (alias)", () => {
+		test("should set kms to eth when kms is 'eth'", () => {
 			const options = {
 				kms: "eth",
 			};
@@ -755,10 +806,22 @@ describe("buildProvisionPayload", () => {
 				defaultPrivacySettings,
 			);
 
-			expect(payload.kms).toBe("ETHEREUM");
+			expect(payload.kms).toBe("eth");
 		});
 
-		test("should set kms to BASE when kms is 'base'", () => {
+		test("should set kms to fast-eth when kms is 'fast-eth'", () => {
+			const payload = buildProvisionPayload(
+				{ kms: "fast-eth" },
+				defaultName,
+				defaultDockerCompose,
+				defaultEnvs,
+				defaultPrivacySettings,
+			);
+
+			expect(payload.kms).toBe("fast-eth");
+		});
+
+		test("should set kms to base when kms is 'base'", () => {
 			const options = {
 				kms: "base",
 			};
@@ -771,12 +834,52 @@ describe("buildProvisionPayload", () => {
 				defaultPrivacySettings,
 			);
 
-			expect(payload.kms).toBe("BASE");
+			expect(payload.kms).toBe("base");
+		});
+
+		test("normalizes whitespace and case in resolveKmsSelection and rejects invalid slugs", () => {
+			expect(resolveKmsSelection({ kms: "  Fast-Eth " })).toEqual({
+				kmsSlug: "fast-eth",
+				explicitKms: true,
+			});
+			expect(resolveKmsSelection({})).toEqual({
+				kmsSlug: "phala",
+				explicitKms: false,
+			});
+			expect(resolveKmsSelection({ kmsContract: "0xbase" })).toEqual({
+				kmsSlug: undefined,
+				explicitKms: false,
+			});
+			expect(resolveKmsSelection({ kmsContractId: "kc_1" })).toEqual({
+				kmsSlug: undefined,
+				explicitKms: false,
+			});
+			expect(() => resolveKmsSelection({ kms: "" })).toThrow(
+				"Invalid KMS contract slug",
+			);
+			expect(() => resolveKmsSelection({ kms: "bad slug" })).toThrow(
+				"Invalid KMS contract slug",
+			);
+			expect(() => resolveKmsSelection({ kms: "-eth" })).toThrow(
+				"Invalid KMS contract slug",
+			);
+		});
+
+		test("should hide --kms-id on deploy command and schema should accept slugs like fast-eth", () => {
+			expect(
+				deployCommandMeta.options?.find((opt) => opt.name === "kms-id")?.hidden,
+			).toBe(true);
+			expect(deployCommandSchema.safeParse({ kms: "fast-eth" }).success).toBe(
+				true,
+			);
+			expect(deployCommandSchema.safeParse({ kms: "bad slug" }).success).toBe(
+				false,
+			);
 		});
 
 		test("should use preResolvedKmsSelection when provided", () => {
 			const options = {
-				kms: "ethereum", // This would normally set kms to "ETHEREUM"
+				kms: "eth",
 			};
 
 			// Pass a pre-resolved selection that overrides the options
@@ -786,27 +889,10 @@ describe("buildProvisionPayload", () => {
 				defaultDockerCompose,
 				defaultEnvs,
 				defaultPrivacySettings,
-				{ kmsType: "BASE", deprecatedKmsId: undefined }, // Override to "BASE"
+				{ kmsSlug: "base" }, // Override to "base"
 			);
 
-			expect(payload.kms).toBe("BASE");
-		});
-
-		test("ignores deprecatedKmsId (kms_id is a no-op) but keeps kms type", () => {
-			const options = {};
-
-			const payload = buildProvisionPayload(
-				options,
-				defaultName,
-				defaultDockerCompose,
-				defaultEnvs,
-				defaultPrivacySettings,
-				{ kmsType: "PHALA", deprecatedKmsId: "custom-kms" },
-			);
-
-			expect(payload.kms).toBe("PHALA");
-			// --kms-id is deprecated and now a no-op; it is no longer sent.
-			expect(payload.kms_id).toBeUndefined();
+			expect(payload.kms).toBe("base");
 		});
 
 		test("should include CVM resource matching v2 fields when specified", () => {
@@ -826,14 +912,39 @@ describe("buildProvisionPayload", () => {
 				defaultPrivacySettings,
 			);
 
-			expect(payload.kms).toBe("BASE");
+			expect(payload.kms).toBe("base");
 			expect(payload.kms_contract).toBe("0xbase");
 			expect(payload.kms_contract_id).toBe("contract_1");
 			expect(payload.key_provider_mode).toBe("local");
 			expect(payload.skip_gateway).toBe(true);
 		});
 
-		test("should default to prefer_dev=false when using BASE KMS", () => {
+		test.each([{ kmsContract: "0xbase" }, { kmsContractId: "kc_base_1" }])(
+			"omits payload.kms and sets prefer_dev=false with --image when %p is given without --kms",
+			(kmsSelector) => {
+				const payload = buildProvisionPayload(
+					{
+						...kmsSelector,
+						image: "dstack-0.6.3",
+					},
+					defaultName,
+					defaultDockerCompose,
+					defaultEnvs,
+					defaultPrivacySettings,
+				);
+
+				expect("kms" in payload).toBe(false);
+				expect(payload.prefer_dev).toBe(false);
+				if (kmsSelector.kmsContract) {
+					expect(payload.kms_contract).toBe(kmsSelector.kmsContract);
+				}
+				if (kmsSelector.kmsContractId) {
+					expect(payload.kms_contract_id).toBe(kmsSelector.kmsContractId);
+				}
+			},
+		);
+
+		test("should default to prefer_dev=false when using base KMS", () => {
 			const options = {
 				kms: "base",
 			};
@@ -846,13 +957,13 @@ describe("buildProvisionPayload", () => {
 				defaultPrivacySettings,
 			);
 
-			expect(payload.kms).toBe("BASE");
+			expect(payload.kms).toBe("base");
 			expect(payload.prefer_dev).toBe(false);
 		});
 
-		test("should default to prefer_dev=false when using ETHEREUM KMS", () => {
+		test("should default to prefer_dev=false when using fast-eth KMS", () => {
 			const options = {
-				kms: "ethereum",
+				kms: "fast-eth",
 			};
 
 			const payload = buildProvisionPayload(
@@ -863,7 +974,7 @@ describe("buildProvisionPayload", () => {
 				defaultPrivacySettings,
 			);
 
-			expect(payload.kms).toBe("ETHEREUM");
+			expect(payload.kms).toBe("fast-eth");
 			expect(payload.prefer_dev).toBe(false);
 		});
 
@@ -885,11 +996,11 @@ describe("buildProvisionPayload", () => {
 				"dev-image",
 			);
 
-			expect(payload.kms).toBe("BASE");
+			expect(payload.kms).toBe("base");
 			expect(payload.prefer_dev).toBe(true);
 		});
 
-		test("should not include optional fields when not specified (except kms which defaults to PHALA)", () => {
+		test("should not include optional fields when not specified (except kms which defaults to phala)", () => {
 			const options = {};
 
 			const payload = buildProvisionPayload(
@@ -908,8 +1019,8 @@ describe("buildProvisionPayload", () => {
 			expect("region" in payload).toBe(false);
 			expect("image" in payload).toBe(false);
 			expect("kms_id" in payload).toBe(false);
-			// kms always has a value (defaults to PHALA)
-			expect(payload.kms).toBe("PHALA");
+			// kms always has a value (defaults to phala)
+			expect(payload.kms).toBe("phala");
 		});
 	});
 
@@ -1088,6 +1199,28 @@ describe("buildProvisionPayload", () => {
 			expect(payload.app_id).toBe("af457f534bb2154fcb9da3a0f29254659b504768");
 			expect("nonce" in payload).toBe(false);
 		});
+
+		test.each([{ kmsContract: "0xbase" }, { kmsContractId: "kc_base_1" }])(
+			"allows --custom-app-id without --nonce when %p is given without --kms",
+			(kmsSelector) => {
+				const options = {
+					customAppId: "af457f534bb2154fcb9da3a0f29254659b504768",
+					...kmsSelector,
+				};
+
+				const payload = buildProvisionPayload(
+					options,
+					defaultName,
+					defaultDockerCompose,
+					defaultEnvs,
+					defaultPrivacySettings,
+				);
+
+				expect("kms" in payload).toBe(false);
+				expect(payload.app_id).toBe("af457f534bb2154fcb9da3a0f29254659b504768");
+				expect("nonce" in payload).toBe(false);
+			},
+		);
 
 		test("should not include app_id or nonce in payload when neither is specified", () => {
 			const options = {};

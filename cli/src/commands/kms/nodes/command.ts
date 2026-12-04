@@ -4,7 +4,7 @@ import type { CommandMeta } from "@/src/core/types";
 
 const slugArgument = {
 	name: "slug",
-	description: "KMS contract slug (e.g. phala, base, ethereum)",
+	description: "KMS contract slug (e.g. phala, eth, fast-eth, base)",
 	required: true,
 	target: "slug",
 };

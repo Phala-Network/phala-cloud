@@ -127,6 +127,7 @@ function formatReplicaOutput(
 	sourceCvm?: {
 		workspace?: { slug?: string | null; name?: string } | null;
 		kms_type?: string | null;
+		kms_info?: { slug?: string | null } | null;
 	},
 ): void {
 	if (isInJsonMode()) {
@@ -157,7 +158,7 @@ function formatReplicaOutput(
 			: typeof replica.teepod_name === "string"
 				? replica.teepod_name
 				: "-";
-	const kmsType = sourceCvm?.kms_type || "-";
+	const kmsLabel = sourceCvm?.kms_info?.slug || sourceCvm?.kms_type || "-";
 	const lines = [
 		`Source CVM ID:   ${context.cvmId?.id || replica.source_cvm_id || "-"}`,
 		`Team:            ${teamLabel}`,
@@ -165,7 +166,7 @@ function formatReplicaOutput(
 		`App ID:          ${replica.app_id}`,
 		`Name:            ${replica.name}`,
 		`Status:          ${replica.status}`,
-		`KMS:             ${kmsType}`,
+		`KMS:             ${kmsLabel}`,
 		`Node:            ${teepodName} (ID: ${replica.teepod_id})`,
 		`vCPUs:           ${replica.vcpu}`,
 		`Memory:          ${replica.memory} MB`,

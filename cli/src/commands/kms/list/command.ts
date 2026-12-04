@@ -6,7 +6,7 @@ export const kmsListCommandMeta: CommandMeta = {
 	name: "list",
 	aliases: ["ls"],
 	description: "List KMS contracts",
-	stability: "unstable",
+	stability: "stable",
 	options: [jsonOption],
 	examples: [
 		{

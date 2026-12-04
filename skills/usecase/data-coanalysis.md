@@ -119,7 +119,7 @@ Owners ship `*.sealed` blobs to a shared S3 bucket / IPFS / wherever the analysi
 ### Step 1: Analyst registers the compose
 
 ```bash
-phala deploy -n cohort-analysis -c docker-compose.yml --kms ethereum \
+phala deploy -n cohort-analysis -c docker-compose.yml --kms eth \
   --private-key $ANALYST_KEY --rpc-url $ETH_RPC \
   --custom-app-id app_cohort_v1 --nonce 1 \
   --prepare-only
@@ -189,7 +189,7 @@ The keys ONLY re-derive if the running compose-hash matches the on-chain registe
 ```bash
 phala deploy -n cohort-analysis -c docker-compose.yml \
   -e APP_ID=app_cohort_v1 -e COMPOSE_HASH=$HASH \
-  -t h200.small --kms ethereum \
+  -t h200.small --kms eth \
   --private-key $ANALYST_KEY --rpc-url $ETH_RPC --listed --wait
 ```
 
@@ -283,7 +283,7 @@ aws s3 cp ehr-data.sealed s3://cohort/sealed/hospital-a.sealed
 
 # Analyst side
 phala login
-phala deploy -n cohort-analysis -c docker-compose.yml --kms ethereum \
+phala deploy -n cohort-analysis -c docker-compose.yml --kms eth \
   --private-key $ANALYST_KEY --rpc-url $ETH_RPC --prepare-only
 # (owners approve in multisig wallet)
 phala deploy --commit --token $TOKEN --transaction-hash $TX

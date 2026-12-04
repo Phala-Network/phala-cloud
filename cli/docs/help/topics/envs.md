@@ -19,7 +19,7 @@ policy and does not change the SDK's standalone behavior.
 ## On-chain KMS
 
 These variables apply to `deploy`, `allow-devices`, `cvms replicate`, and
-`envs update` when the CVM uses Ethereum or Base KMS:
+`envs update` when the CVM uses an on-chain KMS (such as `eth`, `fast-eth`, or `base`):
 
 - `PRIVATE_KEY` — Private key for signing on-chain transactions.
   Precedence: `--private-key` > `PRIVATE_KEY`.

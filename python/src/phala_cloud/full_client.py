@@ -246,6 +246,9 @@ class CvmCreationRequest(NodeSelectionRequest):
     # feature flag.
     annotations: dict[str, str] | None = None
     guest_agent_gateway_access: Literal["closed"] | None = None
+    # KMS contract slug (e.g. "phala", "eth", "fast-eth", "base").
+    kms: str | None = None
+    # Deprecated: pass the KMS contract slug in `kms` instead.
     kms_id: str | None = None
     contract_address: str | None = None
     deployer_address: str | None = None

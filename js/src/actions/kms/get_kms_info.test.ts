@@ -138,5 +138,21 @@ describe("getKmsInfo", () => {
         expect(result.data).toEqual(minimalKms);
       }
     });
+
+    it("preserves finality fields on KmsInfo", async () => {
+      const kmsWithFinality = {
+        ...mockKmsInfoData,
+        block_tag: "latest",
+        finality_eta_seconds: 0,
+        finality_confirmations: 0,
+      };
+      mockGet.mockResolvedValue(kmsWithFinality);
+
+      const result = await getKmsInfo(client, { kms_id: "fast-eth" });
+
+      expect(result.block_tag).toBe("latest");
+      expect(result.finality_eta_seconds).toBe(0);
+      expect(result.finality_confirmations).toBe(0);
+    });
   });
 }); 
