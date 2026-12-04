@@ -56,6 +56,8 @@ async function runKmsListCommand(
 			"CHAIN",
 			"CONTRACT_ADDRESS",
 			"NODES",
+			"POLICY_CHAIN",
+			"POLICY_CONTRACT_ADDRESS",
 		] as const;
 		const rows = data.items.map((c) => ({
 			SLUG: c.slug ?? "-",
@@ -63,6 +65,9 @@ async function runKmsListCommand(
 			CHAIN: chainName(c.chain_id),
 			CONTRACT_ADDRESS: c.contract_address,
 			NODES: String(c.node_count),
+			POLICY_CHAIN:
+				c.policy_chain_id == null ? "-" : chainName(c.policy_chain_id),
+			POLICY_CONTRACT_ADDRESS: c.policy_contract_address ?? "-",
 		}));
 
 		printTable(columns, rows);
