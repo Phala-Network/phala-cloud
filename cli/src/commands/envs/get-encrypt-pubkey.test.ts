@@ -89,19 +89,21 @@ describe("getEncryptPubkey", () => {
 	);
 
 	test.each([
-		["base", "base"],
-		["kms_base_old_node", "kms_base_old_node"],
-		[null, "base-contract"],
+		["base", null, "base"],
+		["kms_base_old_node", null, "kms_base_old_node"],
+		[null, "base-contract", "base-contract"],
+		["base", "base-contract", "base-contract"],
+		["kms_base_old_node", "base-contract", "base-contract"],
 	] as const)(
-		"preserves the KMS selector and verifies a signed key (%s)",
-		async (kms_type, selector) => {
+		"prefers kms_info.slug over kms_type and preserves fallback selector (%s, %s)",
+		async (kms_type, slug, selector) => {
 			const fetch = mockFetch().mockImplementation(async () => signedKey());
 			const result = await getEncryptPubkey(client, {
 				...cvm,
 				kms_type,
 				kms_info: {
 					...cvm.kms_info,
-					slug: "base-contract",
+					slug,
 					id: "kms_unused_node",
 				},
 			});
@@ -111,6 +113,24 @@ describe("getEncryptPubkey", () => {
 			]);
 		},
 	);
+
+	test("prefers kms_info.slug (fast-eth) over kms_type (ethereum)", async () => {
+		const fetch = mockFetch().mockImplementation(async () => signedKey());
+		const result = await getEncryptPubkey(client, {
+			app_id: appId,
+			kms_type: "ethereum",
+			kms_info: {
+				slug: "fast-eth",
+				chain_id: 1,
+				k256_pubkey: `0x${kmsPublicKey.toUpperCase()}`,
+				id: "kms_eth_node",
+			},
+		});
+		expect(result).toBe(publicKey);
+		expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+			`${baseURL}/kms/fast-eth/pubkey/${appId}`,
+		]);
+	});
 
 	test("falls back to a string KMS ID but never a numeric output ID", async () => {
 		const fetch = mockFetch().mockImplementation(async () => signedKey());
