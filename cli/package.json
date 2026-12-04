@@ -31,7 +31,7 @@
 		"pha": "./dist/index.js"
 	},
 	"scripts": {
-		"build": "bun run gen:help && tsup && tsc --emitDeclarationOnly --declaration --outDir dist && bun link",
+		"build": "bun run gen:help && tsup && tsc --emitDeclarationOnly --declaration --outDir dist",
 		"gen:help": "bun run scripts/gen-help-topics.ts",
 		"test": "bun test --path-ignore-patterns=test/e2e-full/**",
 		"test:e2e": "bun test test/e2e-full/",
