@@ -1,3 +1,28 @@
+## [1.3.0-beta.2](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.0-beta.1...cli-v1.3.0-beta.2) (2026-12-04)
+
+### docs
+
+- **cli,skills:** document --kms contract slug and removal of --kms-id ([ecfdcf2](https://github.com/Phala-Network/phala-cloud/commit/ecfdcf2fe50978ef01787b13aecde4ce9ed64576))
+
+### feat
+
+- **cli:** accept short aliases for deploy --platform ([a064490](https://github.com/Phala-Network/phala-cloud/commit/a06449073ec4d12d29ccc264a7ccd25a2c089f1f))
+- **cli:** comma-separated --platform values and phala.toml platforms ([01db980](https://github.com/Phala-Network/phala-cloud/commit/01db980b0bd0370aee362523e0b45ae2942f1165))
+- **cli:** respect server finality ETA and support KMS slug inspection and filtering ([945a750](https://github.com/Phala-Network/phala-cloud/commit/945a7504b1996878a1e1aa59479b262dc6e866c1))
+- **cli:** show finality in kms list and fetch every page ([6d97658](https://github.com/Phala-Network/phala-cloud/commit/6d9765874382b736e6823efefc6caf080375cc82))
+- **cli:** switch deploy --kms to contract slug and remove --kms-id ([4e73f5e](https://github.com/Phala-Network/phala-cloud/commit/4e73f5e2dfb4d52b2a349946b8cfa0393250c9c2))
+
+### fix
+
+- **cli:** capture the --json flag per dispatch instead of reading the global at render tim ([dd41816](https://github.com/Phala-Network/phala-cloud/commit/dd4181624af5401a406a6546baa8f05d4a98df41)), closes [#707](https://github.com/Phala-Network/phala-cloud/issues/707) [#711](https://github.com/Phala-Network/phala-cloud/issues/711)
+- **cli:** handle --kms-contract/--kms-contract-id without --kms and prefer prepared slug ([09da565](https://github.com/Phala-Network/phala-cloud/commit/09da565309ba6126dd39f405c3cc5f99ad6bdde9))
+- **cli:** prefer kms_info.slug over kms_type in getEncryptPubkey ([88de9a2](https://github.com/Phala-Network/phala-cloud/commit/88de9a266482a90341ca06ab5d5ca97d5fb9abe1))
+- **cli:** reject removed --kms-id with a migration hint ([c672c2e](https://github.com/Phala-Network/phala-cloud/commit/c672c2ea98b4e7fda4307d0dec82c1dfdb86beb1))
+- **cli:** report wait progress and total wait time ([1ba12d1](https://github.com/Phala-Network/phala-cloud/commit/1ba12d1c57cd9cf69f7cfed746cc0b51cde1db41))
+- **cli:** show confirmed state after cvms stop/start --wait ([446bd77](https://github.com/Phala-Network/phala-cloud/commit/446bd77ea2992c46f964742d291bd1e0ffba1282))
+- **cli:** treat chain_id 0 as centralized in getEncryptPubkey ([d11421b](https://github.com/Phala-Network/phala-cloud/commit/d11421b09b92c2d8c330d42cf2d6c379f0ffd7ee))
+- **cli:** use safe finality ETA when block_tag is safe ([cd257e7](https://github.com/Phala-Network/phala-cloud/commit/cd257e70cd9adc602a448c31696bca6d39e5da66))
+- **sdk,cli:** align KmsContract and OnChainKmsContract fields across SDKs ([28b1d00](https://github.com/Phala-Network/phala-cloud/commit/28b1d00f8ecb23c9874aa80d2f0ea5cc9a1503b2))
 ## [1.3.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.2.9...cli-v1.3.0-beta.1) (2026-12-02)
 
 ### ⚠ BREAKING CHANGE
