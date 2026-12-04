@@ -55,14 +55,6 @@ async function runKmsInfoCommand(
 			return 0;
 		}
 
-		const extra = contract as {
-			policy_chain_id?: number | null;
-			policy_contract_address?: string | null;
-			block_tag?: string | null;
-			finality_eta_seconds?: number | null;
-			finality_confirmations?: number | null;
-		};
-
 		const lines: string[] = [];
 		const kv = (label: string, value: string) => {
 			lines.push(`${label.padEnd(LABEL_WIDTH)}${value}`);
@@ -82,25 +74,25 @@ async function runKmsInfoCommand(
 		);
 		if (contractUrl) kv("", contractUrl);
 
-		if (extra.policy_chain_id != null) {
-			kv("Policy chain", String(extra.policy_chain_id));
+		if (contract.policy_chain_id != null) {
+			kv("Policy chain", String(contract.policy_chain_id));
 		}
-		if (extra.policy_contract_address) {
-			kv("Policy", extra.policy_contract_address);
-			if (extra.policy_chain_id != null) {
+		if (contract.policy_contract_address) {
+			kv("Policy", contract.policy_contract_address);
+			if (contract.policy_chain_id != null) {
 				const policyUrl = explorerUrl(
-					extra.policy_chain_id,
-					extra.policy_contract_address,
+					contract.policy_chain_id,
+					contract.policy_contract_address,
 				);
 				if (policyUrl) kv("", policyUrl);
 			}
 		}
-		if (extra.block_tag) kv("Block tag", extra.block_tag);
-		if (extra.finality_eta_seconds != null) {
-			kv("Finality ETA", `${extra.finality_eta_seconds}s`);
+		if (contract.block_tag) kv("Block tag", contract.block_tag);
+		if (contract.finality_eta_seconds != null) {
+			kv("Finality ETA", `${contract.finality_eta_seconds}s`);
 		}
-		if (extra.finality_confirmations != null) {
-			kv("Confirmations", String(extra.finality_confirmations));
+		if (contract.finality_confirmations != null) {
+			kv("Confirmations", String(contract.finality_confirmations));
 		}
 		kv("Nodes", String(contract.node_count));
 		kv("K256 pubkey", hex(contract.k256_pubkey));

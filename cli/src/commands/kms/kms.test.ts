@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { kmsInfoCommandMeta } from "./info/command";
 import { RequestScopes } from "@/src/test-utils/request-scopes";
 
 const dir = mkdtempSync(join(tmpdir(), "phala-kms-test-"));
@@ -49,6 +50,10 @@ async function runCli(
 }
 
 describe("phala kms commands", () => {
+	test("phala kms info ships as stable", () => {
+		expect(kmsInfoCommandMeta.stability).toBe("stable");
+	});
+
 	test("phala kms info <slug> fetches and renders contract details", async () => {
 		let requestedPath = "";
 		let apiVersion = "";

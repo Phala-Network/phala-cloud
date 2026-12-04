@@ -126,6 +126,8 @@ type KMSContract struct {
 	K256Pubkey            *string `json:"k256_pubkey,omitempty"`
 	CAPubkey              *string `json:"ca_pubkey,omitempty"`
 	NodeCount             int     `json:"node_count"`
+	PolicyChainID         *int    `json:"policy_chain_id,omitempty"`
+	PolicyContractAddress *string `json:"policy_contract_address,omitempty"`
 	BlockTag              *string `json:"block_tag,omitempty"`
 	FinalityETASeconds    *int    `json:"finality_eta_seconds,omitempty"`
 	FinalityConfirmations *int    `json:"finality_confirmations,omitempty"`
@@ -173,6 +175,8 @@ type OnChainKMSContract struct {
 	K256Pubkey             *string          `json:"k256_pubkey,omitempty"`
 	CAPubkey               *string          `json:"ca_pubkey,omitempty"`
 	GatewayContractAddress *string          `json:"gateway_contract_address,omitempty"`
+	PolicyChainID          *int             `json:"policy_chain_id,omitempty"`
+	PolicyContractAddress  *string          `json:"policy_contract_address,omitempty"`
 	Devices                []OnChainDevice  `json:"devices,omitempty"`
 	OSImages               []OnChainOSImage `json:"os_images,omitempty"`
 }

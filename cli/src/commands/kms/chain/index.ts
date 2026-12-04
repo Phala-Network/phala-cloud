@@ -87,12 +87,8 @@ function createChainHandler(chain: string) {
 			data.contracts.forEach((contract, index) => {
 				if (index > 0) console.log("");
 
-				const extra = contract as {
-					slug?: string | null;
-					label?: string | null;
-				};
-				if (extra.slug) kv("Slug", extra.slug);
-				if (extra.label) kv("Label", extra.label);
+				if (contract.slug) kv("Slug", contract.slug);
+				if (contract.label) kv("Label", contract.label);
 				kv("Contract", contract.contract_address);
 				const contractUrl = explorerUrl(
 					contract.chain_id,
@@ -201,21 +197,17 @@ async function runKmsPhalaCommand(
 			return 0;
 		}
 
-		const extra = contract as {
-			policy_chain_id?: number | null;
-			policy_contract_address?: string | null;
-		};
 		if (contract.slug) kv("Slug", contract.slug);
 		if (contract.label) kv("Name", contract.label);
-		if (extra.policy_chain_id != null) {
-			kv("Policy chain", String(extra.policy_chain_id));
+		if (contract.policy_chain_id != null) {
+			kv("Policy chain", String(contract.policy_chain_id));
 		}
-		if (extra.policy_contract_address) {
-			kv("Policy", extra.policy_contract_address);
-			if (extra.policy_chain_id != null) {
+		if (contract.policy_contract_address) {
+			kv("Policy", contract.policy_contract_address);
+			if (contract.policy_chain_id != null) {
 				const policyUrl = explorerUrl(
-					extra.policy_chain_id,
-					extra.policy_contract_address,
+					contract.policy_chain_id,
+					contract.policy_contract_address,
 				);
 				if (policyUrl) kv("", policyUrl);
 			}

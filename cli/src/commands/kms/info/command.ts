@@ -13,7 +13,7 @@ export const kmsInfoCommandMeta: CommandMeta = {
 	name: "info",
 	aliases: ["get"],
 	description: "Show details for a KMS contract by slug",
-	stability: "unstable",
+	stability: "stable",
 	arguments: [slugArgument],
 	options: [jsonOption],
 	examples: [

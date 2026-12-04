@@ -108,12 +108,12 @@ func TestKMSFinalityAndOnChainSlugFields(t *testing.T) {
 		switch r.URL.Path {
 		case "/kms/fast-eth":
 			if r.Header.Get("X-Phala-Version") == "2026-06-23" {
-				_, _ = io.WriteString(w, `{"id":"kc_1","slug":"fast-eth","label":"Ethereum (Fast Finality)","contract_address":"0x1111","chain_id":1,"k256_pubkey":"0x02aa","node_count":2,"block_tag":"latest","finality_eta_seconds":0,"finality_confirmations":0}`)
+				_, _ = io.WriteString(w, `{"id":"kc_1","slug":"fast-eth","label":"Ethereum (Fast Finality)","contract_address":"0x1111","chain_id":1,"k256_pubkey":"0x02aa","node_count":2,"policy_chain_id":8453,"policy_contract_address":"0x2222","block_tag":"latest","finality_eta_seconds":0,"finality_confirmations":0}`)
 				return
 			}
 			_, _ = io.WriteString(w, `{"id":"kms_1","slug":"fast-eth","url":"https://kms.example.com","version":"0.6.5","chain_id":1,"k256_pubkey":"0x02aa","block_tag":"latest","finality_eta_seconds":0,"finality_confirmations":0}`)
 		case "/kms/on-chain/ethereum":
-			_, _ = io.WriteString(w, `{"chain_name":"Ethereum","chain_id":1,"contracts":[{"slug":"fast-eth","label":"Ethereum (Fast Finality)","contract_address":"0x1111","chain_id":1,"chain_name":"Ethereum"}]}`)
+			_, _ = io.WriteString(w, `{"chain_name":"Ethereum","chain_id":1,"contracts":[{"slug":"fast-eth","label":"Ethereum (Fast Finality)","contract_address":"0x1111","chain_id":1,"chain_name":"Ethereum","policy_chain_id":8453,"policy_contract_address":"0x2222"}]}`)
 		}
 	}))
 	defer srv.Close()
@@ -130,6 +130,9 @@ func TestKMSFinalityAndOnChainSlugFields(t *testing.T) {
 	if contract.BlockTag == nil || *contract.BlockTag != "latest" || contract.FinalityETASeconds == nil || *contract.FinalityETASeconds != 0 || contract.FinalityConfirmations == nil || *contract.FinalityConfirmations != 0 {
 		t.Fatalf("unexpected contract finality fields: %+v", contract)
 	}
+	if contract.PolicyChainID == nil || *contract.PolicyChainID != 8453 || contract.PolicyContractAddress == nil || *contract.PolicyContractAddress != "0x2222" {
+		t.Fatalf("unexpected contract policy fields: %+v", contract)
+	}
 
 	info, err := client.GetKMSInfo(context.Background(), "fast-eth")
 	if err != nil {
@@ -145,5 +148,8 @@ func TestKMSFinalityAndOnChainSlugFields(t *testing.T) {
 	}
 	if len(detail.Contracts) != 1 || detail.Contracts[0].Slug == nil || *detail.Contracts[0].Slug != "fast-eth" || detail.Contracts[0].Label == nil || *detail.Contracts[0].Label != "Ethereum (Fast Finality)" {
 		t.Fatalf("unexpected on-chain detail contracts: %+v", detail.Contracts)
+	}
+	if detail.Contracts[0].PolicyChainID == nil || *detail.Contracts[0].PolicyChainID != 8453 || detail.Contracts[0].PolicyContractAddress == nil || *detail.Contracts[0].PolicyContractAddress != "0x2222" {
+		t.Fatalf("unexpected on-chain detail policy fields: %+v", detail.Contracts[0])
 	}
 }

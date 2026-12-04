@@ -108,3 +108,39 @@ def test_kms_info_finality_and_pubkey_fields() -> None:
     assert info.block_tag == "latest"
     assert info.finality_eta_seconds == 0
     assert info.finality_confirmations == 0
+
+
+def test_kms_contract_and_onchain_detail_policy_and_finality_fields() -> None:
+    from phala_cloud.models.kms import KmsContract, OnChainKmsContract
+
+    contract = KmsContract.model_validate(
+        {
+            **CONTRACT,
+            "policy_chain_id": 8453,
+            "policy_contract_address": "0x2222222222222222222222222222222222222222",
+            "block_tag": "safe",
+            "finality_eta_seconds": 73,
+            "finality_confirmations": 64,
+        }
+    )
+    assert contract.policy_chain_id == 8453
+    assert contract.policy_contract_address == "0x2222222222222222222222222222222222222222"
+    assert contract.block_tag == "safe"
+    assert contract.finality_eta_seconds == 73
+    assert contract.finality_confirmations == 64
+
+    onchain = OnChainKmsContract.model_validate(
+        {
+            "slug": "fast-eth",
+            "label": "Ethereum (Fast Finality)",
+            "contract_address": "0x1111111111111111111111111111111111111111",
+            "chain_id": 1,
+            "chain_name": "Ethereum",
+            "policy_chain_id": 8453,
+            "policy_contract_address": "0x2222222222222222222222222222222222222222",
+        }
+    )
+    assert onchain.slug == "fast-eth"
+    assert onchain.label == "Ethereum (Fast Finality)"
+    assert onchain.policy_chain_id == 8453
+    assert onchain.policy_contract_address == "0x2222222222222222222222222222222222222222"
