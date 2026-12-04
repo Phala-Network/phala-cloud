@@ -79,6 +79,21 @@ describe("getEncryptPubkey", () => {
 		},
 	);
 
+	test("treats chain_id 0 as centralized and skips KMS pubkey lookup", async () => {
+		const fetch = mockFetch();
+		const result = await getEncryptPubkey(client, {
+			app_id: appId,
+			kms_type: "phala",
+			kms_info: {
+				chain_id: 0,
+				slug: "phala",
+				encrypted_env_pubkey: "nested",
+			},
+		});
+		expect(result).toBe("nested");
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
 	test.each([{ chain_id: null, encrypted_env_pubkey: null }, null])(
 		"reports a missing centralized key (%j)",
 		async (kms_info) => {

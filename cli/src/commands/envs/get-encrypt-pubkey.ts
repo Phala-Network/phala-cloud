@@ -102,7 +102,7 @@ export async function getEncryptPubkey(
 		} | null;
 	},
 ): Promise<string> {
-	const isDecentralized = cvm.kms_info?.chain_id != null;
+	const isDecentralized = (cvm.kms_info?.chain_id ?? 0) > 0;
 
 	if (isDecentralized) {
 		const kmsSlug =
