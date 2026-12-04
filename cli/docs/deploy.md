@@ -88,6 +88,10 @@ The following options are deprecated and will be removed in future versions:
 
 `--ssh-pubkey` still injects `DSTACK_AUTHORIZED_KEYS` into the encrypted env. That path only works when the CVM compose includes the platform pre-launch script, and it has no effect on images that do not ship an SSH server.
 
+### Removed options
+
+- `--kms-id <id>` is removed. Passing it fails before any request is sent, on a new deploy and on an update. Use `--kms <slug>` instead; run `phala kms list` to see available KMS contracts.
+
 ## Updating an existing CVM
 
 With `--cvm-id` (or a CVM ID in `phala.toml`), deploy sends the compose file and these flags to the CVM update:

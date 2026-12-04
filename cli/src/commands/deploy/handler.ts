@@ -144,6 +144,7 @@ interface Options {
 	envFile?: string | boolean;
 	interactive?: boolean;
 	kms?: string;
+	kmsId?: string;
 	kmsContract?: string;
 	kmsContractId?: string;
 	keyProviderMode?: "kms" | "local";
@@ -208,6 +209,15 @@ export function validatePreLaunchScriptOptions(
 	if (options.noPreLaunchScript && options.preLaunchScript !== undefined) {
 		throw new Error(
 			"--no-pre-launch-script cannot be used with --pre-launch-script",
+		);
+	}
+}
+
+/** Reject a removed flag with a migration hint instead of ignoring it. */
+export function assertNoRemovedOptions(options: Pick<Options, "kmsId">): void {
+	if (options.kmsId !== undefined) {
+		throw new Error(
+			"--kms-id has been removed. Use --kms <slug> instead; run `phala kms list` to see available KMS contracts.",
 		);
 	}
 }
@@ -2454,6 +2464,7 @@ export async function runDeploy(
 	context: CommandContext,
 ): Promise<number> {
 	try {
+		assertNoRemovedOptions(input);
 		validatePreLaunchScriptOptions(input);
 		if (input.prepareOnly && (input.commit || !context.cvmId)) {
 			throw new Error(

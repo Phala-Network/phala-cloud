@@ -424,6 +424,54 @@ describe("deploy --no-pre-launch-script", () => {
 		);
 	});
 
+	test.each([
+		["create", undefined],
+		["update", "11111111-1111-4111-8111-111111111111"],
+	])(
+		"fails %s with a migration message when --kms-id is passed, before any request",
+		async (_mode, cvmId) => {
+			const fetchSpy = spyOn(globalThis, "fetch");
+			let failure: unknown;
+			const context = {
+				env: {},
+				cvmId,
+				projectConfig: {},
+				stdout: { write: () => true },
+				stderr: { write: () => true },
+				failWithError: (error: unknown) => {
+					failure = error;
+				},
+			} as unknown as CommandContext;
+			try {
+				const exitCode = await runDeploy(
+					{ kmsId: "kms-1" } as Parameters<typeof runDeploy>[0],
+					context,
+				);
+				expect(exitCode).toBe(1);
+				expect((failure as Error).message).toBe(
+					"--kms-id has been removed. Use --kms <slug> instead; run `phala kms list` to see available KMS contracts.",
+				);
+				expect(fetchSpy).not.toHaveBeenCalled();
+			} finally {
+				fetchSpy.mockRestore();
+			}
+		},
+	);
+
+	test("recognizes --kms-id in the parser but keeps it out of help", () => {
+		const option = deployCommandMeta.options?.find((o) => o.name === "kms-id");
+		expect(option?.hidden).toBe(true);
+		const parsed = parseCommandArguments(
+			["--kms-id", "kms-1"],
+			deployCommandMeta.options,
+		);
+		expect(
+			deployCommandSchema.parse(
+				buildCommandSchemaInput(deployCommandMeta, parsed).options,
+			).kmsId,
+		).toBe("kms-1");
+	});
+
 	test("sends an explicit empty pre-launch script on create", () => {
 		const payload = buildProvisionPayload(
 			{ noPreLaunchScript: true },
@@ -817,10 +865,10 @@ describe("buildProvisionPayload", () => {
 			);
 		});
 
-		test("should not define --kms-id on deploy command and schema should accept slugs like fast-eth", () => {
+		test("should hide --kms-id on deploy command and schema should accept slugs like fast-eth", () => {
 			expect(
-				deployCommandMeta.options?.some((opt) => opt.name === "kms-id"),
-			).toBe(false);
+				deployCommandMeta.options?.find((opt) => opt.name === "kms-id")?.hidden,
+			).toBe(true);
 			expect(deployCommandSchema.safeParse({ kms: "fast-eth" }).success).toBe(
 				true,
 			);

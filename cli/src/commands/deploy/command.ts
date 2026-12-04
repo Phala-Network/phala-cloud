@@ -145,6 +145,17 @@ export const deployCommandMeta: CommandMeta = {
 			group: "basic",
 		},
 		{
+			// Removed: kept only so the parser recognizes it and runDeploy can fail
+			// with a migration message instead of "unknown option".
+			name: "kms-id",
+			description: "Removed. Use --kms <slug> instead",
+			type: "string",
+			target: "kmsId",
+			hidden: true,
+			deprecated: true,
+			group: "deprecated",
+		},
+		{
 			name: "kms-contract",
 			description: "KMS contract address",
 			type: "string",
@@ -557,6 +568,7 @@ export const deployCommandSchema = z
 			.min(1)
 			.regex(/^[a-z0-9]+(-[a-z0-9]+)*$/i, "Invalid KMS contract slug")
 			.optional(),
+		kmsId: z.string().optional(),
 		kmsContract: z.string().optional(),
 		kmsContractId: z.string().optional(),
 		keyProviderMode: z.enum(["kms", "local"]).optional(),
