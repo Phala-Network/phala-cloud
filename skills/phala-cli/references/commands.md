@@ -72,7 +72,7 @@ Deploy new CVM or update existing one.
 | `-t, --instance-type <type>` | auto | Instance type (tdx.small, tdx.medium, etc.) |
 | `-r, --region <region>` | auto | Preferred region |
 | `-e, --env <env>` | | Env var KEY=VALUE or file path (repeatable) |
-| `--kms <type>` | phala | KMS type: phala, ethereum/eth, base |
+| `--kms <slug>` | phala | KMS contract slug (e.g., `phala`, `eth`, `fast-eth`, `base`) |
 | `--wait` | false | Wait until a new CVM is running, or until an updated CVM is running again (it stays stopped if it was not running before); fail if the deployment failed |
 | `--ssh-pubkey <path>` | | [Deprecated] Public key sealed into `DSTACK_AUTHORIZED_KEYS`; no local key is read without it, except for `--dev` on a pre-0.6 dev image |
 | `--dev` (alias `--dev-os`) | false | Enable SSH access (without `--image` it picks the newest dstack release). dstack 0.6+: adds a `dev-box` service and **edits your local compose file** (diff on stderr, `compose_file_updated` in `--json`) before deploying; below 0.6: deploys the dev image |
@@ -126,7 +126,8 @@ List deployed CVMs with filtering.
 | `--no-listed` | | Filter unlisted CVMs |
 | `--base-image <name>` | | Filter by base image |
 | `--instance-type <type>` | | Filter by instance type |
-| `--kms-type <type>` | | Filter by KMS type |
+| `--kms <slug>` | | Filter by KMS contract slug (e.g., `phala`, `eth`, `fast-eth`, `base`) |
+| `--kms-type <type>` | | [Deprecated] Filter by KMS type (use `--kms` instead) |
 | `--node <name>` | | Filter by node |
 | `--region <region>` | | Filter by region |
 | `-j, --json` | false | JSON output |

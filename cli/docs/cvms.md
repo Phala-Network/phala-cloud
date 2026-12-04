@@ -28,7 +28,8 @@ List CVMs in your workspace with filtering and pagination.
 | `--listed` / `--no-listed` |         | Filter by listed status                                                             |
 | `--base-image <image>`     |         | Filter by base image                                                                |
 | `--instance-type <type>`   |         | Filter by instance type                                                             |
-| `--kms-type <type>`        |         | Filter by KMS type                                                                  |
+| `--kms <slug>`             |         | Filter by KMS contract slug (e.g., `phala`, `eth`, `fast-eth`, `base`)              |
+| `--kms-type <type>`        |         | [Deprecated] Filter by KMS type (use `--kms` instead)                               |
 | `--node <node>`            |         | Filter by worker node                                                               |
 | `--region <region>`        |         | Filter by region                                                                    |
 | `--json` / `-j`            | false   | JSON output                                                                         |

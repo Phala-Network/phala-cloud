@@ -35,7 +35,7 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 | `-t, --instance-type <type>`      | auto-selected      | Instance type (e.g., tdx.small, tdx.medium)                                                                                                                                                                                                                       |
 | `-r, --region <region>`           | auto-selected      | Preferred region (e.g., us-west, eu-central)                                                                                                                                                                                                                      |
 | `-e, --env <value>`               |                    | Environment variable (KEY=VALUE) or path to .env file. Repeatable                                                                                                                                                                                                 |
-| `--kms <type>`                    | phala              | KMS type: phala, ethereum/eth, or base                                                                                                                                                                                                                            |
+| `--kms <slug>`                    | phala              | KMS contract slug (e.g., `phala`, `eth`, `fast-eth`, `base` — run `phala kms list` to see available contracts)                                                                                                                                                    |
 | `--confirm-close <8090\|22\|all>` |                    | Confirm that the `[port_policy]` table newly blocks port 8090, port 22, or every port. Repeatable. Needed when deploy cannot ask, such as in a script. See [Gateway port policy](#gateway-port-policy)                                                            |
 | `--wait`                          | false              | Wait for the deployment to finish and fail if it failed. New CVM: wait until it is running. Update (`--cvm-id`): wait until the CVM is running again, or stays stopped if it was not running before the update                                                    |
 | `--dev` (alias `--dev-os`)        | false              | Enable SSH access. Without `--image` it picks the newest dstack release; on dstack 0.6+ it adds a `dev-box` service and saves it to your local compose file, below 0.6 (with `--image`) it deploys the dev variant of that release. An update re-adds the dev box |
@@ -83,7 +83,6 @@ The following options are deprecated and will be removed in future versions:
 - `--vcpu <count>` - Use `--instance-type` instead
 - `--memory <size>` - Use `--instance-type` instead
 - `--env-file <path>` - Use `-e <path>` instead
-- `--kms-id <id>` - Use `--custom-app-id` instead
 - `--uuid <uuid>` - Use `--custom-app-id` instead
 - `--ssh-pubkey <path>` - Register the key with `phala ssh-keys add` and manage per-CVM access with `phala ssh-keys grant`. Provision already authorizes all of your account keys by default.
 
@@ -110,7 +109,7 @@ A flag you leave out keeps the CVM's current value. In particular, an update wit
 
 `--listed` / `--no-listed` changes the Trust Center listing through its own request, sent only after the update is accepted (or, for on-chain KMS, after it is confirmed or committed with `--commit`). It is not sent with `--prepare-only`. The listing applies to the whole app, and its endpoint needs an API key or a login session: GitHub Actions OIDC tokens are not accepted for it.
 
-These flags set how a CVM is created and cannot be changed afterwards: `--name`, `--region`, `--node`, `--custom-app-id`, `--nonce`, `--key-provider-mode`, `--ssh-pubkey`, `--fs`, `--skip-gateway`, `--kms`, `--kms-id`, `--kms-contract`, `--kms-contract-id`, `--experimental-key-provider-type`, `--runner`, `--app-compose`, `--launch-token` and `--generate-launch-token`. An update that passes any of them fails before any request is sent.
+These flags set how a CVM is created and cannot be changed afterwards: `--name`, `--region`, `--node`, `--custom-app-id`, `--nonce`, `--key-provider-mode`, `--ssh-pubkey`, `--fs`, `--skip-gateway`, `--kms`, `--kms-contract`, `--kms-contract-id`, `--experimental-key-provider-type`, `--runner`, `--app-compose`, `--launch-token` and `--generate-launch-token`. An update that passes any of them fails before any request is sent.
 
 `--dev` is not in that list: it also applies to an update, because on dstack 0.6+ the dev box is part of the compose a deployment sends. The CLI records how `--dev-os` was satisfied for a CVM (dstack 0.6+ dev box, or a pre-0.6 dev image) in `~/.phala-cloud/state.json`, keyed by the CVM's `vm_uuid` — the one id a create and an update agree on, however you spell the `--cvm-id`. An update without the flag repeats that choice; the record is written only after the API accepts the change, so a failed deploy leaves it untouched. Pass `--dev` to set it explicitly on an update or `--no-dev-os` to drop it, which removes the record once the update is applied.
 
@@ -335,7 +334,15 @@ $ phala deploy --dev --image dstack-0.6.0
 ### Deploy with Ethereum KMS
 
 ```bash
-$ phala deploy --kms ethereum \
+$ phala deploy --kms eth \
+  --private-key 0x1234... \
+  --rpc-url https://eth-mainnet.g.alchemy.com/v2/...
+```
+
+### Deploy with Fast Ethereum KMS
+
+```bash
+$ phala deploy --kms fast-eth \
   --private-key 0x1234... \
   --rpc-url https://eth-mainnet.g.alchemy.com/v2/...
 ```
@@ -411,7 +418,9 @@ Available regions:
 - `eu-central` - Central Europe
 - `ap-southeast` - Southeast Asia
 
-## KMS Types
+## KMS Contracts
+
+Run `phala kms list` to view available KMS contract slugs, or `phala kms info <slug>` to inspect a contract.
 
 ### Phala KMS (Default)
 
@@ -423,10 +432,20 @@ $ phala deploy --kms phala
 
 ### Ethereum KMS
 
-Use Ethereum wallet for key management:
+Use Ethereum wallet for key management (`--kms ethereum` is a deprecated alias for `--kms eth`):
 
 ```bash
-$ phala deploy --kms ethereum \
+$ phala deploy --kms eth \
+  --private-key 0x... \
+  --rpc-url https://eth-mainnet.g.alchemy.com/v2/...
+```
+
+### Fast Ethereum KMS
+
+Use the fast-finality Ethereum KMS contract:
+
+```bash
+$ phala deploy --kms fast-eth \
   --private-key 0x... \
   --rpc-url https://eth-mainnet.g.alchemy.com/v2/...
 ```
