@@ -1,3 +1,18 @@
+## [0.7.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/js-v0.6.8...js-v0.7.0-beta.1) (2026-12-04)
+
+### feat
+
+- **js:** accept expected_compose_hash and read port policy warnings on CVM patch ([4bb1deb](https://github.com/Phala-Network/phala-cloud/commit/4bb1debd6ddd4338ee13da9f10fafb5a289d50c0))
+- **js:** accept KMS contract slug in provisionCvm and type finality fields ([0545590](https://github.com/Phala-Network/phala-cloud/commit/05455904cf7a52ea9fe55d5cf6c4ffb6344002ca))
+- **js:** let patchCvm set and reset requirements.gpu_policy ([9f58a7b](https://github.com/Phala-Network/phala-cloud/commit/9f58a7bf0a62c591ba85484542e579b7dfd27c8c))
+
+### fix
+
+- **js:** expose the prepared compose hash on patchCvm ([64cefca](https://github.com/Phala-Network/phala-cloud/commit/64cefca1e588e3b7c363486f6fe0ffbd98e8aaa8))
+- **js:** preserve kms_info.slug on v20260121 CVM schemas ([abbd424](https://github.com/Phala-Network/phala-cloud/commit/abbd424f1a58faa50d95d60c1da9146a02bdc245))
+- **js:** preserve string manifest_version in remaining response schemas ([35efc25](https://github.com/Phala-Network/phala-cloud/commit/35efc250dc7894e4387d7b87442e9cdec4701b09))
+- **js:** preserve string manifest_version in VM info schema ([73b2ae0](https://github.com/Phala-Network/phala-cloud/commit/73b2ae0191393b7efe85064ea26432d6d3f5bb9a))
+- **sdk,cli:** align KmsContract and OnChainKmsContract fields across SDKs ([28b1d00](https://github.com/Phala-Network/phala-cloud/commit/28b1d00f8ecb23c9874aa80d2f0ea5cc9a1503b2))
 ## [0.6.8](https://github.com/Phala-Network/phala-cloud/compare/js-v0.6.7...js-v0.6.8) (2026-11-26)
 
 ### fix
