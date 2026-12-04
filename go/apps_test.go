@@ -25,6 +25,8 @@ func TestGetAppAttestationDecodesTypedResponse(t *testing.T) {
 			"kms_info":{
 				"contract_address":"",
 				"chain_id":null,
+				"policy_chain_id":8453,
+				"policy_contract_address":"0x1234567890abcdef1234567890abcdef12345678",
 				"version":"v0.5.8",
 				"url":"https://kms.example.com",
 				"gateway_app_id":null,
@@ -63,6 +65,13 @@ func TestGetAppAttestationDecodesTypedResponse(t *testing.T) {
 	}
 	if result.AppID != "app-123" {
 		t.Errorf("AppID = %q, want app-123", result.AppID)
+	}
+	if info := result.KMSInfo; info.ChainID != nil || info.ContractAddress != "" {
+		t.Errorf("Cloud attestation KMS identity = (%v, %q), want (nil, empty)", info.ChainID, info.ContractAddress)
+	}
+	if info := result.KMSInfo; info.PolicyChainID == nil || *info.PolicyChainID != 8453 ||
+		info.PolicyContractAddress == nil || *info.PolicyContractAddress != "0x1234567890abcdef1234567890abcdef12345678" {
+		t.Errorf("KMS policy fields missing or incorrect: %+v", info)
 	}
 	if len(result.Instances) != 1 {
 		t.Fatalf("instances len = %d, want 1", len(result.Instances))

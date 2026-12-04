@@ -110,18 +110,21 @@ type GetKMSListResponse = Paginated[KMSInfo]
 // KMSContract represents a KMS contract: a group of equivalent KMS node
 // replicas sharing one root key. ContractAddress is an on-chain address for
 // ETHEREUM/BASE, or the sentinel "phala" for the off-chain PHALA KMS (where
-// ChainID is 0). K256Pubkey / CAPubkey are the verification anchors.
+// ChainID is 0). K256Pubkey / CAPubkey are the verification anchors. The
+// policy fields identify the on-chain boot policy, if any, not app identity.
 //
 // Available from API version 2026-06-23.
 type KMSContract struct {
-	ID              string  `json:"id"`
-	Slug            *string `json:"slug,omitempty"`
-	Label           *string `json:"label,omitempty"`
-	ContractAddress string  `json:"contract_address"`
-	ChainID         int     `json:"chain_id"`
-	K256Pubkey      *string `json:"k256_pubkey,omitempty"`
-	CAPubkey        *string `json:"ca_pubkey,omitempty"`
-	NodeCount       int     `json:"node_count"`
+	ID                    string  `json:"id"`
+	Slug                  *string `json:"slug,omitempty"`
+	Label                 *string `json:"label,omitempty"`
+	ContractAddress       string  `json:"contract_address"`
+	ChainID               int     `json:"chain_id"`
+	PolicyChainID         *int    `json:"policy_chain_id,omitempty"`
+	PolicyContractAddress *string `json:"policy_contract_address,omitempty"`
+	K256Pubkey            *string `json:"k256_pubkey,omitempty"`
+	CAPubkey              *string `json:"ca_pubkey,omitempty"`
+	NodeCount             int     `json:"node_count"`
 }
 
 // ListKMSContractsResponse is the paginated list of KMS contracts.

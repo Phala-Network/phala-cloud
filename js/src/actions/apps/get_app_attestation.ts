@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { KmsPolicyReferenceSchema } from "../../types/kms_contract";
 import { CertificateSchema, TcbInfoSchema } from "../cvms/get_cvm_attestation";
 import { defineAction } from "../../utils/define-action";
 
 const KmsInfoSchema = z.object({
   contract_address: z.string(),
   chain_id: z.number().nullable(),
+  ...KmsPolicyReferenceSchema.shape,
   version: z.string(),
   url: z.string(),
   gateway_app_id: z.string().nullable(),

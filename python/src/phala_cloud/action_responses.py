@@ -362,6 +362,8 @@ RefreshInstanceIdsResponse = RefreshInstanceIdsResponseV20260522
 class AppAttestationKmsInfo(CloudModel):
     contract_address: str
     chain_id: int | None = None
+    policy_chain_id: int | None = None
+    policy_contract_address: str | None = None
     version: str
     url: str
     gateway_app_id: str | None = None

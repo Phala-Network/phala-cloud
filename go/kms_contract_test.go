@@ -19,7 +19,7 @@ func TestListKMSContracts(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{
 			"items": [
-				{"id":"kc_abc","slug":"phala","label":"Phala KMS","contract_address":"phala","chain_id":0,"k256_pubkey":"0x0334c7","ca_pubkey":"0xca00","node_count":16}
+				{"id":"kc_abc","slug":"phala","label":"Phala KMS","contract_address":"phala","chain_id":0,"policy_chain_id":8453,"policy_contract_address":"0x1234567890abcdef1234567890abcdef12345678","k256_pubkey":"0x0334c7","ca_pubkey":"0xca00","node_count":16}
 			],
 			"total": 1, "page": 1, "page_size": 20, "pages": 1
 		}`)
@@ -43,6 +43,15 @@ func TestListKMSContracts(t *testing.T) {
 	}
 	if c.K256Pubkey == nil || *c.K256Pubkey != "0x0334c7" {
 		t.Errorf("k256_pubkey = %v, want 0x0334c7", c.K256Pubkey)
+	}
+	if c.ChainID != 0 || c.ContractAddress != "phala" {
+		t.Errorf("identity = (%d, %q), want (0, phala)", c.ChainID, c.ContractAddress)
+	}
+	if c.PolicyChainID == nil || *c.PolicyChainID != 8453 {
+		t.Errorf("policy_chain_id = %v, want 8453", c.PolicyChainID)
+	}
+	if c.PolicyContractAddress == nil || *c.PolicyContractAddress != "0x1234567890abcdef1234567890abcdef12345678" {
+		t.Errorf("policy_contract_address = %v, want full policy address", c.PolicyContractAddress)
 	}
 	if c.NodeCount != 16 {
 		t.Errorf("node_count = %d, want 16", c.NodeCount)
