@@ -1,3 +1,5 @@
+## [0.7.0](https://github.com/Phala-Network/phala-cloud/compare/js-v0.7.0-beta.1...js-v0.7.0) (2026-12-07)
+
 ## [0.7.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/js-v0.6.8...js-v0.7.0-beta.1) (2026-12-04)
 
 ### feat
