@@ -1,3 +1,17 @@
+## [0.5.0](https://github.com/Phala-Network/phala-cloud/compare/python-v0.4.6...python-v0.5.0) (2026-12-07)
+
+### feat
+
+* **python,go:** add kms slug to CvmCreationRequest and finality/slug fields to KMS models ([47ba463](https://github.com/Phala-Network/phala-cloud/commit/47ba4635d52fd9e23040155ca4b6b479aa29e43e))
+* **python:** accept expected_compose_hash and return port policy warnings on CVM patch ([b27d726](https://github.com/Phala-Network/phala-cloud/commit/b27d72666ed0043d50d5e9d21582f6e2377f5058))
+* **python:** let patch_cvm set and reset requirements.gpu_policy ([b337fc8](https://github.com/Phala-Network/phala-cloud/commit/b337fc831decb60a24da28c43c753a2c5a05b0ed))
+
+### fix
+
+* **python,go:** add slug field to CvmKmsInfo models ([da975a2](https://github.com/Phala-Network/phala-cloud/commit/da975a2de80de5e3333d7432260d20dcb3aed983))
+* **python:** accept int or str manifest_version in CVM models ([3c14a6f](https://github.com/Phala-Network/phala-cloud/commit/3c14a6fdd52a373bdfd948c8e6e99f5cd0fadbfb))
+* **python:** widen KmsType to str for parity with JS openEnum ([7260bed](https://github.com/Phala-Network/phala-cloud/commit/7260bedf07c54b08a53730689f6cd3badfe5e1c7))
+* **sdk,cli:** align KmsContract and OnChainKmsContract fields across SDKs ([28b1d00](https://github.com/Phala-Network/phala-cloud/commit/28b1d00f8ecb23c9874aa80d2f0ea5cc9a1503b2))
 ## [0.4.6](https://github.com/Phala-Network/phala-cloud/compare/python-v0.4.5...python-v0.4.6) (2026-11-26)
 
 ### docs
