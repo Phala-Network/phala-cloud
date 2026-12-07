@@ -1,3 +1,5 @@
+## [1.3.0](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.0-beta.2...cli-v1.3.0) (2026-12-07)
+
 ## [1.3.0-beta.2](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.0-beta.1...cli-v1.3.0-beta.2) (2026-12-04)
 
 ### docs
