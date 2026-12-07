@@ -48,7 +48,9 @@ async function runDomainsVerifyCommand(
 			: "";
 		write(`Routing: ${routing}${checked}\n\n`);
 		write(renderRecordChecks(result.records));
-		if (!result.dns_verified_at) {
+		if (result.dns_setup_step === "cname") {
+			write("\nThe TXT record is in place. Add the CNAME next.\n");
+		} else if (!result.dns_verified_at) {
 			write(
 				"\nDNS changes can take a while to spread. Run this command again once the records are published.\n",
 			);

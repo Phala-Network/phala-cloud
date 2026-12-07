@@ -87,6 +87,8 @@ function binding(overrides: Record<string, unknown> = {}) {
 		port: 443,
 		dns_verified_at: null,
 		dns_error: null,
+		dns_setup_step: "txt",
+		dns_checked_at: null,
 		routing_status: null,
 		routing_checked_at: null,
 		dns_zone: null,
@@ -249,8 +251,9 @@ describe("domains inspect", () => {
 		expect(get).toHaveBeenCalledWith("/domains", {
 			params: { domain: "app.example.com", page_size: 100 },
 		});
-		expect(out.stdout).toContain("DNS (last check): error (CNAME not found)");
-		expect(out.stdout).toContain("Routing (last check):");
+		expect(out.stdout).toContain("error (CNAME not found)");
+		expect(out.stdout).toMatch(/DNS:\s+error/);
+		expect(out.stdout).toMatch(/Routing:\s+-/);
 		expect(out.stdout).toContain("Last checked: never");
 		expect(out.stdout).toContain("gateway.dstack.example.net");
 		expect(out.stdout).toContain("TXT required:    yes");
@@ -382,7 +385,7 @@ describe("domains add", () => {
 		expect(verifyAt).toBeGreaterThan(txtAt);
 		expect(cnameAt).toBeGreaterThan(verifyAt);
 		expect(out.stdout).toContain("Publish the TXT record first");
-		expect(out.stdout).toContain("keep the failed lookup");
+		expect(out.stdout).toContain("negative-cache time");
 		expect(out.stdout).toContain("node usw5 is slow");
 	});
 
@@ -514,6 +517,23 @@ describe("domains verify", () => {
 		);
 		expect(code).toBe(0);
 		expect(out.stdout).toContain("Routing: ok (checked 2026-11-02T00:05:00Z)");
+	});
+
+	test("when TXT is in place, says the CNAME can be added now", async () => {
+		get.mockResolvedValue(page([binding()]));
+		post.mockResolvedValue({
+			...verified,
+			dns_verified_at: null,
+			dns_setup_step: "cname",
+			dns_error: "The CNAME record for app.example.com does not point to gateway.dstack.example.net yet",
+		});
+		const { context, out } = makeContext();
+		const code = await domainsVerifyCommand.run(
+			domainsVerifyCommandSchema.parse({ domain: "app.example.com" }),
+			context,
+		);
+		expect(code).toBe(0);
+		expect(out.stdout).toContain("The TXT record is in place. Add the CNAME next.");
 	});
 
 	test("no binding: fails without calling verify", async () => {

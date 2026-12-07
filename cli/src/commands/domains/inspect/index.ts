@@ -46,15 +46,18 @@ async function loadGuide(
 
 function render(binding: Binding, write: (text: string) => void): void {
 	const { domain, guide, guide_error } = binding;
-	write(`Domain:   ${domain.domain}\n`);
-	write(`App:      ${describeApp(domain)}\n`);
-	write(`Port:     ${domain.port}\n`);
-	write(
-		`DNS (last check): ${dnsStatus(domain)}${domain.dns_error ? ` (${domain.dns_error})` : ""}\n`,
+	const field = (label: string, value: string) =>
+		write(`${label.padEnd(14)}${value}\n`);
+	field("Domain:", domain.domain);
+	field("App:", describeApp(domain));
+	field("Port:", String(domain.port));
+	field(
+		"DNS:",
+		`${dnsStatus(domain)}${domain.dns_error ? ` (${domain.dns_error})` : ""}`,
 	);
-	write(`Routing (last check): ${domain.routing_status ?? "-"}\n`);
-	write(`Last checked: ${domain.routing_checked_at ?? "never"}\n`);
-	write(`Created:  ${domain.created_at}\n`);
+	field("Routing:", domain.routing_status ?? "-");
+	field("Last checked:", domain.dns_checked_at ?? "never");
+	field("Created:", domain.created_at);
 
 	write("\nRecords to publish:\n");
 	if (domain.expected_records.length === 0) {

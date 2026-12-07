@@ -42,7 +42,7 @@ async function runDomainsAddCommand(
 			write("\nPublish the TXT record first:\n");
 			write(renderExpectedRecords(txt));
 			write(
-				"\nIf this domain gets traffic before that TXT record exists, some networks keep the failed lookup. HTTPS can fail for a while after that.\n",
+				"\nAdd the TXT record before the CNAME. If this domain gets traffic first, some networks cache the failed lookup. That cache lasts up to the zone's negative-cache time, often 30 to 60 minutes. HTTPS can fail until the cache expires.\n",
 			);
 			write("\nNext:\n");
 			write("  1. Publish the TXT record.\n");
