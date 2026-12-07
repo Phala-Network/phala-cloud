@@ -1,3 +1,18 @@
+## [0.8.0](https://github.com/Phala-Network/phala-cloud/compare/go/v0.7.0...go/v0.8.0) (2026-12-07)
+
+### feat
+
+* **go:** accept ExpectedComposeHash and return port policy warnings on CVM patch ([3d887b4](https://github.com/Phala-Network/phala-cloud/commit/3d887b4e07d9816e0a5eeee275ee51aab15a3a3e))
+* **go:** let PatchCVM set and reset requirements.gpu_policy ([239c629](https://github.com/Phala-Network/phala-cloud/commit/239c629d41ca3d9ffcc39fe2d6263b439f2e0112))
+* **python,go:** add kms slug to CvmCreationRequest and finality/slug fields to KMS models ([47ba463](https://github.com/Phala-Network/phala-cloud/commit/47ba4635d52fd9e23040155ca4b6b479aa29e43e))
+
+### fix
+
+* **go:** accept numeric or string manifest_version in app structs ([405d41c](https://github.com/Phala-Network/phala-cloud/commit/405d41c5b41c078a29a796604491371887b49dbb))
+* **go:** accept numeric or string manifest_version in CVM detail ([f236c54](https://github.com/Phala-Network/phala-cloud/commit/f236c54d7a748196a6c57d7260cc038966c69959))
+* **go:** keep ManifestVersion field name on ReplicaVM structs ([6c24742](https://github.com/Phala-Network/phala-cloud/commit/6c247429118a45050339df548bfc2fce61d32f05))
+* **python,go:** add slug field to CvmKmsInfo models ([da975a2](https://github.com/Phala-Network/phala-cloud/commit/da975a2de80de5e3333d7432260d20dcb3aed983))
+* **sdk,cli:** align KmsContract and OnChainKmsContract fields across SDKs ([28b1d00](https://github.com/Phala-Network/phala-cloud/commit/28b1d00f8ecb23c9874aa80d2f0ea5cc9a1503b2))
 ## [0.7.0](https://github.com/Phala-Network/phala-cloud/compare/go/v0.7.0-rc.2...go/v0.7.0) (2026-11-26)
 
 ### fix
