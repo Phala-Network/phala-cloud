@@ -1,3 +1,5 @@
+import { realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import prompts from "prompts";
 import { execa } from "execa";
 import semver from "semver";
@@ -159,7 +161,7 @@ function getSelfUpdateHints(
 	const fnmDir = env.FNM_DIR;
 	if (packageManager === "npm" && isNonEmptyString(fnmDir)) {
 		hints.push(
-			`Detected fnm (FNM_DIR=${fnmDir}). Ensure your shell has fnm env loaded (e.g. eval \"$(fnm env)\") so the correct node/npm are on PATH.`,
+			`Detected fnm (FNM_DIR=${fnmDir}). Ensure your shell has fnm env loaded (e.g. eval "$(fnm env)") so the correct node/npm are on PATH.`,
 		);
 	}
 
@@ -177,6 +179,37 @@ function resolveChannel(
 	const configChannel = getStateValue("updateCheckChannel");
 	if (isNonEmptyString(configChannel)) return configChannel;
 	return getCurrentChannel(currentVersion) ?? "latest";
+}
+
+async function findNpmTargetMismatch(
+	entryPath: string,
+	packageName: string,
+): Promise<string | undefined> {
+	const entry = await realpath(entryPath).catch(() => undefined);
+	if (!entry) return undefined;
+
+	// The CLI entry lives one directory below its package.json (dist/index.js).
+	const packageDir = dirname(dirname(entry));
+	const modulesDir = resolve(
+		packageDir,
+		...packageName.split("/").map(() => ".."),
+	);
+	if (
+		basename(modulesDir) !== "node_modules" ||
+		join(modulesDir, packageName) !== packageDir
+	) {
+		return undefined;
+	}
+
+	const result = await execa("npm", ["root", "-g"], { timeout: 10_000 }).catch(
+		() => undefined,
+	);
+	const npmRoot = result?.stdout.trim();
+	if (!npmRoot || !isAbsolute(npmRoot)) return undefined;
+
+	const target = join(npmRoot, packageName);
+	const realTarget = await realpath(target).catch(() => target);
+	return realTarget === packageDir ? undefined : target;
 }
 
 async function runSelfUpdate(
@@ -306,6 +339,26 @@ async function runSelfUpdate(
 		return 1;
 	}
 
+	const scriptPath = process.argv[1];
+	if (!scriptPath) {
+		context.fail(
+			"Could not find the running Phala CLI. Update it with the package manager you used to install it.",
+		);
+		return 1;
+	}
+	// Keep the original path so verification follows any symlink the installer replaces.
+	const entryPath = resolve(scriptPath);
+	if (packageManager === "npm") {
+		const npmTarget = await findNpmTargetMismatch(entryPath, packageName);
+		if (npmTarget) {
+			context.fail(
+				`This npm would update a different Phala CLI installation.\nRunning CLI: ${entryPath}\nnpm would install to: ${npmTarget}\nUse the npm for this Phala CLI installation and try again.`,
+				input.json ? { entryPath, npmTarget } : undefined,
+			);
+			return 1;
+		}
+	}
+
 	// If already up to date, ask if user still wants to reinstall
 	const promptMessage = isUpToDate
 		? `Already up to date. Reinstall anyway with "${commandString}"?`
@@ -336,13 +389,52 @@ async function runSelfUpdate(
 	}
 
 	try {
-		await execa(command, args, { stdio: "inherit" });
+		await execa(command, args, {
+			stdin: "inherit",
+			stdout: input.json ? context.stderr : "inherit",
+			stderr: "inherit",
+		});
+		const probe = await execa(process.execPath, [entryPath, "--version"], {
+			timeout: 10_000,
+		}).catch(() => undefined);
+		const installedVersion = probe ? semver.valid(probe.stdout.trim()) : null;
+		// A dist-tag may have moved during installation. Accept a newer version
+		// only if it also moved beyond the version we started with.
+		const verified =
+			installedVersion &&
+			(latestVersion
+				? semver.eq(installedVersion, latestVersion) ||
+					(semver.gt(installedVersion, latestVersion) &&
+						currentValid &&
+						semver.gt(installedVersion, currentValid))
+				: currentValid && !semver.eq(installedVersion, currentValid));
+		if (!verified) {
+			const actual = installedVersion
+				? `It reports v${installedVersion}.`
+				: "It did not report a valid version.";
+			const expected = latestVersion
+				? `Expected v${latestVersion}.`
+				: `Expected a version different from v${currentVersion}.`;
+			context.fail(
+				`The install command finished, but Phala could not verify the update.\nRunning CLI: ${entryPath}\n${actual} ${expected}`,
+				input.json
+					? {
+							entryPath,
+							installedVersion,
+							expectedVersion: latestVersion,
+							currentVersion,
+						}
+					: undefined,
+			);
+			return 1;
+		}
 		if (input.json) {
 			context.success({
 				command: commandString,
 				ran: true,
 				currentVersion,
 				latestVersion,
+				installedVersion,
 				isUpToDate,
 				releaseUrl,
 				changelogUrl,
