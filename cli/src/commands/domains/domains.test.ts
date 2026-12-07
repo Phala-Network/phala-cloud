@@ -249,7 +249,9 @@ describe("domains inspect", () => {
 		expect(get).toHaveBeenCalledWith("/domains", {
 			params: { domain: "app.example.com", page_size: 100 },
 		});
-		expect(out.stdout).toContain("error (CNAME not found)");
+		expect(out.stdout).toContain("DNS (last check): error (CNAME not found)");
+		expect(out.stdout).toContain("Routing (last check):");
+		expect(out.stdout).toContain("Last checked: never");
 		expect(out.stdout).toContain("gateway.dstack.example.net");
 		expect(out.stdout).toContain("TXT required:    yes");
 
@@ -348,9 +350,15 @@ describe("domains check", () => {
 });
 
 describe("domains add", () => {
-	test("creates the binding and prints the records to publish", async () => {
+	const txtRecord = {
+		record_type: "txt",
+		query_name: "_dstack-app-address.app.example.com",
+		expected_value: `${APP_A}:443`,
+	};
+
+	test("creates the binding and prints TXT first, then verify, then CNAME", async () => {
 		post.mockResolvedValue({
-			...binding(),
+			...binding({ expected_records: [txtRecord, record] }),
 			sync: { nodes: [], warnings: ["node usw5 is slow"] },
 		});
 		const { context, out } = makeContext();
@@ -367,9 +375,35 @@ describe("domains add", () => {
 			domain: "app.example.com",
 			port: 8443,
 		});
-		expect(out.stdout).toContain("gateway.dstack.example.net");
+		const txtAt = out.stdout.indexOf("_dstack-app-address.app.example.com");
+		const verifyAt = out.stdout.indexOf("phala domains verify app.example.com");
+		const cnameAt = out.stdout.indexOf("gateway.dstack.example.net");
+		expect(txtAt).toBeGreaterThanOrEqual(0);
+		expect(verifyAt).toBeGreaterThan(txtAt);
+		expect(cnameAt).toBeGreaterThan(verifyAt);
+		expect(out.stdout).toContain("Publish the TXT record first");
+		expect(out.stdout).toContain("keep the failed lookup");
 		expect(out.stdout).toContain("node usw5 is slow");
-		expect(out.stdout).toContain("phala domains verify app.example.com");
+	});
+
+	test("without a TXT record, prints every record then verify", async () => {
+		post.mockResolvedValue({
+			...binding(),
+			sync: { nodes: [], warnings: [] },
+		});
+		const { context, out } = makeContext();
+		const code = await domainsAddCommand.run(
+			domainsAddCommandSchema.parse({
+				domain: "app.example.com",
+				appId: APP_A,
+			}),
+			context,
+		);
+		expect(code).toBe(0);
+		expect(out.stdout).toContain("Publish these DNS records");
+		expect(out.stdout).toContain(
+			"Once the records are live, run: phala domains verify app.example.com",
+		);
 	});
 
 	test("a 409 shows the server's message", async () => {
@@ -463,6 +497,23 @@ describe("domains verify", () => {
 			{},
 		);
 		expect(out.stdout).toContain("app.example.com is verified.");
+		expect(out.stdout).toContain("Routing: not checked");
+	});
+
+	test("prints routing status from the last check", async () => {
+		get.mockResolvedValue(page([binding()]));
+		post.mockResolvedValue({
+			...verified,
+			routing_status: "ok",
+			routing_checked_at: "2026-11-02T00:05:00Z",
+		});
+		const { context, out } = makeContext();
+		const code = await domainsVerifyCommand.run(
+			domainsVerifyCommandSchema.parse({ domain: "app.example.com" }),
+			context,
+		);
+		expect(code).toBe(0);
+		expect(out.stdout).toContain("Routing: ok (checked 2026-11-02T00:05:00Z)");
 	});
 
 	test("no binding: fails without calling verify", async () => {

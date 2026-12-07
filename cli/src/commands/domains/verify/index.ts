@@ -42,6 +42,11 @@ async function runDomainsVerifyCommand(
 				? `${result.domain} is verified.\n\n`
 				: `${result.domain} is not verified yet.${result.dns_error ? ` ${result.dns_error}` : ""}\n\n`,
 		);
+		const routing = result.routing_status ?? "not checked";
+		const checked = result.routing_checked_at
+			? ` (checked ${result.routing_checked_at})`
+			: "";
+		write(`Routing: ${routing}${checked}\n\n`);
 		write(renderRecordChecks(result.records));
 		if (!result.dns_verified_at) {
 			write(

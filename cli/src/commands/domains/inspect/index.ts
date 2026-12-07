@@ -50,9 +50,10 @@ function render(binding: Binding, write: (text: string) => void): void {
 	write(`App:      ${describeApp(domain)}\n`);
 	write(`Port:     ${domain.port}\n`);
 	write(
-		`DNS:      ${dnsStatus(domain)}${domain.dns_error ? ` (${domain.dns_error})` : ""}\n`,
+		`DNS (last check): ${dnsStatus(domain)}${domain.dns_error ? ` (${domain.dns_error})` : ""}\n`,
 	);
-	write(`Routing:  ${domain.routing_status ?? "-"}\n`);
+	write(`Routing (last check): ${domain.routing_status ?? "-"}\n`);
+	write(`Last checked: ${domain.routing_checked_at ?? "never"}\n`);
 	write(`Created:  ${domain.created_at}\n`);
 
 	write("\nRecords to publish:\n");
