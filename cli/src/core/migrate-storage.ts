@@ -127,6 +127,13 @@ function defaultFetchCurrentUser(): FetchCurrentUser {
 	};
 }
 
+export function shouldSkipStorageMigration(argv: readonly string[]): boolean {
+	return (
+		argv.includes("encrypt") &&
+		argv.some((arg) => arg === "--pubkey" || arg.startsWith("--pubkey="))
+	);
+}
+
 export async function migrateStorage(options: {
 	readonly env: NodeJS.ProcessEnv;
 	readonly stderr: NodeJS.WriteStream;
