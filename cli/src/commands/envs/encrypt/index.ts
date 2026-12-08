@@ -3,7 +3,10 @@ import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
 import { getClient } from "@/src/lib/client";
 import { resolveEnvInputs } from "../resolve-envs";
-import { getEncryptPubkey } from "../get-encrypt-pubkey";
+import {
+	getEncryptPubkey,
+	verifyAndExtractEnvEncryptPubkey,
+} from "../get-encrypt-pubkey";
 import {
 	envsEncryptCommandMeta,
 	envsEncryptCommandSchema,
@@ -14,13 +17,6 @@ async function runEnvsEncryptCommand(
 	input: EnvsEncryptCommandInput,
 	context: CommandContext,
 ): Promise<number> {
-	if (!context.cvmId) {
-		context.fail(
-			"No CVM ID provided. Pass a CVM identifier or set it in phala.toml.",
-		);
-		return 1;
-	}
-
 	try {
 		const envs = resolveEnvInputs(input.env);
 
@@ -29,19 +25,42 @@ async function runEnvsEncryptCommand(
 			return 1;
 		}
 
-		const client = await getClient(context);
-		const result = await safeGetCvmInfo(client, context.cvmId);
+		let pubkey: string;
+		if (input.pubkey) {
+			// Offline mode: no login, no network, no CVM lookup. For on-chain KMS
+			// the caller also supplies the signature, app ID and KMS key, and the
+			// key is verified before anything is encrypted (schema enforces the
+			// three flags as an all-or-nothing set).
+			pubkey =
+				input.signature || input.appId || input.kmsPubkey
+					? verifyAndExtractEnvEncryptPubkey(
+							{ public_key: input.pubkey, signature: input.signature ?? "" },
+							input.appId ?? "",
+							input.kmsPubkey,
+						)
+					: input.pubkey;
+		} else {
+			if (!context.cvmId) {
+				context.fail(
+					"No CVM ID provided. Pass a CVM identifier, set it in phala.toml, or encrypt offline with --pubkey.",
+				);
+				return 1;
+			}
 
-		if (!result.success) {
-			context.failWithError(result.error.cause ?? result.error, {
-				operation: "Encrypt envs",
-				debug: Boolean((input as { debug?: boolean }).debug),
-			});
-			return 1;
+			const client = await getClient(context);
+			const result = await safeGetCvmInfo(client, context.cvmId);
+
+			if (!result.success) {
+				context.failWithError(result.error.cause ?? result.error, {
+					operation: "Encrypt envs",
+					debug: Boolean((input as { debug?: boolean }).debug),
+				});
+				return 1;
+			}
+
+			pubkey = await getEncryptPubkey(client, result.data);
 		}
 
-		const cvm = result.data;
-		const pubkey = await getEncryptPubkey(client, cvm);
 		const encrypted = await encryptEnvVars(envs, pubkey);
 
 		// Output raw hex only — no colors, no formatting, suitable for piping
