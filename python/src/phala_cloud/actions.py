@@ -152,8 +152,12 @@ __all__ = [
     "safe_get_managed_init_scripts",
     "set_app_launch_token",
     "safe_set_app_launch_token",
-    "clear_app_launch_token",
-    "safe_clear_app_launch_token",
+    "get_app_launch_token_status",
+    "safe_get_app_launch_token_status",
+    "stage_app_launch_token",
+    "safe_stage_app_launch_token",
+    "cancel_app_launch_token_change",
+    "safe_cancel_app_launch_token_change",
     "refresh_cvm_instance_id",
     "safe_refresh_cvm_instance_id",
     "refresh_cvm_instance_ids",
@@ -945,12 +949,28 @@ def safe_set_app_launch_token(client: Any, *args: Any, **kwargs: Any) -> Any:
     return client.safe_set_app_launch_token(*args, **kwargs)
 
 
-def clear_app_launch_token(client: Any, *args: Any, **kwargs: Any) -> Any:
-    return client.clear_app_launch_token(*args, **kwargs)
+def get_app_launch_token_status(client: Any, *args: Any, **kwargs: Any) -> Any:
+    return client.get_app_launch_token_status(*args, **kwargs)
 
 
-def safe_clear_app_launch_token(client: Any, *args: Any, **kwargs: Any) -> Any:
-    return client.safe_clear_app_launch_token(*args, **kwargs)
+def safe_get_app_launch_token_status(client: Any, *args: Any, **kwargs: Any) -> Any:
+    return client.safe_get_app_launch_token_status(*args, **kwargs)
+
+
+def stage_app_launch_token(client: Any, *args: Any, **kwargs: Any) -> Any:
+    return client.stage_app_launch_token(*args, **kwargs)
+
+
+def safe_stage_app_launch_token(client: Any, *args: Any, **kwargs: Any) -> Any:
+    return client.safe_stage_app_launch_token(*args, **kwargs)
+
+
+def cancel_app_launch_token_change(client: Any, *args: Any, **kwargs: Any) -> Any:
+    return client.cancel_app_launch_token_change(*args, **kwargs)
+
+
+def safe_cancel_app_launch_token_change(client: Any, *args: Any, **kwargs: Any) -> Any:
+    return client.safe_cancel_app_launch_token_change(*args, **kwargs)
 
 
 def refresh_cvm_instance_id(client: Any, *args: Any, **kwargs: Any) -> Any:

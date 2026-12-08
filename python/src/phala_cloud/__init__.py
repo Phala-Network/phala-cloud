@@ -1,6 +1,8 @@
 from . import error_codes
 from .action_responses import (
+    AppLaunchTokenCvmStatus,
     AppLaunchTokenResponse,
+    AppLaunchTokenStatusResponse,
     CvmAnnotationsResponse,
     CvmInfoResponseV20261111,
     CvmInitScript,
@@ -8,6 +10,8 @@ from .action_responses import (
     CvmUserConfigResponse,
     ManagedInitScript,
     ManagedInitScriptsResponse,
+    StageAppLaunchTokenResponse,
+    StagedAppLaunchTokenCvm,
 )
 from .actions import *  # noqa: F403
 from .actions import (
@@ -61,6 +65,7 @@ from .full_client import (
     PhalaCloud,
     ReplicateCvmRequest,
     SetAppLaunchTokenRequest,
+    StageAppLaunchTokenRequest,
     UpdateCvmAnnotationsRequest,
     UpdateCvmSshKeysRequest,
     create_async_client,
@@ -147,7 +152,12 @@ __all__ = [
     "CvmSshKey",
     "CvmSshKeysResponse",
     "UpdateCvmSshKeysRequest",
+    "AppLaunchTokenCvmStatus",
     "AppLaunchTokenResponse",
+    "AppLaunchTokenStatusResponse",
+    "StageAppLaunchTokenRequest",
+    "StageAppLaunchTokenResponse",
+    "StagedAppLaunchTokenCvm",
     "CvmAnnotationsResponse",
     "CvmInitScript",
     "CvmInitScriptsResponse",

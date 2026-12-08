@@ -115,13 +115,80 @@ def test_set_app_launch_token_sends_a_caller_token() -> None:
     ]
 
 
+_STATUS = {
+    "state": "changing",
+    "change_target": "token",
+    "target_hash": "cd" * 32,
+    "cvm_total": 1,
+    "cvm_applied": 0,
+    "cvms": [
+        {
+            "vm_uuid": "u1",
+            "name": "web",
+            "requires_token": False,
+            "at_target": False,
+            "has_staged_change": True,
+            "launch_token_hash": None,
+            "staged_launch_token_hash": "cd" * 32,
+        }
+    ],
+}
+
+
 @pytest.mark.parametrize("use_async", [False, True])
 @pytest.mark.asyncio
-async def test_clear_app_launch_token(use_async: bool) -> None:
-    recorder = _Recorder(lambda _: httpx.Response(204))
-    result = await _run(use_async, recorder, "clear_app_launch_token", {"app_id": "abc123"})
+async def test_get_app_launch_token_status(use_async: bool) -> None:
+    recorder = _Recorder(lambda _: httpx.Response(200, json=_STATUS))
+    result = await _run(use_async, recorder, "get_app_launch_token_status", {"app_id": "abc123"})
 
-    assert recorder.calls[0] == ("DELETE", "/api/v1/apps/abc123/launch-token", None)
+    assert recorder.calls[0] == ("GET", "/api/v1/apps/abc123/launch-token", None)
+    assert isinstance(result, phala_cloud.AppLaunchTokenStatusResponse)
+    assert result.state == "changing"
+    assert result.cvms[0].has_staged_change is True
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.asyncio
+async def test_stage_app_launch_token_keeps_the_diff(use_async: bool) -> None:
+    payload = {
+        "target_hash": "cd" * 32,
+        "dry_run": True,
+        "cvms": [
+            {
+                "vm_uuid": "u1",
+                "name": "web",
+                "status": "preview",
+                "current_compose_hash": "aa",
+                "preview_compose_hash": "bb",
+                "needs_onchain_registration": False,
+                "diff": "--- a\n+++ b\n",
+            }
+        ],
+    }
+    recorder = _Recorder(lambda _: httpx.Response(200, json=payload))
+    result = await _run(
+        use_async,
+        recorder,
+        "stage_app_launch_token",
+        {"app_id": "abc123", "target": "newest", "dry_run": True},
+    )
+
+    assert recorder.calls[0] == (
+        "POST",
+        "/api/v1/apps/abc123/launch-token/stage",
+        {"target": "newest", "dry_run": True},
+    )
+    assert isinstance(result, phala_cloud.StageAppLaunchTokenResponse)
+    assert result.cvms[0].diff == "--- a\n+++ b\n"
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.asyncio
+async def test_cancel_app_launch_token_change(use_async: bool) -> None:
+    recorder = _Recorder(lambda _: httpx.Response(204))
+    result = await _run(use_async, recorder, "cancel_app_launch_token_change", {"app_id": "abc123"})
+
+    assert recorder.calls[0] == ("POST", "/api/v1/apps/abc123/launch-token/cancel", {})
     assert result is None
 
 
@@ -262,16 +329,14 @@ async def test_get_managed_init_scripts_needs_no_auth(
 
 @pytest.mark.parametrize("use_async", [False, True])
 @pytest.mark.asyncio
-async def test_get_cvm_user_config_returns_the_launch_token(use_async: bool) -> None:
+async def test_get_cvm_user_config_has_no_launch_token(use_async: bool) -> None:
     payload = {
         "hostname": "my-app",
         "ssh_authorized_keys": [],
         "default_gateway_domain": "app.example.com",
-        "launch_token": _TOKEN["launch_token"],
     }
     recorder = _Recorder(lambda _: httpx.Response(200, json=payload))
     result = await _run(use_async, recorder, "get_cvm_user_config", {"id": "cvm-1"})
 
-    assert "launch_token" in type(result).model_fields
-    assert result.launch_token == _TOKEN["launch_token"]
+    assert "launch_token" not in type(result).model_fields
     assert result.default_gateway_domain == "app.example.com"

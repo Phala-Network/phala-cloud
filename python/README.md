@@ -160,7 +160,7 @@ Call `get_managed_init_scripts`. It needs no API key. It returns each script's f
 
 ## How do I gate a CVM with a launch token?
 
-On create, send `launch_token` (at least 32 bytes) or `generate_launch_token=True`; the commit response carries a newly issued token once. To rotate, call `set_app_launch_token` (omit `launch_token` to have Phala Cloud generate one), then set each CVM's `compose.requirements.launch_token_hash` to the returned hash before it restarts. `clear_app_launch_token` removes the token after every CVM has dropped the hash. `get_cvm_user_config` returns the token to members who can read the CVM. Phala Cloud and the node operator can read the token, so it protects only against parties who know the public compose.
+On create, send `launch_token` (at least 32 bytes) or `generate_launch_token=True`; the commit response carries a newly issued token once. To add or change the token later, call `set_app_launch_token` (omit `launch_token` to have Phala Cloud generate one); the app keeps every token it has issued. Then call `stage_app_launch_token` with `target="newest"` to stage its hash on every CVM as a draft (`dry_run=True` previews each CVM with its compose diff), and apply each CVM's draft. Use `target="none"` to stage the removal of the hash instead. `get_app_launch_token_status` reports whether the token is `off`, `on` or `changing`, and `cancel_app_launch_token_change` drops the staged launch token entries without touching any token. Phala Cloud and the node operator can read the token, so it protects only against parties who know the public compose.
 
 ## How do I compute a compose hash locally?
 
