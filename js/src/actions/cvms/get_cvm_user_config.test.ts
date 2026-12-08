@@ -3,12 +3,13 @@ import type { Client } from "../../client";
 import { getCvmUserConfig } from "./get_cvm_user_config";
 
 describe("getCvmUserConfig", () => {
-  it("reads the user config without any launch token", async () => {
+  it("drops a launch token an older backend may still send", async () => {
     const mockClient = {
       get: vi.fn().mockResolvedValue({
         hostname: "my-cvm",
         ssh_authorized_keys: [],
         default_gateway_domain: null,
+        launch_token: "t".repeat(32),
       }),
     } as unknown as Client;
 
