@@ -200,11 +200,11 @@ phala apps launch-token clear <app_id>
 ```
 
 - `status` shows the active and pending hashes and which slot each CVM's compose carries: `active`, `pending`, `none` (no hash), `stale` (a hash neither token opens, so the CVM cannot boot) or `unknown` (the compose could not be read). A staged draft that changes the hash is listed too.
-- `set` creates the pending token and prints it once; store it. Without `--token` (at least 32 bytes), Phala Cloud generates one. It then previews the stage with a dry run, shows the per-CVM results, and stages a draft on every CVM. `--no-stage` only creates the pending token. It fails if CVMs already carry the current pending hash.
+- `set` creates the pending token and prints it once; store it. Without `--token` (at least 32 bytes), Phala Cloud generates one. It then previews the stage with a dry run and stages a draft on every CVM, and shows the per-CVM results (the preview alone when no CVM would change). `--no-stage` only creates the pending token. It fails if CVMs already carry the current pending hash.
 - `stage` stages the pending token's hash (`--target pending`, the default) or the removal of the hash (`--target none`) on every CVM. `--dry-run` previews without storing any draft. A CVM that fails is reported in its own result and does not stop the others.
 - `promote` makes the pending token the active one. It is refused while a CVM still carries the old active hash.
-- `discard` drops the pending token and keeps the active one. It is refused while a CVM carries its hash.
-- `clear` removes both tokens. While CVMs still carry a hash, it stages the removal of the hash on them instead and prints the next steps; run it again once the drafts are applied.
+- `discard` drops the pending token and keeps the active one. It is refused while a CVM carries its hash or a CVM's draft sets it; the error names those CVMs. Apply their drafts and promote, or drop a draft first with `phala cvms draft discard <cvm_id>` (this drops all of that CVM's staged changes).
+- `clear` removes both tokens. While a CVM carries a hash or a CVM's draft sets one, it stages the removal of the hash on those CVMs instead and prints the next steps. In that case it exits with code 1, because the tokens are not cleared yet; apply the drafts and run it again.
 
 Rotate a token in three steps:
 
@@ -219,6 +219,10 @@ phala cvms draft apply <cvm_id> --wait
 # 3. After every CVM has applied its draft
 phala apps launch-token promote 0123456789abcdef0123456789abcdef01234567
 ```
+
+The next steps list every CVM that holds a staged draft, including drafts from an earlier run. A CVM whose hash neither token opens (`stale`), or whose compose could not be read (`unknown`), gets its own line instead.
+
+With `--json`, any failure is a failure envelope (`success: false`) and exit code 1. This includes CVMs that could not be staged and a `clear` that only staged. `set` always puts `launch_token` and `launch_token_hash` under `details` of a failure after the token was created, because the token is shown only once.
 
 A staged compose change can need an on-chain registration on a contract-owned KMS; the results mark those CVMs, and `phala cvms draft apply` takes the signing key.
 

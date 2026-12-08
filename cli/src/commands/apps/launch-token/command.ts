@@ -162,7 +162,7 @@ export const appsLaunchTokenDiscardCommandMeta: CommandMeta = {
 export const appsLaunchTokenClearCommandMeta: CommandMeta = {
 	name: "clear",
 	description:
-		"Remove the app's launch tokens. While CVMs still carry a hash, stage its removal on them instead.",
+		"Remove the app's launch tokens. While CVMs carry a hash or a draft sets one, stage its removal instead and exit 1 until the tokens are cleared.",
 	stability: "stable",
 	arguments: [appIdArgument],
 	examples: [

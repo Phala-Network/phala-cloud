@@ -11,7 +11,7 @@ import {
 import { defineCommand } from "@/src/core/define-command";
 import { isInJsonMode } from "@/src/core/json-mode";
 import type { CommandContext } from "@/src/core/types";
-import { getClient } from "@/src/lib/client";
+import { type CliApiClient, getClient } from "@/src/lib/client";
 import { logger } from "@/src/utils/logger";
 import {
 	type AppsLaunchTokenAppInput,
@@ -96,8 +96,12 @@ function formatStageResults(
 	return lines;
 }
 
+type CvmRef = { vm_uuid: string; name?: string | null };
+type StatusCvm = AppLaunchTokenStatus["cvms"][number];
+
 function applySteps(
-	cvms: { vm_uuid: string; name?: string | null }[],
+	cvms: CvmRef[],
+	attention: string[],
 	then: string,
 ): string[] {
 	const lines = ["", "Next steps:"];
@@ -111,56 +115,135 @@ function applySteps(
 				`       phala cvms draft apply ${cvm.vm_uuid} --wait`,
 			);
 		}
-		lines.push(`  2. After every CVM has applied its draft:`);
+		lines.push("  2. After every CVM has applied its draft:");
 	} else {
 		lines.push("  1. Once every CVM runs the new compose:");
 	}
 	lines.push(`       ${then}`);
+	lines.push(...attention);
 	return lines;
 }
 
-function stagedCvms(result: StageAppLaunchTokenResult): StagedCvm[] {
-	return result.cvms.filter((cvm) => cvm.status === "staged");
+/** CVMs the next steps cannot move forward by applying a draft. */
+function attentionLines(appId: string, status: AppLaunchTokenStatus): string[] {
+	const lines: string[] = [];
+	for (const cvm of status.cvms) {
+		if (cvm.slot === "stale") {
+			lines.push(
+				`  ! ${cvmLabel(cvm)} carries a hash that neither token opens, so it cannot boot. Set a valid hash with: phala deploy --cvm-id ${cvm.vm_uuid} --launch-token-hash <hash> (applies now and restarts the CVM)`,
+			);
+		} else if (cvm.slot === "unknown") {
+			lines.push(
+				`  ! ${cvmLabel(cvm)}: its compose could not be read. Run phala apps launch-token status ${appId} again before continuing.`,
+			);
+		}
+	}
+	return lines;
+}
+
+/** CVMs that hold a draft changing the hash: freshly staged, or already staged earlier. */
+function draftCvms(
+	result: StageAppLaunchTokenResult,
+	status: AppLaunchTokenStatus,
+): StagedCvm[] {
+	const staged = new Map(status.cvms.map((cvm) => [cvm.vm_uuid, cvm]));
+	return result.cvms.filter(
+		(cvm) =>
+			cvm.status === "staged" ||
+			(cvm.status === "skipped" &&
+				staged.get(cvm.vm_uuid)?.has_staged_hash_change === true),
+	);
+}
+
+/** CVMs whose draft sets a launch token hash. */
+function hashDraftCvms(status: AppLaunchTokenStatus): StatusCvm[] {
+	return status.cvms.filter(
+		(cvm) => cvm.has_staged_hash_change && cvm.staged_launch_token_hash,
+	);
 }
 
 function failedCvms(result: StageAppLaunchTokenResult): number {
 	return result.cvms.filter((cvm) => cvm.status === "error").length;
 }
 
-/** Preview the stage with a dry run, then store the drafts. */
+type StageOutcome = {
+	preview: StageAppLaunchTokenResult;
+	/** Null when the preview showed nothing to stage. */
+	staged: StageAppLaunchTokenResult | null;
+	/** The result to show: the staged one, or the preview when nothing was staged. */
+	final: StageAppLaunchTokenResult;
+};
+
+/** Preview the stage with a dry run, then store the drafts when there is something to stage. */
 async function previewThenStage(
-	context: CommandContext,
+	client: CliApiClient,
 	appId: string,
 	target: "pending" | "none",
-): Promise<{
-	preview: StageAppLaunchTokenResult;
-	staged: StageAppLaunchTokenResult;
-}> {
-	const client = await getClient(context);
+): Promise<StageOutcome> {
 	const preview = await safeStageAppLaunchToken(client, {
 		appId,
 		target,
 		dryRun: true,
 	});
 	if (!preview.success) throw preview.error;
-	if (!isInJsonMode()) {
-		writeLines(context, ["", ...formatStageResults(preview.data, target)]);
+	if (!preview.data.cvms.some((cvm) => cvm.status === "preview")) {
+		return { preview: preview.data, staged: null, final: preview.data };
 	}
 	const staged = await safeStageAppLaunchToken(client, { appId, target });
 	if (!staged.success) throw staged.error;
-	if (!isInJsonMode()) {
-		writeLines(context, ["", ...formatStageResults(staged.data, target)]);
-	}
-	return { preview: preview.data, staged: staged.data };
+	return { preview: preview.data, staged: staged.data, final: staged.data };
 }
 
-function warnFailed(result: StageAppLaunchTokenResult, appId: string): boolean {
+async function fetchStatus(
+	client: CliApiClient,
+	appId: string,
+): Promise<AppLaunchTokenStatus> {
+	const status = await safeGetAppLaunchTokenStatus(client, { appId });
+	if (!status.success) throw status.error;
+	return status.data;
+}
+
+/** Print the stage result and the next steps (human mode). */
+async function printStageOutcome(
+	context: CommandContext,
+	client: CliApiClient,
+	appId: string,
+	target: "pending" | "none",
+	outcome: StageOutcome,
+	then: string,
+): Promise<void> {
+	writeLines(context, ["", ...formatStageResults(outcome.final, target)]);
+	const status = await fetchStatus(client, appId);
+	writeLines(
+		context,
+		applySteps(
+			draftCvms(outcome.final, status),
+			attentionLines(appId, status),
+			then,
+		),
+	);
+}
+
+/**
+ * Report CVMs that failed to stage. A JSON run reports it as a failure envelope
+ * (success: false, exit 1) that still carries `details`.
+ */
+function reportFailed(
+	context: CommandContext,
+	appId: string,
+	result: StageAppLaunchTokenResult,
+	details: Record<string, unknown>,
+): boolean {
 	const failed = failedCvms(result);
 	if (failed === 0) return false;
-	logger.warn(
-		`${failed} CVM(s) could not be staged. Fix the errors above, then run: phala apps launch-token stage ${appId}`,
-	);
+	const message = `${failed} CVM(s) could not be staged. Fix the errors, then run: phala apps launch-token stage ${appId}`;
+	if (isInJsonMode()) context.fail(message, details);
+	else logger.warn(message);
 	return true;
+}
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
 type Run<I> = (input: I, context: CommandContext) => Promise<number>;
@@ -202,6 +285,7 @@ const runSet = guarded<AppsLaunchTokenSetCommandInput>(
 		});
 		if (!created.success) throw created.error;
 		const { launch_token, launch_token_hash } = created.data;
+		const tokenDetails = { launch_token, launch_token_hash };
 		if (!isInJsonMode()) {
 			writeLines(context, [
 				`Pending launch token:      ${launch_token}`,
@@ -213,7 +297,7 @@ const runSet = guarded<AppsLaunchTokenSetCommandInput>(
 		}
 		if (input.noStage) {
 			if (isInJsonMode()) {
-				context.success({ ...created.data, preview: null, stage: null });
+				context.success({ ...tokenDetails, preview: null, stage: null });
 			} else {
 				writeLines(context, [
 					"",
@@ -222,52 +306,70 @@ const runSet = guarded<AppsLaunchTokenSetCommandInput>(
 			}
 			return 0;
 		}
-		const { preview, staged } = await previewThenStage(
-			context,
-			input.appId,
-			"pending",
-		);
-		if (isInJsonMode()) {
-			context.success({ ...created.data, preview, stage: staged });
-		} else {
-			writeLines(
+		try {
+			const outcome = await previewThenStage(client, input.appId, "pending");
+			const details = {
+				...tokenDetails,
+				preview: outcome.preview,
+				stage: outcome.staged,
+			};
+			if (isInJsonMode()) {
+				if (reportFailed(context, input.appId, outcome.final, details)) {
+					return 1;
+				}
+				context.success(details);
+				return 0;
+			}
+			await printStageOutcome(
 				context,
-				applySteps(
-					stagedCvms(staged),
-					`phala apps launch-token promote ${input.appId}`,
-				),
+				client,
+				input.appId,
+				"pending",
+				outcome,
+				`phala apps launch-token promote ${input.appId}`,
 			);
+			return reportFailed(context, input.appId, outcome.final, details) ? 1 : 0;
+		} catch (error) {
+			// The plaintext token is shown only once: a JSON failure must still carry it.
+			if (!isInJsonMode()) throw error;
+			context.fail(errorMessage(error), tokenDetails);
+			return 1;
 		}
-		return warnFailed(staged, input.appId) ? 1 : 0;
 	},
 );
 
 const runStage = guarded<AppsLaunchTokenStageCommandInput>(
 	"Stage app launch token",
 	async (input, context) => {
-		const result = await safeStageAppLaunchToken(await getClient(context), {
+		const client = await getClient(context);
+		const result = await safeStageAppLaunchToken(client, {
 			appId: input.appId,
 			target: input.target,
 			dryRun: input.dryRun,
 		});
 		if (!result.success) throw result.error;
 		if (isInJsonMode()) {
-			context.success(result.data);
-		} else {
-			writeLines(context, formatStageResults(result.data, input.target));
-			if (!input.dryRun) {
-				writeLines(
-					context,
-					applySteps(
-						stagedCvms(result.data),
-						input.target === "none"
-							? `phala apps launch-token clear ${input.appId}`
-							: `phala apps launch-token promote ${input.appId}`,
-					),
-				);
+			if (reportFailed(context, input.appId, result.data, result.data)) {
+				return 1;
 			}
+			context.success(result.data);
+			return 0;
 		}
-		return warnFailed(result.data, input.appId) ? 1 : 0;
+		if (input.dryRun) {
+			writeLines(context, formatStageResults(result.data, input.target));
+		} else {
+			await printStageOutcome(
+				context,
+				client,
+				input.appId,
+				input.target,
+				{ preview: result.data, staged: result.data, final: result.data },
+				input.target === "none"
+					? `phala apps launch-token clear ${input.appId}`
+					: `phala apps launch-token promote ${input.appId}`,
+			);
+		}
+		return reportFailed(context, input.appId, result.data, result.data) ? 1 : 0;
 	},
 );
 
@@ -291,7 +393,24 @@ const runPromote = guarded<AppsLaunchTokenAppInput>(
 const runDiscard = guarded<AppsLaunchTokenAppInput>(
 	"Discard pending app launch token",
 	async (input, context) => {
-		const result = await safeDiscardAppLaunchToken(await getClient(context), {
+		const client = await getClient(context);
+		const status = await fetchStatus(client, input.appId);
+		const blocking = hashDraftCvms(status).filter(
+			(cvm) =>
+				status.pending_hash !== null &&
+				cvm.staged_launch_token_hash?.toLowerCase() === status.pending_hash,
+		);
+		if (blocking.length > 0) {
+			throw new Error(
+				[
+					"Cannot discard the pending launch token: these CVMs have a staged draft that sets its hash.",
+					...blocking.map((cvm) => `  ${cvmLabel(cvm)}`),
+					"Apply their drafts and promote the token instead, or drop each draft first (this discards all of that CVM's staged changes):",
+					...blocking.map((cvm) => `  phala cvms draft discard ${cvm.vm_uuid}`),
+				].join("\n"),
+			);
+		}
+		const result = await safeDiscardAppLaunchToken(client, {
 			appId: input.appId,
 		});
 		if (!result.success) throw result.error;
@@ -308,48 +427,56 @@ const runClear = guarded<AppsLaunchTokenAppInput>(
 	"Clear app launch token",
 	async (input, context) => {
 		const client = await getClient(context);
-		const status = await safeGetAppLaunchTokenStatus(client, {
-			appId: input.appId,
-		});
-		if (!status.success) throw status.error;
-		const carriers = status.data.cvms.filter((cvm) => cvm.slot !== "none");
-		if (carriers.length > 0) {
-			// CVMs would fail closed without their token: stage the hash removal first.
-			if (!isInJsonMode()) {
-				writeLines(context, [
-					`${carriers.length} CVM(s) still carry a launch token hash. Staging its removal first.`,
-				]);
-			}
-			const { preview, staged } = await previewThenStage(
-				context,
-				input.appId,
-				"none",
-			);
+		const status = await fetchStatus(client, input.appId);
+		// A CVM blocks the clear while it carries a hash or a draft sets one.
+		const draftOnly = new Set(hashDraftCvms(status).map((cvm) => cvm.vm_uuid));
+		const blocking = status.cvms.filter(
+			(cvm) => cvm.slot !== "none" || draftOnly.has(cvm.vm_uuid),
+		);
+		if (blocking.length === 0) {
+			const result = await safeClearAppLaunchToken(client, {
+				appId: input.appId,
+			});
+			if (!result.success) throw result.error;
 			if (isInJsonMode()) {
-				context.success({
-					app_id: input.appId,
-					cleared: false,
-					preview,
-					stage: staged,
-				});
-			} else {
-				writeLines(
-					context,
-					applySteps(carriers, `phala apps launch-token clear ${input.appId}`),
-				);
+				context.success({ app_id: input.appId, cleared: true });
+				return 0;
 			}
-			return warnFailed(staged, input.appId) ? 1 : 0;
-		}
-		const result = await safeClearAppLaunchToken(client, {
-			appId: input.appId,
-		});
-		if (!result.success) throw result.error;
-		if (isInJsonMode()) {
-			context.success({ app_id: input.appId, cleared: true });
+			logger.success(`Launch token of app ${input.appId} cleared`);
 			return 0;
 		}
-		logger.success(`Launch token of app ${input.appId} cleared`);
-		return 0;
+		// Without their token the CVMs would fail closed: stage the hash removal first.
+		if (!isInJsonMode()) {
+			writeLines(context, [
+				`${blocking.length} CVM(s) carry a launch token hash or have a draft that sets one. Staging its removal first:`,
+				...blocking.map((cvm) => `  ${cvmLabel(cvm)}`),
+			]);
+		}
+		const outcome = await previewThenStage(client, input.appId, "none");
+		const message = `Launch token of app ${input.appId} is not cleared yet: its removal is only staged. Apply each CVM's draft, then run clear again.`;
+		const details = {
+			app_id: input.appId,
+			cleared: false,
+			preview: outcome.preview,
+			stage: outcome.staged,
+		};
+		if (isInJsonMode()) {
+			if (!reportFailed(context, input.appId, outcome.final, details)) {
+				context.fail(message, details);
+			}
+			return 1;
+		}
+		await printStageOutcome(
+			context,
+			client,
+			input.appId,
+			"none",
+			outcome,
+			`phala apps launch-token clear ${input.appId}`,
+		);
+		reportFailed(context, input.appId, outcome.final, details);
+		logger.warn(message);
+		return 1;
 	},
 );
 
