@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 
-import { migrateStorage } from "./migrate-storage";
+import {
+	migrateStorage,
+	shouldSkipStorageMigration,
+} from "./migrate-storage";
 import {
 	type CredentialsFileV1,
 	getCredentialsFilePath,
@@ -208,5 +211,34 @@ describe("migrateStorage", () => {
 		expect(parsed.updateCheckLastAt).toBe(123);
 		expect(parsed.updateCheckLatest).toBe("1.2.3");
 		expect(parsed.apiUrl).toBeUndefined();
+	});
+});
+
+describe("shouldSkipStorageMigration", () => {
+	test("skips for offline encrypt --pubkey space form", () => {
+		expect(
+			shouldSkipStorageMigration([
+				"envs",
+				"encrypt",
+				"--pubkey",
+				"ab".repeat(32),
+			]),
+		).toBe(true);
+	});
+
+	test("skips for offline encrypt --pubkey equals form", () => {
+		expect(
+			shouldSkipStorageMigration([
+				"envs",
+				"encrypt",
+				`--pubkey=${"ab".repeat(32)}`,
+			]),
+		).toBe(true);
+	});
+
+	test("does not skip encrypt without --pubkey", () => {
+		expect(shouldSkipStorageMigration(["envs", "encrypt", "-e", ".env"])).toBe(
+			false,
+		);
 	});
 });

@@ -94,6 +94,16 @@ describe("dispatchCommand offlineWhenOption update check", () => {
 		expect(checkForUpdates).not.toHaveBeenCalled();
 	});
 
+	test("does not start the update check when the offline option uses equals form", async () => {
+		const result = await dispatchOffline([
+			"demo",
+			`--pubkey=${"ab".repeat(32)}`,
+		]);
+
+		expect(result.code).toBe(0);
+		expect(checkForUpdates).not.toHaveBeenCalled();
+	});
+
 	test("starts the update check when the offline option is absent", async () => {
 		const result = await dispatchOffline(["demo"]);
 
