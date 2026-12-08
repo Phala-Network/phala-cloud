@@ -177,8 +177,15 @@ export async function dispatchCommand(
 			return 0;
 		}
 
+		// An offline option means the command must not touch the network at all:
+		// skip the npm update check (it would fetch registry.npmjs.org).
+		const offlineOption = definition.meta.offlineWhenOption;
+		const isOffline =
+			offlineOption !== undefined &&
+			parsedArguments.flags[`--${offlineOption}`] !== undefined;
 		const shouldRunUpdateCheck = !(
-			definition.path[0] === "self" && definition.path[1] === "update"
+			(definition.path[0] === "self" && definition.path[1] === "update") ||
+			isOffline
 		);
 		const updateNoticePromise = shouldRunUpdateCheck
 			? checkForUpdates({
@@ -274,7 +281,7 @@ export async function dispatchCommand(
 				arg.name === "cvm_id",
 		);
 
-		if (isInteractive && commandAcceptsCvmId) {
+		if (isInteractive && commandAcceptsCvmId && !isOffline) {
 			const selected = await selectCvm({ env, projectConfig, globalOptions });
 			if (selected) {
 				cvmId = { app_id: selected };

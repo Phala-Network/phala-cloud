@@ -75,6 +75,13 @@ export interface CommandMeta {
 	readonly aliases?: readonly string[];
 	readonly arguments?: readonly CommandArgument[];
 	readonly options?: readonly CommandOption[];
+	/**
+	 * Name of an option that switches the command into offline mode: when the
+	 * option is present, the dispatcher skips the npm update check and any
+	 * interactive CVM selection. The command schema must reject combining that
+	 * option with --interactive.
+	 */
+	readonly offlineWhenOption?: string;
 	readonly passThrough?: CommandPassThrough;
 	readonly examples?: readonly CommandExample[];
 }

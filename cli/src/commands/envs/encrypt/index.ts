@@ -26,13 +26,15 @@ async function runEnvsEncryptCommand(
 		}
 
 		let pubkey: string;
-		if (input.pubkey) {
+		if (input.pubkey !== undefined) {
 			// Offline mode: no login, no network, no CVM lookup. For on-chain KMS
-			// the caller also supplies the signature, app ID and KMS key, and the
-			// key is verified before anything is encrypted (schema enforces the
-			// three flags as an all-or-nothing set).
+			// the caller also supplies the signature, app ID and KMS key; the schema
+			// enforces the three flags as an all-or-nothing set of non-empty values
+			// and verifies the key before anything is encrypted.
 			pubkey =
-				input.signature || input.appId || input.kmsPubkey
+				input.signature !== undefined ||
+				input.appId !== undefined ||
+				input.kmsPubkey !== undefined
 					? verifyAndExtractEnvEncryptPubkey(
 							{ public_key: input.pubkey, signature: input.signature ?? "" },
 							input.appId ?? "",
