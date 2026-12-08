@@ -363,6 +363,14 @@ const additionalActions = {
   safeSetAppLaunchToken: actions.safeSetAppLaunchToken,
   clearAppLaunchToken: actions.clearAppLaunchToken,
   safeClearAppLaunchToken: actions.safeClearAppLaunchToken,
+  getAppLaunchTokenStatus: actions.getAppLaunchTokenStatus,
+  safeGetAppLaunchTokenStatus: actions.safeGetAppLaunchTokenStatus,
+  stageAppLaunchToken: actions.stageAppLaunchToken,
+  safeStageAppLaunchToken: actions.safeStageAppLaunchToken,
+  promoteAppLaunchToken: actions.promoteAppLaunchToken,
+  safePromoteAppLaunchToken: actions.safePromoteAppLaunchToken,
+  discardAppLaunchToken: actions.discardAppLaunchToken,
+  safeDiscardAppLaunchToken: actions.safeDiscardAppLaunchToken,
   getCvmSshKeys: actions.getCvmSshKeys,
   safeGetCvmSshKeys: actions.safeGetCvmSshKeys,
   updateCvmSshKeys: actions.updateCvmSshKeys,
@@ -480,6 +488,14 @@ type SchemaAction =
   | "safeSetAppLaunchToken"
   | "clearAppLaunchToken"
   | "safeClearAppLaunchToken"
+  | "getAppLaunchTokenStatus"
+  | "safeGetAppLaunchTokenStatus"
+  | "stageAppLaunchToken"
+  | "safeStageAppLaunchToken"
+  | "promoteAppLaunchToken"
+  | "safePromoteAppLaunchToken"
+  | "discardAppLaunchToken"
+  | "safeDiscardAppLaunchToken"
   | "getCvmSshKeys"
   | "safeGetCvmSshKeys"
   | "updateCvmSshKeys"
