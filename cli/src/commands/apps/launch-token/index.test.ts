@@ -34,9 +34,7 @@ afterAll(() => {
 	mock.module("@/src/lib/client", () => previousClient);
 });
 const {
-	appsLaunchTokenClearCommand,
-	appsLaunchTokenDiscardCommand,
-	appsLaunchTokenPromoteCommand,
+	appsLaunchTokenCancelCommand,
 	appsLaunchTokenSetCommand,
 	appsLaunchTokenStageCommand,
 	appsLaunchTokenStatusCommand,
@@ -55,15 +53,16 @@ const CVM2 = "22222222-2222-2222-2222-222222222222";
 
 function cvmStatus(
 	vmUuid: string,
-	slot: string,
+	requiresToken: boolean | null,
 	staged: string | null | undefined = undefined,
 ) {
 	return {
 		vm_uuid: vmUuid,
 		name: vmUuid === CVM ? "web" : "worker",
-		launch_token_hash: slot === "none" ? null : HASH,
-		slot,
-		has_staged_hash_change: staged !== undefined,
+		requires_token: requiresToken,
+		at_target: false,
+		has_staged_change: staged !== undefined,
+		launch_token_hash: requiresToken ? HASH : null,
 		staged_launch_token_hash: staged ?? null,
 	};
 }
@@ -77,6 +76,7 @@ function stageCvm(vmUuid: string, kind: string, dryRun: boolean) {
 		current_compose_hash: "c".repeat(64),
 		preview_compose_hash: "d".repeat(64),
 		needs_onchain_registration: false,
+		diff: kind === "staged" ? "--- a\n+++ b" : null,
 		error_code: kind === "error" ? "ERR-X" : null,
 		error_message: kind === "error" ? "boom" : null,
 	};
@@ -98,13 +98,17 @@ beforeAll(async () => {
 			const text = await req.text();
 			const body = text ? JSON.parse(text) : undefined;
 			requests.push({ method: req.method, path: url.pathname, body });
-			if (req.method === "DELETE") return new Response(null, { status: 204 });
 			if (req.method === "GET")
 				return Response.json({
-					active_hash: HASH,
-					pending_hash: PENDING,
+					state: "on",
+					change_target: null,
+					target_hash: null,
+					cvm_total: cvms.length,
+					cvm_applied: cvms.length,
 					cvms,
 				});
+			if (url.pathname === `${BASE}/cancel`)
+				return new Response(null, { status: 204 });
 			if (url.pathname === `${BASE}/stage`) {
 				if (failRealStage && !body.dry_run)
 					return Response.json({ detail: "stage down" }, { status: 500 });
@@ -116,8 +120,6 @@ beforeAll(async () => {
 					),
 				});
 			}
-			if (url.pathname === `${BASE}/promote`)
-				return Response.json({ active_hash: HASH, pending_hash: null });
 			return Response.json({ launch_token: TOKEN, launch_token_hash: HASH });
 		},
 	});
@@ -131,13 +133,13 @@ afterAll(async () => {
 
 afterEach(() => {
 	requests = [];
-	cvms = [cvmStatus(CVM, "active")];
+	cvms = [cvmStatus(CVM, true)];
 	stageKinds = { [CVM]: "staged" };
 	failRealStage = false;
 	setJsonMode(false);
 });
 
-cvms = [cvmStatus(CVM, "active")];
+cvms = [cvmStatus(CVM, true)];
 stageKinds = { [CVM]: "staged" };
 
 function makeContext() {
@@ -180,7 +182,7 @@ const stageBodies = () =>
 		.map((r) => r.body as { target: string; dry_run: boolean });
 
 describe("phala apps launch-token", () => {
-	test("status shows both hashes and each CVM's slot", async () => {
+	test("status shows the state and each CVM", async () => {
 		const { context, stdout, failure } = makeContext();
 		const exitCode = await appsLaunchTokenStatusCommand.run(
 			{ appId: APP_ID },
@@ -190,12 +192,12 @@ describe("phala apps launch-token", () => {
 		expect(failure()).toBeUndefined();
 		expect(exitCode).toBe(0);
 		expect(calls()).toEqual(["GET /launch-token"]);
-		expect(stdout()).toContain(`Active hash:  ${HASH}`);
+		expect(stdout()).toContain("State: on");
 		expect(stdout()).toContain(`web (${CVM})`);
-		expect(stdout()).toContain("Slot: active");
+		expect(stdout()).toContain("Requires token: yes");
 	});
 
-	test("set creates the pending token, previews, stages, and prints only the staged result", async () => {
+	test("set creates the token, previews, stages, and prints only the staged result", async () => {
 		const { context, stdout, failure } = makeContext();
 		const exitCode = await appsLaunchTokenSetCommand.run(
 			{ appId: APP_ID, noStage: false },
@@ -209,12 +211,12 @@ describe("phala apps launch-token", () => {
 			{
 				method: "POST",
 				path: `${BASE}/stage`,
-				body: { target: "pending", dry_run: true },
+				body: { target: "newest", dry_run: true },
 			},
 			{
 				method: "POST",
 				path: `${BASE}/stage`,
-				body: { target: "pending", dry_run: false },
+				body: { target: "newest", dry_run: false },
 			},
 		]);
 		expect(stdout()).toContain(TOKEN);
@@ -222,7 +224,9 @@ describe("phala apps launch-token", () => {
 		expect(stdout()).toContain("Staged drafts (nothing applied)");
 		expect(stdout()).not.toContain("Preview (nothing stored)");
 		expect(stdout()).toContain(`phala cvms draft apply ${CVM} --wait`);
-		expect(stdout()).toContain(`phala apps launch-token promote ${APP_ID}`);
+		expect(stdout()).toContain(`phala apps launch-token status ${APP_ID}`);
+		expect(stdout()).toContain(`phala apps launch-token cancel ${APP_ID}`);
+		expect(stdout()).toContain("+++ b");
 	});
 
 	test("set shows the preview and stages nothing when no CVM would change", async () => {
@@ -233,7 +237,7 @@ describe("phala apps launch-token", () => {
 			context,
 		);
 
-		expect(stageBodies()).toEqual([{ target: "pending", dry_run: true }]);
+		expect(stageBodies()).toEqual([{ target: "newest", dry_run: true }]);
 		expect(stdout()).toContain("Preview (nothing stored)");
 		expect(stdout()).not.toContain("Staged drafts");
 	});
@@ -248,7 +252,7 @@ describe("phala apps launch-token", () => {
 		expect(requests[0]?.body).toEqual({ launch_token: TOKEN });
 	});
 
-	test("set --no-stage only creates the pending token", async () => {
+	test("set --no-stage only creates the token", async () => {
 		const { context, stdout } = makeContext();
 		const exitCode = await appsLaunchTokenSetCommand.run(
 			{ appId: APP_ID, noStage: true },
@@ -260,12 +264,11 @@ describe("phala apps launch-token", () => {
 		expect(stdout()).toContain(`phala apps launch-token stage ${APP_ID}`);
 	});
 
-	test("set lists CVMs with an earlier draft and names stale and unknown CVMs", async () => {
+	test("set lists CVMs with an earlier draft and names unreadable CVMs", async () => {
 		cvms = [
-			cvmStatus(CVM, "active", PENDING),
-			cvmStatus(CVM2, "stale"),
-			cvmStatus("33333333-3333-3333-3333-333333333333", "unknown"),
-			cvmStatus("44444444-4444-4444-4444-444444444444", "pending"),
+			cvmStatus(CVM, true, PENDING),
+			cvmStatus(CVM2, true),
+			cvmStatus("33333333-3333-3333-3333-333333333333", null),
 		];
 		stageKinds = { [CVM]: "skipped", [CVM2]: "error" };
 		const { context, stdout } = makeContext();
@@ -276,7 +279,6 @@ describe("phala apps launch-token", () => {
 
 		expect(stdout()).toContain(`phala cvms draft apply ${CVM} --wait`);
 		expect(stdout()).not.toContain(`phala cvms draft apply ${CVM2}`);
-		expect(stdout()).toContain("neither token opens");
 		expect(stdout()).toContain("compose could not be read");
 	});
 
@@ -327,15 +329,15 @@ describe("phala apps launch-token", () => {
 		});
 	});
 
-	test("stage defaults to the pending target and applies no draft", async () => {
+	test("stage defaults to the newest target and applies no draft", async () => {
 		const { context, stdout } = makeContext();
 		const exitCode = await appsLaunchTokenStageCommand.run(
-			{ appId: APP_ID, target: "pending", dryRun: false },
+			{ appId: APP_ID, target: "newest", dryRun: false },
 			context,
 		);
 
 		expect(exitCode).toBe(0);
-		expect(stageBodies()).toEqual([{ target: "pending", dry_run: false }]);
+		expect(stageBodies()).toEqual([{ target: "newest", dry_run: false }]);
 		expect(stdout()).toContain(`phala cvms draft apply ${CVM} --wait`);
 	});
 
@@ -352,125 +354,45 @@ describe("phala apps launch-token", () => {
 	});
 
 	test("stage lists a skipped CVM whose draft was staged earlier", async () => {
-		cvms = [cvmStatus(CVM, "active", PENDING)];
+		cvms = [cvmStatus(CVM, true, PENDING)];
 		stageKinds = { [CVM]: "skipped" };
 		const { context, stdout } = makeContext();
 		await appsLaunchTokenStageCommand.run(
-			{ appId: APP_ID, target: "pending", dryRun: false },
+			{ appId: APP_ID, target: "newest", dryRun: false },
 			context,
 		);
 
 		expect(stdout()).toContain(`phala cvms draft apply ${CVM} --wait`);
 	});
 
-	test("promote calls its endpoint", async () => {
-		const { context } = makeContext();
-		expect(
-			await appsLaunchTokenPromoteCommand.run({ appId: APP_ID }, context),
-		).toBe(0);
-		expect(requests.map((r) => [r.method, r.path])).toEqual([
-			["POST", `${BASE}/promote`],
-		]);
-	});
-
-	test("discard sends DELETE when no draft stages the pending hash", async () => {
-		const { context } = makeContext();
-		expect(
-			await appsLaunchTokenDiscardCommand.run({ appId: APP_ID }, context),
-		).toBe(0);
-		expect(requests.map((r) => [r.method, r.path])).toEqual([
-			["GET", BASE],
-			["DELETE", `${BASE}/pending`],
-		]);
-	});
-
-	test("discard refuses while a CVM's draft stages the pending hash", async () => {
-		cvms = [cvmStatus(CVM, "active", PENDING)];
-		const { context, failure } = makeContext();
-		const exitCode = await appsLaunchTokenDiscardCommand.run(
-			{ appId: APP_ID },
-			context,
-		);
-
-		expect(exitCode).toBe(1);
-		expect(requests.map((r) => r.method)).toEqual(["GET"]);
-		const message = String((failure() as Error).message);
-		expect(message).toContain(`web (${CVM})`);
-		expect(message).toContain(`phala cvms draft discard ${CVM}`);
-	});
-
-	test("clear stages the hash removal and exits 1 while a CVM carries a hash", async () => {
-		const { context, stdout, failure } = makeContext();
-		const exitCode = await appsLaunchTokenClearCommand.run(
-			{ appId: APP_ID },
-			context,
-		);
-
-		expect(failure()).toBeUndefined();
-		expect(exitCode).toBe(1);
-		expect(requests.some((r) => r.method === "DELETE")).toBe(false);
-		expect(stageBodies()).toEqual([
-			{ target: "none", dry_run: true },
-			{ target: "none", dry_run: false },
-		]);
-		expect(stdout()).toContain("Staged drafts (nothing applied)");
-		expect(stdout()).not.toContain("Preview (nothing stored)");
-		expect(stdout()).toContain(`phala cvms draft apply ${CVM} --wait`);
-		expect(stdout()).toContain(`phala apps launch-token clear ${APP_ID}`);
-	});
-
-	test("clear treats a CVM whose draft sets a hash as a carrier", async () => {
-		cvms = [cvmStatus(CVM, "none", PENDING)];
-		const { context } = makeContext();
-		const exitCode = await appsLaunchTokenClearCommand.run(
-			{ appId: APP_ID },
-			context,
-		);
-
-		expect(exitCode).toBe(1);
-		expect(requests.some((r) => r.method === "DELETE")).toBe(false);
-		expect(stageBodies()).toHaveLength(2);
-	});
-
-	test("clear next steps leave out error CVMs and list skipped CVMs that hold a draft", async () => {
-		cvms = [cvmStatus(CVM, "active", null), cvmStatus(CVM2, "active")];
-		stageKinds = { [CVM]: "skipped", [CVM2]: "error" };
+	test("stage --target none stages the removal and points at status", async () => {
 		const { context, stdout } = makeContext();
-		await appsLaunchTokenClearCommand.run({ appId: APP_ID }, context);
+		const exitCode = await appsLaunchTokenStageCommand.run(
+			{ appId: APP_ID, target: "none", dryRun: false },
+			context,
+		);
 
-		expect(stdout()).toContain(`phala cvms draft apply ${CVM} --wait`);
-		expect(stdout()).not.toContain(`phala cvms draft apply ${CVM2}`);
+		expect(exitCode).toBe(0);
+		expect(stageBodies()).toEqual([{ target: "none", dry_run: false }]);
+		expect(stdout()).toContain("remove the launch token hash");
+		expect(stdout()).toContain("the state is off");
+		expect(stdout()).toContain(`phala apps launch-token status ${APP_ID}`);
 	});
 
-	test("clear --json reports the staged-only outcome as a failure envelope", async () => {
+	test("cancel posts to its endpoint", async () => {
+		const { context } = makeContext();
+		expect(
+			await appsLaunchTokenCancelCommand.run({ appId: APP_ID }, context),
+		).toBe(0);
+		expect(requests.map((r) => [r.method, r.path])).toEqual([
+			["POST", `${BASE}/cancel`],
+		]);
+	});
+
+	test("cancel --json reports success", async () => {
 		setJsonMode(true);
 		const { context, json } = makeContext();
-		const exitCode = await appsLaunchTokenClearCommand.run(
-			{ appId: APP_ID },
-			context,
-		);
-
-		expect(exitCode).toBe(1);
-		expect(json).toHaveLength(1);
-		expect(json[0]).toMatchObject({
-			success: false,
-			details: { cleared: false },
-		});
-	});
-
-	test("clear sends DELETE once no CVM carries a hash or a hash draft", async () => {
-		cvms = [cvmStatus(CVM, "none")];
-		const { context, failure } = makeContext();
-		const exitCode = await appsLaunchTokenClearCommand.run(
-			{ appId: APP_ID },
-			context,
-		);
-
-		expect(failure()).toBeUndefined();
-		expect(exitCode).toBe(0);
-		expect(requests.map((r) => [r.method, r.path])).toEqual([
-			["GET", BASE],
-			["DELETE", BASE],
-		]);
+		await appsLaunchTokenCancelCommand.run({ appId: APP_ID }, context);
+		expect(json).toEqual([{ success: true, app_id: APP_ID, cancelled: true }]);
 	});
 });

@@ -140,7 +140,7 @@ A list that leaves out the platform the CVM is placed on makes it fail to boot. 
 
 ## Launch token
 
-`--launch-token` or `--generate-launch-token` makes the guest check the app's launch token on every boot before it gets its keys. A generated token is printed once, after the CVM is created; store it. Phala Cloud and the node operator can read the token, so it only protects against parties who know the public compose. To rotate or clear an app's token with staged drafts and no immediate restart, see `phala apps launch-token` in [apps](./apps.md). `--launch-token-hash` has no staging mode: it applies the change and restarts the CVM right away.
+`--launch-token` or `--generate-launch-token` makes the guest check the app's launch token on every boot before it gets its keys. A generated token is printed once, after the CVM is created; store it. Phala Cloud and the node operator can read the token, so it only protects against parties who know the public compose. To turn an app's token on or off with staged drafts and no immediate restart, see `phala apps launch-token` in [apps](./apps.md). `--launch-token-hash` has no staging mode: it applies the change and restarts the CVM right away.
 
 ## Pre-launch script behavior
 
