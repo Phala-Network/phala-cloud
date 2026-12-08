@@ -241,4 +241,19 @@ describe("shouldSkipStorageMigration", () => {
 			false,
 		);
 	});
+
+	test("does not skip SSH pass-through that encrypts on the remote", () => {
+		expect(
+			shouldSkipStorageMigration([
+				"ssh",
+				"app_abc",
+				"--",
+				"phala",
+				"envs",
+				"encrypt",
+				"--pubkey",
+				"ab".repeat(32),
+			]),
+		).toBe(false);
+	});
 });
