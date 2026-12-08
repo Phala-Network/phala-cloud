@@ -197,8 +197,19 @@ export async function dispatchCommand(
 			}
 			return 1;
 		}
+		const schemaInput = buildCommandSchemaInput(
+			definition.meta,
+			parsedArguments,
+		);
+
+		// An offline option means the command must not touch the network at all:
+		// skip the npm update check (it would fetch registry.npmjs.org).
+		const isOffline =
+			definition.meta.offlineWhenOption !== undefined &&
+			schemaInput.options[definition.meta.offlineWhenOption] !== undefined;
 		const shouldRunUpdateCheck = !(
-			definition.path[0] === "self" && definition.path[1] === "update"
+			(definition.path[0] === "self" && definition.path[1] === "update") ||
+			isOffline
 		);
 		const updateNoticePromise = shouldRunUpdateCheck
 			? checkForUpdates({
@@ -219,11 +230,6 @@ export async function dispatchCommand(
 				),
 			);
 		}
-
-		const schemaInput = buildCommandSchemaInput(
-			definition.meta,
-			parsedArguments,
-		);
 
 		const rawTimeout = schemaInput.options.timeout;
 		let timeoutSeconds: number | undefined;
@@ -297,8 +303,9 @@ export async function dispatchCommand(
 		const selection = definition.meta.interactiveCvmSelection;
 		const requireVmUuid = selection?.identifier === "uuid";
 		const skipSelection =
-			selection?.skipWhenOption &&
-			schemaInput.options[selection.skipWhenOption];
+			(selection?.skipWhenOption &&
+				schemaInput.options[selection.skipWhenOption]) ||
+			isOffline;
 		if (isInteractive && commandAcceptsCvmId && !skipSelection) {
 			if (requireVmUuid && (!stdin.isTTY || !stderr.isTTY)) {
 				stderr.write(

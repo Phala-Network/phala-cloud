@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { z } from "zod";
 import { dispatchCommand } from "./dispatcher";
+import { cvmIdArgument, interactiveOption } from "./common-flags";
 import { CommandRegistry } from "./registry";
 import type { CommandDefinition } from "./types";
 
@@ -84,5 +88,91 @@ describe("dispatchCommand missing required argument", () => {
 		expect(result.code).toBe(1);
 		expect(result.stdout).toBe("");
 		expect(result.stderr).toContain('Invalid value for "target"');
+	});
+});
+
+describe("dispatchCommand offlineWhenOption", () => {
+	function makeOfflineDefinition(): CommandDefinition {
+		return {
+			path: ["demo"],
+			meta: {
+				name: "demo",
+				description: "Demo command with an offline mode",
+				stability: "stable",
+				offlineWhenOption: "pubkey",
+				arguments: [{ ...cvmIdArgument }],
+				options: [
+					{
+						name: "pubkey",
+						description: "Offline public key",
+						type: "string",
+						target: "pubkey",
+					},
+					interactiveOption,
+				],
+			},
+			schema: z.object({
+				cvmId: z.string().optional(),
+				pubkey: z.string().optional(),
+				interactive: z.boolean().default(false),
+			}),
+			run: () => 0,
+		};
+	}
+
+	function makeTtyOutput() {
+		let text = "";
+		const stream = {
+			write: (chunk: string) => {
+				text += chunk;
+				return true;
+			},
+			isTTY: true,
+		} as unknown as NodeJS.WriteStream;
+		return { stream, read: () => text };
+	}
+
+	function offlineTestEnv() {
+		const env = { ...process.env };
+		delete env.CI;
+		delete env.PHALA_DISABLE_UPDATE_CHECK;
+		env.PHALA_CLOUD_DIR = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-dispatcher-test-"),
+		);
+		return env;
+	}
+
+	async function dispatchOffline(argv: string[], env: NodeJS.ProcessEnv) {
+		const registry = new CommandRegistry();
+		registry.registerCommand(makeOfflineDefinition());
+		const stdout = makeTtyOutput();
+		const stderr = makeTtyOutput();
+		const code = await dispatchCommand({
+			registry,
+			argv,
+			executableName: "phala",
+			version: "0.0.0",
+			packageName: "phala",
+			packageVersion: "0.0.0",
+			runtime: "bun",
+			cwd: process.cwd(),
+			env,
+			stdout: stdout.stream,
+			stderr: stderr.stream,
+			stdin: process.stdin,
+		});
+		return { code, stdout: stdout.read(), stderr: stderr.read() };
+	}
+
+	test("skips interactive CVM selection when the offline option is present", async () => {
+		// Without the skip, --interactive would list CVMs over the API and fail
+		// with an auth error before the handler ever runs.
+		const result = await dispatchOffline(
+			["demo", "--pubkey", "ab".repeat(32), "--interactive"],
+			offlineTestEnv(),
+		);
+
+		expect(result.code).toBe(0);
+		expect(result.stderr).toBe("");
 	});
 });

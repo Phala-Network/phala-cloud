@@ -172,4 +172,41 @@ describe("envsEncryptCommandSchema", () => {
 
 		expect(result.success).toBe(false);
 	});
+
+	test("rejects combining --pubkey with --interactive", () => {
+		const result = envsEncryptCommandSchema.safeParse({
+			env: ["A=1"],
+			pubkey: "ab".repeat(32),
+			interactive: true,
+		});
+
+		expect(result.success).toBe(false);
+		if (!result.success) {
+			expect(result.error.issues.map((issue) => issue.message)).toContain(
+				"cannot combine --pubkey with --interactive",
+			);
+		}
+	});
+
+	test.each([
+		["empty app-id", { appId: "" }],
+		["empty signature", { signature: "" }],
+		["empty kms-pubkey", { kmsPubkey: "" }],
+	])(
+		"rejects an empty verification flag (%s) instead of skipping verification",
+		(_name, flags) => {
+			const result = envsEncryptCommandSchema.safeParse({
+				env: ["A=1"],
+				pubkey: "ab".repeat(32),
+				...flags,
+			});
+
+			expect(result.success).toBe(false);
+			if (!result.success) {
+				expect(
+					result.error.issues.map((issue) => issue.message).join("\n"),
+				).toContain("must be non-empty when verifying a KMS signature");
+			}
+		},
+	);
 });

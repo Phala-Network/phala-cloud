@@ -7,6 +7,7 @@ export const envsEncryptCommandMeta: CommandMeta = {
 	description:
 		"Encrypt environment variables for a CVM (sealed, only readable inside TEE)",
 	stability: "stable",
+	offlineWhenOption: "pubkey",
 	arguments: [cvmIdArgument],
 	options: [
 		interactiveOption,
@@ -111,14 +112,23 @@ export const envsEncryptCommandSchema = z
 		kmsPubkey: z.string().optional(),
 	})
 	.superRefine((value, ctx) => {
+		if (value.pubkey !== undefined && value.interactive) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["interactive"],
+				message: "cannot combine --pubkey with --interactive",
+			});
+		}
 		const verifyFlags = [
 			["signature", "--signature"],
 			["appId", "--app-id"],
 			["kmsPubkey", "--kms-pubkey"],
 		] as const;
-		const present = verifyFlags.filter(([field]) => value[field]);
+		// Presence means the flag was passed, even with an empty value: an empty
+		// --app-id must not silently skip verification.
+		const present = verifyFlags.filter(([field]) => value[field] !== undefined);
 		if (present.length > 0) {
-			if (!value.pubkey) {
+			if (value.pubkey === undefined) {
 				ctx.addIssue({
 					code: "custom",
 					path: ["pubkey"],
@@ -131,7 +141,7 @@ export const envsEncryptCommandSchema = z
 					ctx.addIssue({
 						code: "custom",
 						path: [field],
-						message: `${flag} is required when verifying a KMS signature`,
+						message: `${flag} must be non-empty when verifying a KMS signature`,
 					});
 				}
 			}
