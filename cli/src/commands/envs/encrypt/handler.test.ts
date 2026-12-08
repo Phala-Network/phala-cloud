@@ -3,7 +3,10 @@
  */
 
 import { describe, test, expect } from "bun:test";
-import { envsEncryptCommandSchema } from "./command";
+import {
+	envsEncryptCommandMeta,
+	envsEncryptCommandSchema,
+} from "./command";
 
 describe("envsEncryptCommandSchema", () => {
 	test("validates with env inputs", () => {
@@ -209,4 +212,18 @@ describe("envsEncryptCommandSchema", () => {
 			}
 		},
 	);
+});
+
+describe("envsEncryptCommandMeta examples", () => {
+	test("offline examples use env placeholders, not ellipsis values", () => {
+		const examples = envsEncryptCommandMeta.examples ?? [];
+		const offline = examples.filter((example) =>
+			example.value.includes("--pubkey"),
+		);
+		expect(offline.length).toBeGreaterThan(0);
+		for (const example of offline) {
+			expect(example.value).not.toContain("...");
+			expect(example.value).toContain("$ENV_PUBKEY");
+		}
+	});
 });

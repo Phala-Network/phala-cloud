@@ -88,12 +88,12 @@ export const envsEncryptCommandMeta: CommandMeta = {
 		},
 		{
 			name: "Encrypt offline with a known public key (no login or network)",
-			value: "phala envs encrypt --pubkey ab12cd... -e SECRET=value",
+			value: 'phala envs encrypt --pubkey "$ENV_PUBKEY" -e SECRET=value',
 		},
 		{
 			name: "Verify an on-chain KMS key, then encrypt offline",
 			value:
-				"phala envs encrypt --pubkey ab12cd... --signature 1a2b... --app-id 0x... --kms-pubkey 03... -e .env",
+				'phala envs encrypt --pubkey "$ENV_PUBKEY" --signature "$KMS_SIGNATURE" --app-id "$APP_ID" --kms-pubkey "$KMS_PUBKEY" -e .env',
 		},
 	],
 };
