@@ -167,12 +167,17 @@ describe("dispatchCommand offlineWhenOption", () => {
 	test("skips interactive CVM selection when the offline option is present", async () => {
 		// Without the skip, --interactive would list CVMs over the API and fail
 		// with an auth error before the handler ever runs.
-		const result = await dispatchOffline(
-			["demo", "--pubkey", "ab".repeat(32), "--interactive"],
-			offlineTestEnv(),
-		);
+		const env = offlineTestEnv();
+		try {
+			const result = await dispatchOffline(
+				["demo", "--pubkey", "ab".repeat(32), "--interactive"],
+				env,
+			);
 
-		expect(result.code).toBe(0);
-		expect(result.stderr).toBe("");
+			expect(result.code).toBe(0);
+			expect(result.stderr).toBe("");
+		} finally {
+			fs.rmSync(env.PHALA_CLOUD_DIR, { recursive: true, force: true });
+		}
 	});
 });

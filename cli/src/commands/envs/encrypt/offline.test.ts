@@ -16,9 +16,6 @@ import {
 } from "bun:test";
 import type { CommandContext } from "@/src/core/types";
 
-const realCloud = await import(
-	`${require.resolve("@phala/cloud")}?envs-encrypt-offline-real`
-);
 const realClient = await import(
 	`${require.resolve("@/src/lib/client")}?envs-encrypt-offline-real`
 );

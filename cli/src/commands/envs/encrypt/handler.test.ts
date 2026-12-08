@@ -3,10 +3,7 @@
  */
 
 import { describe, test, expect } from "bun:test";
-import {
-	envsEncryptCommandMeta,
-	envsEncryptCommandSchema,
-} from "./command";
+import { envsEncryptCommandMeta, envsEncryptCommandSchema } from "./command";
 
 describe("envsEncryptCommandSchema", () => {
 	test("validates with env inputs", () => {
