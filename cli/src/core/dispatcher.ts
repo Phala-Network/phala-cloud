@@ -144,6 +144,9 @@ export async function dispatchCommand(
 	}
 
 	const commandArgv = argv.slice(consumed.length);
+	// Best guess until the arguments parse, so that an argument error raised by
+	// the parser itself is still reported in the requested format.
+	let jsonMode = commandArgv.includes("--json");
 
 	try {
 		const parsedArguments = parseCommandArguments(
@@ -157,7 +160,7 @@ export async function dispatchCommand(
 		// interleave another dispatch that flips the global while this
 		// command is still awaiting, which would misroute this command's
 		// JSON output to the human renderer.
-		const jsonMode = parsedArguments.flags["--json"] === true;
+		jsonMode = parsedArguments.flags["--json"] === true;
 		setJsonMode(jsonMode);
 
 		const rawApiVersion = parsedArguments.flags["--api-version"];
@@ -508,14 +511,25 @@ export async function dispatchCommand(
 				return 0;
 			}
 
-			stderr.write(formatValidationError(error));
+			writeInputError(formatValidationError(error));
 			return 1;
 		}
 		if (isArgError(error)) {
-			stderr.write(`${error.message}\n`);
+			writeInputError(error.message);
 			return 1;
 		}
 		throw error;
+	}
+
+	function writeInputError(message: string): void {
+		const text = message.trimEnd();
+		if (jsonMode) {
+			stdout.write(
+				`${JSON.stringify({ success: false, error: text }, null, 2)}\n`,
+			);
+		} else {
+			stderr.write(`${text}\n`);
+		}
 	}
 }
 

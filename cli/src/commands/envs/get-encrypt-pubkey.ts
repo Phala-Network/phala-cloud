@@ -23,6 +23,16 @@ function hexToBytes(value: string, field: string): Uint8Array {
 	return new Uint8Array(Buffer.from(hex, "hex"));
 }
 
+function withoutConsoleError<T>(fn: () => T): T {
+	const original = console.error;
+	console.error = () => {};
+	try {
+		return fn();
+	} finally {
+		console.error = original;
+	}
+}
+
 export function verifyAndExtractEnvEncryptPubkey(
 	response: GetAppEnvEncryptPubKey,
 	appId: string,
@@ -34,10 +44,15 @@ export function verifyAndExtractEnvEncryptPubkey(
 		);
 	}
 
-	const recoveredKmsPubkey = verifyEnvEncryptPublicKeyLegacy(
-		hexToBytes(response.public_key, "encryption public key"),
-		hexToBytes(response.signature, "encryption public key signature"),
-		appId,
+	// The SDK logs the raw parse exception with console.error before returning
+	// null. The caller reports the failure, so keep that stack trace out of
+	// the default output.
+	const recoveredKmsPubkey = withoutConsoleError(() =>
+		verifyEnvEncryptPublicKeyLegacy(
+			hexToBytes(response.public_key, "encryption public key"),
+			hexToBytes(response.signature, "encryption public key signature"),
+			appId,
+		),
 	);
 	if (!recoveredKmsPubkey) {
 		throw new Error("Invalid encryption public key signature");

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type { CommandMeta } from "@/src/core/types";
-import { cvmIdArgument, interactiveOption } from "@/src/core/common-flags";
+import {
+	cvmIdArgument,
+	interactiveOption,
+	jsonOption,
+} from "@/src/core/common-flags";
 
 export const envsEncryptCommandMeta: CommandMeta = {
 	name: "encrypt",
@@ -10,6 +14,7 @@ export const envsEncryptCommandMeta: CommandMeta = {
 	offlineWhenOption: "pubkey",
 	arguments: [cvmIdArgument],
 	options: [
+		jsonOption,
 		interactiveOption,
 		{
 			name: "env",
@@ -79,6 +84,10 @@ export const envsEncryptCommandMeta: CommandMeta = {
 			value: "phala envs encrypt -e .env.production",
 		},
 		{
+			name: "Get the ciphertext as JSON",
+			value: "phala envs encrypt app_abc123 -e .env --json",
+		},
+		{
 			name: "Pipe to file for later use",
 			value: "phala envs encrypt app_abc123 -e .env > encrypted.hex",
 		},
@@ -104,6 +113,7 @@ export const envsEncryptCommandSchema = z
 	.object({
 		cvmId: z.string().optional(),
 		env: z.array(z.string()).min(1, "At least one -e argument is required"),
+		json: z.boolean().default(false),
 		noNewline: z.boolean().default(false),
 		interactive: z.boolean().default(false),
 		pubkey: z.string().optional(),

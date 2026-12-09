@@ -65,6 +65,11 @@ async function runEnvsEncryptCommand(
 
 		const encrypted = await encryptEnvVars(envs, pubkey);
 
+		if (input.json) {
+			context.success({ encrypted_env: encrypted });
+			return 0;
+		}
+
 		// Output raw hex only — no colors, no formatting, suitable for piping
 		process.stdout.write(input.noNewline ? encrypted : `${encrypted}\n`);
 
