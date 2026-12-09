@@ -6,7 +6,7 @@ toolchain go1.26.10
 
 require (
 	github.com/Dstack-TEE/dstack/sdk/go/dstack v0.6.1
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 )
 
 require (
