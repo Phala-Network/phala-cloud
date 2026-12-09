@@ -15,14 +15,21 @@ import {
 import os from "node:os";
 import path from "node:path";
 import fs from "fs-extra";
-import { setJsonMode } from "@/src/core/json-mode";
 import type { CommandContext } from "@/src/core/types";
 
 // Other test files replace @phala/cloud, @/src/lib/client and
 // @/src/utils/logger with mock.module; load fresh real instances (see
-// deploy/update.test.ts).
+// deploy/update.test.ts). Files that mock the logger with a no-op setJsonMode
+// also overwrite the setJsonMode of @/src/core/json-mode, so a static import
+// of it would leave JSON mode off here; take it from a fresh real instance and
+// mock the module with that instance so the command reads the same state.
 const realCloud = await import(`${require.resolve("@phala/cloud")}?real`);
 mock.module("@phala/cloud", () => ({ ...realCloud }));
+const realJsonMode: typeof import("@/src/core/json-mode") = await import(
+	`${require.resolve("@/src/core/json-mode")}?real`
+);
+mock.module("@/src/core/json-mode", () => ({ ...realJsonMode }));
+const { setJsonMode } = realJsonMode;
 const realLogger = await import(
 	`${require.resolve("@/src/utils/logger")}?real`
 );
