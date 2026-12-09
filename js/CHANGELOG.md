@@ -1,3 +1,17 @@
+## [0.8.0](https://github.com/Phala-Network/phala-cloud/compare/js-v0.7.0...js-v0.8.0) (2026-12-09)
+
+### ⚠ BREAKING CHANGE
+
+- **js:** align launch token actions with the keep-every-token model
+
+### docs
+
+- **js:** note the launch token action changes ([bd2fa03](https://github.com/Phala-Network/phala-cloud/commit/bd2fa032a58d18f8d147e5c1bd24eee8a96d9954))
+
+### feat
+
+- **js:** add staged launch token rotation actions ([d34d155](https://github.com/Phala-Network/phala-cloud/commit/d34d1552c616287d30a5f12a9fd453e336751be9))
+- **js:** align launch token actions with the keep-every-token model ([36c95d7](https://github.com/Phala-Network/phala-cloud/commit/36c95d76a62fd0d686fd17e81658f8bb244904a2))
 ## [0.7.0](https://github.com/Phala-Network/phala-cloud/compare/js-v0.7.0-beta.1...js-v0.7.0) (2026-12-07)
 
 ## [0.7.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/js-v0.6.8...js-v0.7.0-beta.1) (2026-12-04)
