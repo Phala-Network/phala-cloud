@@ -212,6 +212,35 @@ describe("envs encrypt --pubkey (offline)", () => {
 		expect(stdout.text()).toBe("");
 	});
 
+	test("does not print a library stack trace for a malformed signature", async () => {
+		const consoleError = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const failures: string[] = [];
+			using _stdout = captureStdout();
+
+			const code = await envsEncryptCommand.run(
+				{
+					env: ["SECRET=value"],
+					pubkey: publicKey,
+					signature: "ff".repeat(65),
+					appId,
+					kmsPubkey: kmsPublicKey,
+					noNewline: false,
+					interactive: false,
+				},
+				makeContext({ failures }),
+			);
+
+			expect(code).toBe(1);
+			expect(failures.join("\n")).toContain(
+				"Invalid encryption public key signature",
+			);
+			expect(consoleError).not.toHaveBeenCalled();
+		} finally {
+			consoleError.mockRestore();
+		}
+	});
+
 	test("points to --pubkey when neither a CVM ID nor a public key is given", async () => {
 		const failures: string[] = [];
 
