@@ -98,12 +98,46 @@ func TestSetAppLaunchTokenSendsACallerToken(t *testing.T) {
 	assertBody(t, (*seen)[0].body, `{"launch_token": "`+token+`"}`)
 }
 
-func TestClearAppLaunchToken(t *testing.T) {
-	client, seen := recordingServer(t, http.StatusNoContent, ``)
-	if err := client.ClearAppLaunchToken(context.Background(), "abc123"); err != nil {
+func TestGetAppLaunchTokenStatus(t *testing.T) {
+	hash := strings.Repeat("cd", 32)
+	client, seen := recordingServer(t, http.StatusOK, `{"state":"changing","change_target":"token","target_hash":"`+hash+`","cvm_total":1,"cvm_applied":0,"cvms":[{"vm_uuid":"u1","name":"web","requires_token":false,"at_target":false,"has_staged_change":true,"launch_token_hash":null,"staged_launch_token_hash":"`+hash+`"}]}`)
+	got, err := client.GetAppLaunchTokenStatus(context.Background(), "abc123")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if r := (*seen)[0]; r.method != "DELETE" || r.path != "/apps/abc123/launch-token" {
+	if r := (*seen)[0]; r.method != "GET" || r.path != "/apps/abc123/launch-token" {
+		t.Fatalf("request = %s %s", r.method, r.path)
+	}
+	if got.State != "changing" || got.CVMTotal != 1 || len(got.CVMs) != 1 || !got.CVMs[0].HasStagedChange {
+		t.Fatalf("status = %+v", got)
+	}
+	if got.CVMs[0].RequiresToken == nil || *got.CVMs[0].RequiresToken {
+		t.Fatalf("requires_token = %v", got.CVMs[0].RequiresToken)
+	}
+}
+
+func TestStageAppLaunchTokenKeepsTheDiff(t *testing.T) {
+	client, seen := recordingServer(t, http.StatusOK, `{"target_hash":"h","dry_run":true,"cvms":[{"vm_uuid":"u1","name":"web","status":"preview","current_compose_hash":"a","preview_compose_hash":"b","needs_onchain_registration":false,"diff":"--- a"}]}`)
+	got, err := client.StageAppLaunchToken(context.Background(), "abc123", StageAppLaunchTokenRequest{Target: LaunchTokenTargetNewest, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := (*seen)[0]
+	if r.method != "POST" || r.path != "/apps/abc123/launch-token/stage" {
+		t.Fatalf("request = %s %s", r.method, r.path)
+	}
+	assertBody(t, r.body, `{"target": "newest", "dry_run": true}`)
+	if len(got.CVMs) != 1 || got.CVMs[0].Diff == nil || *got.CVMs[0].Diff != "--- a" {
+		t.Fatalf("resp = %+v", got)
+	}
+}
+
+func TestCancelAppLaunchTokenChange(t *testing.T) {
+	client, seen := recordingServer(t, http.StatusNoContent, ``)
+	if err := client.CancelAppLaunchTokenChange(context.Background(), "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if r := (*seen)[0]; r.method != "POST" || r.path != "/apps/abc123/launch-token/cancel" {
 		t.Fatalf("request = %s %s", r.method, r.path)
 	}
 }

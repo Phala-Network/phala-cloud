@@ -275,14 +275,14 @@ func (c *Client) CheckAppCvmsIsAllowedV20260121(ctx context.Context, appID strin
 	return &result, nil
 }
 
-// SetAppLaunchTokenRequest sets an app's launch token.
+// SetAppLaunchTokenRequest issues an app launch token.
 type SetAppLaunchTokenRequest struct {
-	// LaunchToken is the token to set (at least 32 bytes). Leave it nil to
+	// LaunchToken is the token to issue (at least 32 bytes). Leave it nil to
 	// have Phala Cloud generate one.
 	LaunchToken *string `json:"launch_token,omitempty"`
 }
 
-// AppLaunchTokenResponse is the app's new launch token, returned only once.
+// AppLaunchTokenResponse is the issued launch token, returned only once.
 type AppLaunchTokenResponse struct {
 	LaunchToken string `json:"launch_token"`
 	// LaunchTokenHash is the value for requirements.launch_token_hash in the
@@ -290,12 +290,12 @@ type AppLaunchTokenResponse struct {
 	LaunchTokenHash string `json:"launch_token_hash"`
 }
 
-// SetAppLaunchToken sets or rotates the app's launch token. A nil req lets
-// Phala Cloud generate one. CVMs keep booting with their current compose:
-// update each CVM's requirements.launch_token_hash to the returned hash
-// before its next boot, or it fails closed. Phala Cloud and the node operator
-// can read the token, so it protects only against parties who know the
-// public compose.
+// SetAppLaunchToken issues a launch token. A nil req lets Phala Cloud
+// generate one. It becomes the app's newest token; the app keeps every token
+// it has issued. CVMs keep booting with their current compose: stage the hash
+// on them with StageAppLaunchToken and apply each CVM's draft. Phala Cloud and
+// the node operator can read the token, so it protects only against parties
+// who know the public compose.
 func (c *Client) SetAppLaunchToken(ctx context.Context, appID string, req *SetAppLaunchTokenRequest) (*AppLaunchTokenResponse, error) {
 	if req == nil {
 		req = &SetAppLaunchTokenRequest{}
@@ -307,9 +307,106 @@ func (c *Client) SetAppLaunchToken(ctx context.Context, appID string, req *SetAp
 	return &result, nil
 }
 
-// ClearAppLaunchToken removes the app's launch token. Remove
-// requirements.launch_token_hash from every CVM of the app first: a CVM whose
-// compose still carries it fails closed at its next boot.
-func (c *Client) ClearAppLaunchToken(ctx context.Context, appID string) error {
-	return c.doEmpty(ctx, "DELETE", "/apps/"+appID+"/launch-token")
+// AppLaunchTokenCVMStatus is one CVM's launch token status.
+type AppLaunchTokenCVMStatus struct {
+	VMUUID string  `json:"vm_uuid"`
+	Name   *string `json:"name"`
+	// RequiresToken is whether the stored compose carries a launch token
+	// hash; nil when the compose could not be read.
+	RequiresToken *bool `json:"requires_token"`
+	// AtTarget is whether the CVM is already where the change is going.
+	AtTarget        bool `json:"at_target"`
+	HasStagedChange bool `json:"has_staged_change"`
+	// LaunchTokenHash is the hash the stored compose carries; nil when it
+	// carries none.
+	LaunchTokenHash *string `json:"launch_token_hash"`
+	// StagedLaunchTokenHash is the hash the draft leaves the CVM with; nil
+	// when the draft removes the hash.
+	StagedLaunchTokenHash *string `json:"staged_launch_token_hash"`
+}
+
+// AppLaunchTokenStatus is an app's launch token status. It never carries a
+// token.
+type AppLaunchTokenStatus struct {
+	// State is "off" (no CVM carries a hash), "on" (every CVM carries the same
+	// one) or "changing".
+	State string `json:"state"`
+	// ChangeTarget is "token" (moving to TargetHash) or "none" (moving to no
+	// hash); nil when no change is under way.
+	ChangeTarget *string `json:"change_target"`
+	// TargetHash is the hash of the token the change moves to.
+	TargetHash *string                   `json:"target_hash"`
+	CVMTotal   int                       `json:"cvm_total"`
+	CVMApplied int                       `json:"cvm_applied"`
+	CVMs       []AppLaunchTokenCVMStatus `json:"cvms"`
+}
+
+// GetAppLaunchTokenStatus reads whether the app's launch token is off, on or
+// being changed, and what each CVM carries and has staged.
+func (c *Client) GetAppLaunchTokenStatus(ctx context.Context, appID string) (*AppLaunchTokenStatus, error) {
+	var result AppLaunchTokenStatus
+	if err := c.doJSON(ctx, "GET", "/apps/"+appID+"/launch-token", nil, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// Launch token stage targets.
+const (
+	// LaunchTokenTargetNewest stages the newest token's hash.
+	LaunchTokenTargetNewest = "newest"
+	// LaunchTokenTargetNone stages the removal of the hash.
+	LaunchTokenTargetNone = "none"
+)
+
+// StageAppLaunchTokenRequest stages the launch token hash on every CVM.
+type StageAppLaunchTokenRequest struct {
+	// Target is LaunchTokenTargetNewest or LaunchTokenTargetNone.
+	Target string `json:"target"`
+	// DryRun previews every CVM without storing any draft.
+	DryRun bool `json:"dry_run"`
+}
+
+// StagedAppLaunchTokenCVM is the result of staging on one CVM.
+type StagedAppLaunchTokenCVM struct {
+	VMUUID string  `json:"vm_uuid"`
+	Name   *string `json:"name"`
+	// Status is "staged", "preview" (dry run), "skipped" (already at the
+	// target) or "error".
+	Status                   string  `json:"status"`
+	CurrentComposeHash       *string `json:"current_compose_hash"`
+	PreviewComposeHash       *string `json:"preview_compose_hash"`
+	NeedsOnchainRegistration *bool   `json:"needs_onchain_registration"`
+	// Diff is a unified diff of the CVM's effective compose for this change;
+	// nil when skipped or on error.
+	Diff         *string `json:"diff,omitempty"`
+	ErrorCode    *string `json:"error_code,omitempty"`
+	ErrorMessage *string `json:"error_message,omitempty"`
+}
+
+// StageAppLaunchTokenResponse is the result of staging the launch token hash.
+type StageAppLaunchTokenResponse struct {
+	// TargetHash is the hash staged; nil when removing the hash.
+	TargetHash *string                   `json:"target_hash"`
+	DryRun     bool                      `json:"dry_run"`
+	CVMs       []StagedAppLaunchTokenCVM `json:"cvms"`
+}
+
+// StageAppLaunchToken adds a draft entry to every CVM of the app that changes
+// only requirements.launch_token_hash. Nothing is applied and no CVM restarts:
+// apply each CVM's draft afterwards. A CVM that fails is reported in its own
+// result and does not stop the others.
+func (c *Client) StageAppLaunchToken(ctx context.Context, appID string, req StageAppLaunchTokenRequest) (*StageAppLaunchTokenResponse, error) {
+	var result StageAppLaunchTokenResponse
+	if err := c.doJSON(ctx, "POST", "/apps/"+appID+"/launch-token/stage", req, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// CancelAppLaunchTokenChange removes the staged launch token entries from
+// every CVM's draft. Other staged entries and every token stay, and repeating
+// the call changes nothing.
+func (c *Client) CancelAppLaunchTokenChange(ctx context.Context, appID string) error {
+	return c.doEmpty(ctx, "POST", "/apps/"+appID+"/launch-token/cancel")
 }
