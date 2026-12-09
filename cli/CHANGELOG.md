@@ -1,3 +1,28 @@
+## [1.3.1-beta.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.0...cli-v1.3.1-beta.1) (2026-12-09)
+
+### ⚠ BREAKING CHANGE
+
+- **cli:** align apps launch-token with the keep-every-token model
+
+### docs
+
+- **cli:** describe deploy launch token flags for apps that keep every token ([828bfba](https://github.com/Phala-Network/phala-cloud/commit/828bfba5818d4f4a462617307a01aad09d577ffb))
+
+### feat
+
+- **cli:** add offline envs encrypt --pubkey with on-chain KMS verification ([00d4c0b](https://github.com/Phala-Network/phala-cloud/commit/00d4c0b320c04cdde7494f72bbce6dc52e249c08))
+- **cli:** align apps launch-token with the keep-every-token model ([30c6997](https://github.com/Phala-Network/phala-cloud/commit/30c699743149d3dc636cb52251d318e4fab4d6d0))
+- **cli:** stage launch token rotation as CVM drafts ([933cf29](https://github.com/Phala-Network/phala-cloud/commit/933cf29a41e7db2b3dbd0c1447cdf8eb3c1740ab))
+
+### fix
+
+- **cli:** do not treat SSH pass-through as offline encrypt ([76199ed](https://github.com/Phala-Network/phala-cloud/commit/76199edb4f2355fc4533770c18d1d86e017db272))
+- **cli:** harden envs encrypt --pubkey offline mode ([eb022fe](https://github.com/Phala-Network/phala-cloud/commit/eb022fee5432709ea957f4152cd3d800fdf8f8f7))
+- **cli:** keep launch token rotation safe around staged drafts ([2cbce8a](https://github.com/Phala-Network/phala-cloud/commit/2cbce8a73dd0ae88771a6a7c87ca7f5ef8f7c144))
+- **cli:** say no CVM changes until a staged draft is applied after launch-token set ([f9ac635](https://github.com/Phala-Network/phala-cloud/commit/f9ac63581a9472e1d556ec5152667bcd8de3ad42))
+- **cli:** skip credential migration for offline encrypt ([be69f8a](https://github.com/Phala-Network/phala-cloud/commit/be69f8a893566050de4814aaa8ce1a6747816c05))
+- **cli:** use env placeholders in offline encrypt examples ([c45882c](https://github.com/Phala-Network/phala-cloud/commit/c45882c60c8eb10786d29933baa3ba38a6a16278))
+- **cli:** verify self-update targets and installed versions ([b4f2f22](https://github.com/Phala-Network/phala-cloud/commit/b4f2f22595ef870c85d2ec209096ee7498368a55))
 ## [1.3.0](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.0-beta.2...cli-v1.3.0) (2026-12-07)
 
 ## [1.3.0-beta.2](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.0-beta.1...cli-v1.3.0-beta.2) (2026-12-04)
