@@ -1,3 +1,12 @@
+## [0.9.0](https://github.com/Phala-Network/phala-cloud/compare/go/v0.8.0...go/v0.9.0) (2026-12-09)
+
+### ⚠ BREAKING CHANGE
+
+* **go:** align launch token methods with the keep-every-token model
+
+### feat
+
+* **go:** align launch token methods with the keep-every-token model ([45ee1f9](https://github.com/Phala-Network/phala-cloud/commit/45ee1f989807f2a35000dcc0d22657adac0d629b))
 ## [0.8.0](https://github.com/Phala-Network/phala-cloud/compare/go/v0.7.0...go/v0.8.0) (2026-12-07)
 
 ### feat
