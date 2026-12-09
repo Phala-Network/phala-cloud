@@ -1,3 +1,10 @@
+## [1.3.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.1-beta.1...cli-v1.3.1) (2026-12-09)
+
+### fix
+
+- **cli:** hide the SDK signature stack trace in envs encrypt ([396a8c1](https://github.com/Phala-Network/phala-cloud/commit/396a8c127f032634c5f69205f7e32f38e859cf75))
+- **cli:** honor --json in envs encrypt ([9df7cbd](https://github.com/Phala-Network/phala-cloud/commit/9df7cbdce77a69633dca662446edb4b69b10fc35))
+- **cli:** report input validation errors as JSON under --json ([fc29088](https://github.com/Phala-Network/phala-cloud/commit/fc29088ec21bef14698ab078b3797778cabcaf72))
 ## [1.3.1-beta.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.0...cli-v1.3.1-beta.1) (2026-12-09)
 
 ### ⚠ BREAKING CHANGE
