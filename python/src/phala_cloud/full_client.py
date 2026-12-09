@@ -17,6 +17,7 @@ from .action_responses import (
     AppEnvPubkeyResponse,
     AppFilterOptionsResponse,
     AppLaunchTokenResponse,
+    AppLaunchTokenStatusResponse,
     AppRevisionDetailResponse,
     AppRevisionsResponse,
     CommitCvmProvisionResponseV20260121,
@@ -50,6 +51,7 @@ from .action_responses import (
     RefreshInstanceIdsResponseV20260121,
     RefreshInstanceIdsResponseV20260522,
     SshKeyResponse,
+    StageAppLaunchTokenResponse,
     SyncGithubSshKeysResponse,
     WorkspaceNodesResponse,
     WorkspaceQuotasResponse,
@@ -299,8 +301,16 @@ class AppRevisionsRequest(_AliasModel):
 
 class SetAppLaunchTokenRequest(_AliasModel):
     app_id: str = Field(alias="appId")
-    # Token to set (at least 32 bytes). Leave unset to have Phala Cloud generate one.
+    # Token to issue (at least 32 bytes). Leave unset to have Phala Cloud generate one.
     launch_token: str | None = None
+
+
+class StageAppLaunchTokenRequest(_AliasModel):
+    app_id: str = Field(alias="appId")
+    # Stage the newest token's hash ("newest"), or the removal of the hash ("none").
+    target: Literal["newest", "none"]
+    # Check and preview every CVM without storing any draft.
+    dry_run: bool = False
 
 
 class CreateAppInstanceRequest(NodeSelectionRequest, _AliasModel):
@@ -777,6 +787,12 @@ class _ExtMixin:
             return ManagedInitScriptsResponse
         if m == "POST" and re.fullmatch(r"/apps/[^/]+/launch-token", path):
             return AppLaunchTokenResponse
+        if m == "GET" and re.fullmatch(r"/apps/[^/]+/launch-token", path):
+            return AppLaunchTokenStatusResponse
+        if m == "POST" and re.fullmatch(r"/apps/[^/]+/launch-token/stage", path):
+            return StageAppLaunchTokenResponse
+        if m == "POST" and re.fullmatch(r"/apps/[^/]+/launch-token/cancel", path):
+            return type(None)
         if m == "GET" and re.fullmatch(r"/cvms/[^/]+/gpu-status", path):
             return CvmGpuStatus
         if m == "GET" and re.fullmatch(r"/cvms/[^/]+", path):
@@ -1791,14 +1807,45 @@ class PhalaCloud(_SyncBase, _ExtMixin):
     ) -> SafeResult[AppLaunchTokenResponse]:
         return self.safe(self.set_app_launch_token, request)
 
-    def clear_app_launch_token(self, request: AppIdRequest | Mapping[str, Any]) -> None:
+    def get_app_launch_token_status(
+        self, request: AppIdRequest | Mapping[str, Any]
+    ) -> AppLaunchTokenStatusResponse:
         req = AppIdRequest.model_validate(request)
-        self.request("DELETE", f"/apps/{req.app_id}/launch-token")
+        return cast(
+            AppLaunchTokenStatusResponse,
+            self.get(f"/apps/{req.app_id}/launch-token"),
+        )
 
-    def safe_clear_app_launch_token(
+    def safe_get_app_launch_token_status(
+        self, request: AppIdRequest | Mapping[str, Any]
+    ) -> SafeResult[AppLaunchTokenStatusResponse]:
+        return self.safe(self.get_app_launch_token_status, request)
+
+    def stage_app_launch_token(
+        self, request: StageAppLaunchTokenRequest | Mapping[str, Any]
+    ) -> StageAppLaunchTokenResponse:
+        req = StageAppLaunchTokenRequest.model_validate(request)
+        return cast(
+            StageAppLaunchTokenResponse,
+            self.post(
+                f"/apps/{req.app_id}/launch-token/stage",
+                json={"target": req.target, "dry_run": req.dry_run},
+            ),
+        )
+
+    def safe_stage_app_launch_token(
+        self, request: StageAppLaunchTokenRequest | Mapping[str, Any]
+    ) -> SafeResult[StageAppLaunchTokenResponse]:
+        return self.safe(self.stage_app_launch_token, request)
+
+    def cancel_app_launch_token_change(self, request: AppIdRequest | Mapping[str, Any]) -> None:
+        req = AppIdRequest.model_validate(request)
+        self.request("POST", f"/apps/{req.app_id}/launch-token/cancel", json={})
+
+    def safe_cancel_app_launch_token_change(
         self, request: AppIdRequest | Mapping[str, Any]
     ) -> SafeResult[None]:
-        return self.safe(self.clear_app_launch_token, request)
+        return self.safe(self.cancel_app_launch_token_change, request)
 
     def refresh_cvm_instance_id(
         self, request: RefreshCvmInstanceIdRequest | Mapping[str, Any]
@@ -2982,14 +3029,47 @@ class AsyncPhalaCloud(_AsyncBase, _ExtMixin):
     ) -> SafeResult[AppLaunchTokenResponse]:
         return await self.safe(self.set_app_launch_token, request)
 
-    async def clear_app_launch_token(self, request: AppIdRequest | Mapping[str, Any]) -> None:
+    async def get_app_launch_token_status(
+        self, request: AppIdRequest | Mapping[str, Any]
+    ) -> AppLaunchTokenStatusResponse:
         req = AppIdRequest.model_validate(request)
-        await self.request("DELETE", f"/apps/{req.app_id}/launch-token")
+        return cast(
+            AppLaunchTokenStatusResponse,
+            await self.get(f"/apps/{req.app_id}/launch-token"),
+        )
 
-    async def safe_clear_app_launch_token(
+    async def safe_get_app_launch_token_status(
+        self, request: AppIdRequest | Mapping[str, Any]
+    ) -> SafeResult[AppLaunchTokenStatusResponse]:
+        return await self.safe(self.get_app_launch_token_status, request)
+
+    async def stage_app_launch_token(
+        self, request: StageAppLaunchTokenRequest | Mapping[str, Any]
+    ) -> StageAppLaunchTokenResponse:
+        req = StageAppLaunchTokenRequest.model_validate(request)
+        return cast(
+            StageAppLaunchTokenResponse,
+            await self.post(
+                f"/apps/{req.app_id}/launch-token/stage",
+                json={"target": req.target, "dry_run": req.dry_run},
+            ),
+        )
+
+    async def safe_stage_app_launch_token(
+        self, request: StageAppLaunchTokenRequest | Mapping[str, Any]
+    ) -> SafeResult[StageAppLaunchTokenResponse]:
+        return await self.safe(self.stage_app_launch_token, request)
+
+    async def cancel_app_launch_token_change(
+        self, request: AppIdRequest | Mapping[str, Any]
+    ) -> None:
+        req = AppIdRequest.model_validate(request)
+        await self.request("POST", f"/apps/{req.app_id}/launch-token/cancel", json={})
+
+    async def safe_cancel_app_launch_token_change(
         self, request: AppIdRequest | Mapping[str, Any]
     ) -> SafeResult[None]:
-        return await self.safe(self.clear_app_launch_token, request)
+        return await self.safe(self.cancel_app_launch_token_change, request)
 
     async def refresh_cvm_instance_id(
         self, request: RefreshCvmInstanceIdRequest | Mapping[str, Any]

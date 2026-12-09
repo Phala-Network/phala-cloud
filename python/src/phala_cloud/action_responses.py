@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import Field
 
 from .models.apps import AppRevisionDetailResponse as AppRevisionDetailResponse
@@ -258,9 +260,6 @@ class CvmUserConfigResponse(CloudModel):
     hostname: str | None = None
     ssh_authorized_keys: list[str] = Field(default_factory=list)
     default_gateway_domain: str | None = None
-    # The app's launch token, set only when the CVM's compose carries
-    # requirements.launch_token_hash.
-    launch_token: str | None = None
 
 
 class CvmAnnotationsResponse(CloudModel):
@@ -274,10 +273,58 @@ class CvmAnnotationsResponse(CloudModel):
 
 
 class AppLaunchTokenResponse(CloudModel):
-    # The app's new launch token. Returned only here, once.
+    # The issued launch token. Returned only here, once.
     launch_token: str
     # Value for compose requirements.launch_token_hash of every CVM of the app.
     launch_token_hash: str
+
+
+class AppLaunchTokenCvmStatus(CloudModel):
+    vm_uuid: str
+    name: str | None = None
+    # Whether the stored compose carries a hash; None when it could not be read.
+    requires_token: bool | None = None
+    # Whether the CVM is already where the change is going.
+    at_target: bool
+    has_staged_change: bool
+    # The hash the CVM's stored compose carries; None when it carries none.
+    launch_token_hash: str | None = None
+    # The hash the draft leaves the CVM with; None when the draft removes the hash.
+    staged_launch_token_hash: str | None = None
+
+
+class AppLaunchTokenStatusResponse(CloudModel):
+    # "off": no CVM carries a hash; "on": every CVM carries the same one; "changing": otherwise.
+    state: Literal["off", "on", "changing"]
+    # Where the CVMs are going: to target_hash ("token") or to no hash ("none"); None when idle.
+    change_target: Literal["token", "none"] | None = None
+    # Hash of the token the change moves to. Never the token.
+    target_hash: str | None = None
+    cvm_total: int
+    cvm_applied: int
+    cvms: list[AppLaunchTokenCvmStatus]
+
+
+class StagedAppLaunchTokenCvm(CloudModel):
+    vm_uuid: str
+    name: str | None = None
+    # "staged": added to the draft; "preview": dry run; "skipped": already at the target.
+    status: Literal["staged", "preview", "skipped", "error"]
+    current_compose_hash: str | None = None
+    preview_compose_hash: str | None = None
+    # The compose hash changes on a contract-owned KMS, so applying needs on-chain registration.
+    needs_onchain_registration: bool | None = None
+    # Unified diff of the CVM's effective compose for this change; None when skipped or on error.
+    diff: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+class StageAppLaunchTokenResponse(CloudModel):
+    # The hash staged; None when removing the hash.
+    target_hash: str | None = None
+    dry_run: bool
+    cvms: list[StagedAppLaunchTokenCvm]
 
 
 class CvmInitScript(CloudModel):

@@ -66,7 +66,7 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 | `--launch-token <token>`     |                         | Launch token (at least 32 bytes) the CVM must boot with                                                                                                                                         |
 | `--generate-launch-token`    | false                   | Gate the CVM with a launch token Phala Cloud generates for a new app (printed once), or with the app's existing token                                                                           |
 | `--clear-init-scripts`       | false                   | Update only: remove every init script; cannot be combined with `--init-script`                                                                                                                  |
-| `--launch-token-hash <hash>` |                         | Update only: set `requirements.launch_token_hash` to the hash printed by `phala apps launch-token set`; `""` removes it                                                                         |
+| `--launch-token-hash <hash>` |                         | Update only: set `requirements.launch_token_hash` and restart the CVM now; `""` removes it. To stage the change instead, use `phala apps launch-token set`                                      |
 | `--event-log-version <1\|2>` |                         | Event log digest format (dstack OS 0.6.0+)                                                                                                                                                      |
 | `--ephemeral-data-disk`      |                         | Format the data disk on every boot (dstack OS 0.6.3+); `--no-ephemeral-data-disk` sets it to false                                                                                              |
 | `--gpu-policy <preset>`      |                         | GPU CVMs: set `requirements.gpu_policy` to `attestation-off` or `devtools`. On update, replaces the stored policy. See [gpu-policy](./gpu-policy.md)                                            |
@@ -102,7 +102,7 @@ With `--cvm-id` (or a CVM ID in `phala.toml`), deploy sends the compose file and
 - `--secure-time`, `--gateway` / `--no-gateway`, `--event-log-version`, `--ephemeral-data-disk` / `--no-ephemeral-data-disk` (sent as a compose merge patch)
 - `--gpu-policy` and `--gpu-policy-file` (replace the whole GPU policy; to remove the policy use `phala gpu-policy reset`)
 - `--init-script` (replaces the CVM's init scripts), `--clear-init-scripts` (removes them all) and `--confirm-data-wipe`
-- `--launch-token-hash` (must be the hash of the app's launch token; `""` removes it)
+- `--launch-token-hash` (must be the hash of a token the app has issued; `""` removes it)
 - `--platform` (replaces `requirements.platforms`)
 
 Turning on an init script or `--ephemeral-data-disk` that erases data or leaves existing container data on disk unused needs `--confirm-data-wipe`. If you leave it out, the server rejects the update and the CLI tells you to rerun with the flag. Turning the gateway off removes the CVM from the gateway after the update.
@@ -140,7 +140,7 @@ A list that leaves out the platform the CVM is placed on makes it fail to boot. 
 
 ## Launch token
 
-`--launch-token` or `--generate-launch-token` makes the guest check the app's launch token on every boot before it gets its keys. A generated token is printed once, after the CVM is created; store it. Phala Cloud and the node operator can read the token, so it only protects against parties who know the public compose. To rotate or clear an app's token, see `phala apps launch-token` in [apps](./apps.md).
+`--launch-token` or `--generate-launch-token` makes the guest check a launch token on every boot before it gets its keys. For a new app, the token is printed once, after the CVM is created; store it. If the app already has tokens, `--launch-token` must be one it issued and `--generate-launch-token` reuses its newest token, so nothing is printed. Phala Cloud and the node operator can read the token, so it only protects against parties who know the public compose. To turn an app's token on or off with staged drafts and no immediate restart, see `phala apps launch-token` in [apps](./apps.md). `--launch-token-hash` has no staging mode: it applies the change and restarts the CVM right away.
 
 ## Pre-launch script behavior
 

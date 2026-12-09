@@ -274,7 +274,7 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "launch-token-hash",
 			description:
-				'Set requirements.launch_token_hash of an existing CVM to the hash printed by `phala apps launch-token set`; "" removes it. Update only.',
+				'Set requirements.launch_token_hash of an existing CVM and restart it now; "" removes it. To stage the change and apply it later, use `phala apps launch-token set`. Update only.',
 			type: "string",
 			target: "launchTokenHash",
 			group: "advanced",

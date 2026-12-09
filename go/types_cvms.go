@@ -666,8 +666,7 @@ type CVMNetwork = GenericObject
 type CVMContainersStats = GenericObject
 
 // CVMUserConfig represents CVM user configuration: hostname,
-// ssh_authorized_keys, default_gateway_domain and, when the CVM's compose
-// carries requirements.launch_token_hash, the app's launch_token.
+// ssh_authorized_keys and default_gateway_domain.
 type CVMUserConfig = GenericObject
 
 // CVMActionResponseFields contains shared lifecycle action response fields.

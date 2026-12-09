@@ -188,18 +188,47 @@ $ phala apps --status running \
 
 ## Launch token
 
-`phala apps launch-token set <app_id> [--token <token>]` sets or rotates the app's launch token. Without `--token` (at least 32 bytes), Phala Cloud generates one. The token and its hash are printed once; store the token.
-
-`phala apps launch-token clear <app_id>` removes the token.
-
-The token gates every boot of a CVM whose compose carries `requirements.launch_token_hash`. Changing the app token does not change any compose, so after `set`, point each CVM at the new hash before its next boot, or it fails to boot:
+The launch token gates every boot of a CVM whose compose carries `requirements.launch_token_hash`. An app keeps every token it has issued and never deletes one; the newest token is the one you stage. A CVM boots with the token its compose names, so older revisions that name an older token keep booting. Turning the token on or off changes each CVM's compose, so every change is staged as a CVM draft first. Nothing restarts until you apply a draft. To revoke a leaked token, remove its compose hash from the KMS allowlist.
 
 ```bash
-phala apps launch-token set 0123456789abcdef0123456789abcdef01234567
-phala deploy --cvm-id app_123 --launch-token-hash <printed hash>
+phala apps launch-token status <app_id> [--json]
+phala apps launch-token set <app_id> [--token <token>] [--no-stage]
+phala apps launch-token stage <app_id> [--target newest|none] [--dry-run]
+phala apps launch-token cancel <app_id>
 ```
 
-Before `clear`, remove the hash from every CVM of the app with `phala deploy --cvm-id <id> --launch-token-hash ""`. Phala Cloud and the node operator can read the token, so it only protects against parties who know the public compose.
+- `status` shows the app's state: `off` (no CVM carries a hash and no draft sets one), `on` (every CVM carries the same hash and no draft changes it) or `changing`. While a change is under way it shows where the CVMs are going and how many are already there. For each CVM it shows whether the compose requires a token (`unknown` when the compose could not be read), the hash it carries, and the hash its staged draft sets or removes.
+- `set` issues a token and prints it once; store it. Without `--token` (at least 32 bytes), Phala Cloud generates one. It then previews the stage with a dry run and stages a draft on every CVM, and shows the per-CVM results with the compose diff (the preview alone when no CVM would change). `--no-stage` only issues the token.
+- `stage` stages the newest token's hash (`--target newest`, the default) or the removal of the hash (`--target none`) on every CVM. `--dry-run` previews without storing any draft. A CVM that fails is reported in its own result and does not stop the others.
+- `cancel` removes the staged launch token entries from every CVM's draft. Other staged changes and all tokens stay, and repeating it changes nothing.
+
+Turn the launch token on, or move to a newer token, in two steps:
+
+```bash
+# 1. Issue a token and stage its hash on every CVM
+phala apps launch-token set 0123456789abcdef0123456789abcdef01234567
+
+# 2. Review and apply each CVM's draft. Applying restarts the CVM.
+phala cvms draft show <cvm_id>
+phala cvms draft apply <cvm_id> --wait
+```
+
+When every CVM has applied its draft, `phala apps launch-token status <app_id>` reports the state `on`.
+
+To turn the launch token off, stage the removal of the hash and apply each CVM's draft. Once every CVM has applied it, the state is `off`:
+
+```bash
+phala apps launch-token stage 0123456789abcdef0123456789abcdef01234567 --target none
+phala cvms draft apply <cvm_id> --wait
+```
+
+The next steps list every CVM that holds a staged draft, including drafts from an earlier run. A CVM whose compose could not be read gets its own line instead.
+
+With `--json`, any failure is a failure envelope (`success: false`) and exit code 1. This includes CVMs that could not be staged. `set` always puts `launch_token` and `launch_token_hash` under `details` of a failure after the token was created, because the token is shown only once.
+
+A staged compose change can need an on-chain registration on a contract-owned KMS; the results mark those CVMs, and `phala cvms draft apply` takes the signing key.
+
+`phala deploy --cvm-id <id> --launch-token-hash <hash>` still sets a CVM's hash directly, but it applies the change and restarts the CVM immediately. Phala Cloud and the node operator can read the token, so it only protects against parties who know the public compose.
 
 ## List and revoke registered compose hashes
 

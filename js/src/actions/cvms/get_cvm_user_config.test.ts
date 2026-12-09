@@ -3,7 +3,7 @@ import type { Client } from "../../client";
 import { getCvmUserConfig } from "./get_cvm_user_config";
 
 describe("getCvmUserConfig", () => {
-  it("returns the app launch token", async () => {
+  it("drops a launch token an older backend may still send", async () => {
     const mockClient = {
       get: vi.fn().mockResolvedValue({
         hostname: "my-cvm",
@@ -16,6 +16,10 @@ describe("getCvmUserConfig", () => {
     const result = await getCvmUserConfig(mockClient, { id: "my-cvm" });
 
     expect(mockClient.get).toHaveBeenCalledWith("/cvms/my-cvm/user_config");
-    expect(result.launch_token).toBe("t".repeat(32));
+    expect(result).toEqual({
+      hostname: "my-cvm",
+      ssh_authorized_keys: [],
+      default_gateway_domain: null,
+    });
   });
 });

@@ -224,7 +224,7 @@ resp, err := client.PatchCVM(ctx, "cvm-id", &phala.PatchCVMRequest{
 })
 ```
 
-To gate CVMs with a launch token, set `LaunchToken` or `GenerateLaunchToken` on create (the commit response carries a newly issued token once). To rotate, call `SetAppLaunchToken`, then set each CVM's `Requirements.LaunchTokenHash` to the returned hash before it restarts; `ClearAppLaunchToken` removes the token after every CVM dropped the hash. Phala Cloud and the node operator can read the token, so it protects only against parties who know the public compose.
+To gate CVMs with a launch token, set `LaunchToken` or `GenerateLaunchToken` on create (the commit response carries a newly issued token once). To add or change the token later, call `SetAppLaunchToken`; the app keeps every token it has issued. Then call `StageAppLaunchToken` with `LaunchTokenTargetNewest` to stage its hash on every CVM as a draft (`DryRun` previews each CVM with its compose diff), and apply each CVM's draft. `LaunchTokenTargetNone` stages the removal of the hash. `GetAppLaunchTokenStatus` reports whether the token is `off`, `on` or `changing`, and `CancelAppLaunchTokenChange` drops the staged launch token entries without touching any token. Phala Cloud and the node operator can read the token, so it protects only against parties who know the public compose.
 
 A compose-file update takes the whole app compose at the top level. Read it with `GetCVMComposeFile`, change the fields you need, and send it back with `ConfirmDataWipe` when turning on `docker_cleanup`, `runtime_tmpfs` or `requirements.ephemeral_data_disk`. Unknown compose keys stay on `ComposeFile.Extra` so the round trip does not drop them.
 
