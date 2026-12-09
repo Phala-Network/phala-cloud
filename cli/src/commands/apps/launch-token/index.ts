@@ -297,7 +297,7 @@ const runSet = guarded<AppsLaunchTokenSetCommandInput>(
 				`Launch token hash: ${launch_token_hash}`,
 			]);
 			logger.warn(
-				"This is the only time the launch token is shown. Store it. Every CVM is unchanged until you apply its draft.",
+				"This is the only time the launch token is shown. Store it. No CVM changes until you apply its staged draft.",
 			);
 		}
 		if (input.noStage) {
