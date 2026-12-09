@@ -1,3 +1,12 @@
+## [0.6.0](https://github.com/Phala-Network/phala-cloud/compare/python-v0.5.0...python-v0.6.0) (2026-12-09)
+
+### ⚠ BREAKING CHANGE
+
+* **python:** align launch token methods with the keep-every-token model
+
+### feat
+
+* **python:** align launch token methods with the keep-every-token model ([d35e508](https://github.com/Phala-Network/phala-cloud/commit/d35e5089bf1a94a735b083b09f1455d6f078ddb5))
 ## [0.5.0](https://github.com/Phala-Network/phala-cloud/compare/python-v0.4.6...python-v0.5.0) (2026-12-07)
 
 ### feat
