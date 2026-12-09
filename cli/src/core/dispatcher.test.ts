@@ -91,6 +91,32 @@ describe("dispatchCommand missing required argument", () => {
 	});
 });
 
+describe("dispatchCommand validation errors under --json", () => {
+	test("reports an invalid value as the JSON failure envelope", async () => {
+		const result = await dispatch(
+			makeDefinition(z.object({ target: z.string().min(5) })),
+			["demo", "abc", "--json"],
+		);
+		expect(result.code).toBe(1);
+		expect(result.stderr).toBe("");
+		const payload = JSON.parse(result.stdout);
+		expect(payload.success).toBe(false);
+		expect(payload.error).toContain('Invalid value for "target"');
+	});
+
+	test("reports an unknown option as the JSON failure envelope", async () => {
+		const result = await dispatch(
+			makeDefinition(z.object({ target: z.string() })),
+			["demo", "abc", "--json", "--no-such-flag"],
+		);
+		expect(result.code).toBe(1);
+		expect(result.stderr).toBe("");
+		const payload = JSON.parse(result.stdout);
+		expect(payload.success).toBe(false);
+		expect(payload.error).toContain("no-such-flag");
+	});
+});
+
 describe("dispatchCommand offlineWhenOption", () => {
 	function makeOfflineDefinition(): CommandDefinition {
 		return {
