@@ -94,6 +94,7 @@ describe("envs encrypt --pubkey (offline)", () => {
 				pubkey: publicKey,
 				noNewline: false,
 				interactive: false,
+				json: false,
 			},
 			makeContext({ failures }),
 		);
@@ -113,6 +114,7 @@ describe("envs encrypt --pubkey (offline)", () => {
 				pubkey: publicKey,
 				noNewline: true,
 				interactive: false,
+				json: false,
 			},
 			makeContext({ failures: [] }),
 		);
@@ -134,6 +136,7 @@ describe("envs encrypt --pubkey (offline)", () => {
 				kmsPubkey: kmsPublicKey,
 				noNewline: false,
 				interactive: false,
+				json: false,
 			},
 			makeContext({ failures }),
 		);
@@ -157,6 +160,7 @@ describe("envs encrypt --pubkey (offline)", () => {
 				kmsPubkey: `0x${kmsPublicKey.toUpperCase()}`,
 				noNewline: false,
 				interactive: false,
+				json: false,
 			},
 			makeContext({ failures }),
 		);
@@ -179,6 +183,7 @@ describe("envs encrypt --pubkey (offline)", () => {
 				kmsPubkey: "cc".repeat(33),
 				noNewline: false,
 				interactive: false,
+				json: false,
 			},
 			makeContext({ failures }),
 		);
@@ -201,6 +206,7 @@ describe("envs encrypt --pubkey (offline)", () => {
 				kmsPubkey: kmsPublicKey,
 				noNewline: false,
 				interactive: false,
+				json: false,
 			},
 			makeContext({ failures }),
 		);
@@ -227,6 +233,7 @@ describe("envs encrypt --pubkey (offline)", () => {
 					kmsPubkey: kmsPublicKey,
 					noNewline: false,
 					interactive: false,
+					json: false,
 				},
 				makeContext({ failures }),
 			);
@@ -241,6 +248,35 @@ describe("envs encrypt --pubkey (offline)", () => {
 		}
 	});
 
+	test("emits the ciphertext in the JSON success envelope with --json", async () => {
+		const successes: unknown[] = [];
+		using stdout = captureStdout();
+		const context = {
+			...makeContext({ failures: [] }),
+			success(data: unknown) {
+				successes.push(data);
+			},
+		} as CommandContext;
+
+		const code = await envsEncryptCommand.run(
+			{
+				env: ["SECRET=value"],
+				pubkey: publicKey,
+				noNewline: false,
+				interactive: false,
+				json: true,
+			},
+			context,
+		);
+
+		expect(code).toBe(0);
+		expect(stdout.text()).toBe("");
+		expect(successes).toHaveLength(1);
+		expect(successes[0]).toEqual({
+			encrypted_env: expect.stringMatching(/^[0-9a-f]+$/),
+		});
+	});
+
 	test("points to --pubkey when neither a CVM ID nor a public key is given", async () => {
 		const failures: string[] = [];
 
@@ -249,6 +285,7 @@ describe("envs encrypt --pubkey (offline)", () => {
 				env: ["SECRET=value"],
 				noNewline: false,
 				interactive: false,
+				json: false,
 			},
 			makeContext({ failures }),
 		);
