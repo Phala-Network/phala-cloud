@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Client } from "../../client";
+import { type Client, createClient } from "../../client";
 import { MAX_COMPOSE_PAYLOAD_BYTES } from "../../types/app_compose";
 import { provisionCvm, ProvisionCvmRequestSchema } from "./provision_cvm";
 
@@ -355,6 +355,30 @@ describe("provisionCvm (wire-level)", () => {
     const result = await provisionCvm(mockClient, { ...baseRequest, node: "usw5" });
     expect(getRequestBody().node).toBe("usw5");
     expect(result.token).toBe("prepare-token");
+  });
+
+  it("rejects a mistyped GPU rental option before fetching and accepts empty options", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(mockResponse));
+    vi.stubGlobal("fetch", fetch);
+    const client = createClient({ baseURL: "https://api.test.com/api/v1" });
+    try {
+      const gpuRental = { auto_renew: false, committment_days: 30 };
+      await expect(
+        provisionCvm(client, { ...baseRequest, gpu_rental: gpuRental }),
+      ).rejects.toMatchObject({
+        issues: [{ code: "unrecognized_keys", keys: ["committment_days"], path: ["gpu_rental"] }],
+      });
+      expect(fetch).not.toHaveBeenCalled();
+
+      await expect(provisionCvm(client, { ...baseRequest, gpu_rental: {} })).resolves.toEqual(
+        mockResponse,
+      );
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const [, init] = fetch.mock.calls[0];
+      expect(JSON.parse(String(init?.body)).gpu_rental).toEqual({});
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each(["node_id", "teepod_id"])("rejects legacy %s even with passthrough", async (key) => {

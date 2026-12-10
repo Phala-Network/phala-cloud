@@ -180,7 +180,7 @@ import { isValidHostname } from "../../utils/hostname";
 
 const GpuRentalPlanSchema = z.enum(["on_demand", "commitment"]);
 
-export const GpuRentalLaunchOptionsSchema = z.object({
+export const GpuRentalLaunchOptionsSchema = z.strictObject({
   sku_price_id: z.string().nullish(),
   plan: GpuRentalPlanSchema.nullish(),
   commitment_days: z.number().int().positive().nullish(),
