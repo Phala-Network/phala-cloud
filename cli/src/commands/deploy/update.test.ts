@@ -2135,7 +2135,7 @@ describe("phala deploy --cvm-id", () => {
 		[{ launchToken: "t".repeat(32) }, "--launch-token"],
 		[{ generateLaunchToken: true }, "--generate-launch-token"],
 		[{ gpuRental: true }, "--gpu-rental"],
-		[{ gpuRental: false }, "--gpu-rental"],
+		[{ gpuRental: false }, "--no-gpu-rental"],
 	])("rejects create-only flag %p before any request", async (flags, flag) => {
 		const { exitCode, failure } = await deploy(flags);
 

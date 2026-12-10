@@ -270,7 +270,11 @@ function readScriptFile(filePath: string, missingMessage: string): string {
 export function assertUpdatableOptions(options: Options): void {
 	const flags = CREATE_ONLY_FLAGS.filter(
 		([key]) => options[key] !== undefined,
-	).map(([, flag]) => flag);
+	).map(([key, flag]) =>
+		key === "gpuRental" && options.gpuRental === false
+			? "--no-gpu-rental"
+			: flag,
+	);
 	if (flags.length > 0) {
 		throw new Error(
 			`${flags.join(", ")} cannot be changed on an existing CVM. Remove ${flags.length === 1 ? "it" : "them"} to update the CVM, or deploy a new CVM.`,
