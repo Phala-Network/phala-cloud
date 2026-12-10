@@ -238,6 +238,15 @@ export function renderRecordChecks(records: readonly DnsRecordCheck[]): string {
 		.join("");
 }
 
+export function recordsOfType(
+	records: readonly ExpectedDnsRecord[],
+	type: string,
+): ExpectedDnsRecord[] {
+	return records.filter(
+		(record) => record.record_type.toLowerCase() === type.toLowerCase(),
+	);
+}
+
 /** Render the records a user still has to publish. */
 export function renderExpectedRecords(
 	records: readonly ExpectedDnsRecord[],

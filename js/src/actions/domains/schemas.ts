@@ -20,6 +20,8 @@ export const AppDomainSchema = z.object({
   port: z.number().int(),
   dns_verified_at: z.string().nullable().optional(),
   dns_error: z.string().nullable().optional(),
+  dns_setup_step: z.enum(["txt", "cname", "done"]).optional(),
+  dns_checked_at: z.string().nullable().optional(),
   routing_status: RoutingStatusSchema.nullable().optional(),
   routing_checked_at: z.string().nullable().optional(),
   dns_zone: z.string().nullable().optional(),

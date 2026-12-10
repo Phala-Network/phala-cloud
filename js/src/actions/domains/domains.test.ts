@@ -94,6 +94,21 @@ describe("domain actions", () => {
     expect(result.items[0]?.expected_records[0]?.record_type).toBe("CNAME");
   });
 
+  it("keeps dns_setup_step and dns_checked_at from the list payload", async () => {
+    client.get.mockResolvedValue({
+      items: [
+        {
+          ...domainFields,
+          dns_setup_step: "cname",
+          dns_checked_at: "2026-12-07T00:00:00Z",
+        },
+      ],
+    });
+    const result = await listAppDomains(mockClient, { appId: APP_ID });
+    expect(result.items[0]?.dns_setup_step).toBe("cname");
+    expect(result.items[0]?.dns_checked_at).toBe("2026-12-07T00:00:00Z");
+  });
+
   it("getAppDomainGuide calls GET /apps/{id}/domains/guide", async () => {
     client.get.mockResolvedValue({
       gateway_domain_suffix: "dstack-pha-prod5.phala.network",
