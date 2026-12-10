@@ -30,7 +30,7 @@ import {
 	toHex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { deployCommandMeta } from "./command";
+import { deployCommandMeta, deployCommandSchema } from "./command";
 import { buildCommandSchemaInput } from "@/src/core/input-builder";
 import { parseCommandArguments } from "@/src/core/parser";
 import {
@@ -410,6 +410,19 @@ async function deploy(
 		context,
 	);
 	return { exitCode, failure };
+}
+
+function deployGpuFromFlags(flags: readonly string[]) {
+	const argv = [
+		"--compose",
+		composePath,
+		"--instance-type",
+		"h200.small",
+		...flags,
+	];
+	const parsed = parseCommandArguments(argv, deployCommandMeta.options);
+	const { options } = buildCommandSchemaInput(deployCommandMeta, parsed);
+	return deploy(deployCommandSchema.parse({ ...options, json: true }), argv);
 }
 
 function prepareRequest(): Recorded {
@@ -1367,6 +1380,25 @@ describe("phala deploy on-chain create finality", () => {
 });
 
 describe("phala deploy (create)", () => {
+	test.each([
+		["the flag is absent", []],
+		["the flag is false", ["--no-gpu-rental"]],
+	] as const)(
+		"deploys a GPU CVM without rental terms when %s",
+		async (_scenario, flags) => {
+			const { exitCode, failure } = await deployGpuFromFlags(flags);
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			const { body } = prepareRequest();
+			expect(body).toMatchObject({ instance_type: "h200.small" });
+			expect(body).not.toHaveProperty("gpu_rental");
+			expect(JSON.parse(stdout)).toMatchObject({
+				vm_uuid: CREATED_CVM.vm_uuid,
+			});
+		},
+	);
+
 	test("redacts the payment-stage request and nested API error from both error outputs", async () => {
 		respondCommit = () => requireGpuRentalPayment(Date.now() + 60_000);
 		respondGet = () =>
@@ -1502,7 +1534,7 @@ describe("phala deploy (create)", () => {
 				});
 			};
 
-			const { exitCode, failure } = await deploy({ compose: composePath });
+			const { exitCode, failure } = await deployGpuFromFlags(["--gpu-rental"]);
 			expect(exitCode).toBe(outcome.exitCode);
 			expect(requests.map((r) => [r.method, r.path])).toEqual([
 				["POST", "/api/v1/cvms"],
@@ -1510,6 +1542,11 @@ describe("phala deploy (create)", () => {
 				["GET", challenge.poll_url],
 				...(outcome.exitCode === 0 ? [["GET", challenge.poll_url]] : []),
 			]);
+			const { body } = prepareRequest();
+			expect(body).toMatchObject({ instance_type: "h200.small" });
+			expect(body?.gpu_rental).toEqual({});
+			expect(requests[1]?.body).toMatchObject({ token: "prepare-token" });
+			expect(requests[1]?.body).not.toHaveProperty("gpu_rental");
 			if (outcome.exitCode === 0) {
 				expect(failure).toBeUndefined();
 				expect(JSON.parse(stdout)).toEqual({

@@ -33,13 +33,14 @@ async function main() {
   //
   // #1: provisioning CVM with compose file & instance type.
   //
-  // That's the minimum requirement, and all resources will be automatically allocated.
+  // Allow a GPU rental with default terms if no matching GPU is available immediately.
   // In this example, we skip the contract-owned dstack app and use the default KMS instead,
   // which will return app_id and app_env_encrypt_pubkey if provisioning succeeds.
   //
   const provision = await client.provisionCvm({
     name: "my-tee-gpu",
     instance_type: "h200.small",
+    gpu_rental: {},
     compose_file: {
       docker_compose_file: DOCKER_COMPOSE,
     },

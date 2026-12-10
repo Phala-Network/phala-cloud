@@ -66,6 +66,15 @@ export const deployCommandMeta: CommandMeta = {
 			group: "basic",
 		},
 		{
+			name: "gpu-rental",
+			description:
+				"Allow a GPU rental with default terms if no matching GPU is available for immediate deployment. Create only.",
+			type: "boolean",
+			target: "gpuRental",
+			negatedName: "no-gpu-rental",
+			group: "basic",
+		},
+		{
 			name: "vcpu",
 			description: "Use --instance-type instead",
 			type: "string",
@@ -461,6 +470,10 @@ export const deployCommandMeta: CommandMeta = {
 			value: "phala deploy --instance-type tdx.medium",
 		},
 		{
+			name: "Deploy a GPU CVM and allow a rental if needed",
+			value: "phala deploy --instance-type h200.small --gpu-rental",
+		},
+		{
 			name: "Deploy to a physical node",
 			value: "phala deploy --node usw5",
 		},
@@ -550,6 +563,7 @@ export const deployCommandSchema = z
 		apiToken: z.string().optional(),
 		name: z.string().optional(),
 		instanceType: z.string().optional(),
+		gpuRental: z.boolean().optional(),
 		vcpu: z.string().optional(),
 		memory: z.string().optional(),
 		diskSize: z.string().optional(),

@@ -143,6 +143,7 @@ interface Options {
 	name?: string;
 	compose?: string;
 	instanceType?: string;
+	gpuRental?: boolean;
 	vcpu?: string;
 	memory?: string;
 	diskSize?: string;
@@ -240,6 +241,7 @@ const CREATE_ONLY_FLAGS: ReadonlyArray<readonly [keyof Options, string]> = [
 	["name", "--name"],
 	["region", "--region"],
 	["node", "--node"],
+	["gpuRental", "--gpu-rental"],
 	["customAppId", "--custom-app-id"],
 	["nonce", "--nonce"],
 	["keyProviderMode", "--key-provider-mode"],
@@ -1318,6 +1320,9 @@ export const buildProvisionPayload = (
 	// Only add user-specified parameters - let backend auto-match the rest
 	if (options.instanceType) {
 		payload.instance_type = options.instanceType;
+	}
+	if (options.gpuRental === true) {
+		payload.gpu_rental = {};
 	}
 
 	if (options.vcpu) {
