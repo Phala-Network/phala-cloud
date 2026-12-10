@@ -12,6 +12,8 @@ from phala_cloud import (
     GpuRentalLaunchOptions,
     GpuRentalPaymentRequiredError,
     PhalaCloud,
+    RequestError,
+    ResourceError,
 )
 from phala_cloud.full_client import CvmCreationRequest
 from phala_cloud.models.nodes import TeepodCapacity
@@ -35,12 +37,30 @@ def _gpu_rental_transport(request: httpx.Request) -> httpx.Response:
     if request.method == "GET":
         for header in ("X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace"):
             assert header not in request.headers
+        if request.url.path == _POLL_URL.replace("stage-token", "transport-token"):
+            raise httpx.ConnectError(f"Transport failed for {request.url}", request=request)
         if request.url.path == _POLL_URL.replace("stage-token", "redirect-token"):
             return httpx.Response(
                 307, headers={"Location": f"https://untrusted.example{_POLL_URL}"}
             )
         if request.url.path == _POLL_URL.replace("stage-token", "forbidden-token"):
-            return httpx.Response(403, json={"detail": "Stage unavailable"})
+            return httpx.Response(
+                403,
+                headers={"X-Request-ID": "payment-status-request"},
+                json={
+                    "error_code": "ERR-04-403",
+                    "message": f"Stage unavailable: {request.url}",
+                    "details": [
+                        {
+                            "field": "forbidden-token",
+                            "value": {"forbidden-token": [request.url.path]},
+                            "message": "Rejected forbidden-token",
+                        }
+                    ],
+                    "suggestions": ["Check forbidden-token"],
+                    "links": [{"url": _PAYMENT_CHALLENGE["payment_url"], "label": "Status"}],
+                },
+            )
         assert request.url.path == _POLL_URL
         return httpx.Response(200, json={"status": "pending", "order_id": "gord_0123456789"})
 
@@ -84,6 +104,28 @@ def _gpu_rental_transport(request: httpx.Request) -> httpx.Response:
     )
 
 
+def _assert_payment_status_error(error: ResourceError) -> None:
+    assert error.status_code == 403
+    assert error.request_id == "payment-status-request"
+    assert error.error_code == "ERR-04-403"
+    assert str(error) == (
+        "Stage unavailable: https://example.com/api/v1/gpu-rental/stages/REDACTED/status"
+    )
+    assert error.structured_details == [
+        {
+            "field": "REDACTED",
+            "value": {"REDACTED": ["/api/v1/gpu-rental/stages/REDACTED/status"]},
+            "message": "Rejected REDACTED",
+        }
+    ]
+    assert error.suggestions == ["Check REDACTED"]
+    assert error.links == [
+        {"url": "https://cloud.phala.com/pay/gpu-order/REDACTED", "label": "Status"}
+    ]
+    assert "forbidden-token" not in repr(error.detail)
+    assert "stage-token" not in repr(error.detail)
+
+
 def _assert_payment_logs(caplog: pytest.LogCaptureFixture) -> None:
     assert "stage-token" not in caplog.text
     assert "redirect-token" not in caplog.text
@@ -122,8 +164,12 @@ def test_gpu_rental_creation_sync(caplog: pytest.LogCaptureFixture) -> None:
         assert client.get_gpu_rental_stage_status(caught.value.payment.poll_url).status == "pending"
         with pytest.raises(ApiError, match="API redirects are not allowed"):
             client.get_gpu_rental_stage_status(_POLL_URL.replace("stage-token", "redirect-token"))
-        with pytest.raises(ApiError, match="Stage unavailable"):
+        with pytest.raises(ResourceError, match="Stage unavailable") as failure:
             client.get_gpu_rental_stage_status(_POLL_URL.replace("stage-token", "forbidden-token"))
+        _assert_payment_status_error(failure.value)
+        with pytest.raises(RequestError, match="stages/REDACTED/status") as transport:
+            client.get_gpu_rental_stage_status(_POLL_URL.replace("stage-token", "transport-token"))
+        assert transport.value.__context__ is None
         with pytest.raises(ValueError, match="Invalid GPU rental payment status URL"):
             client.get_gpu_rental_stage_status(f"https://untrusted.example{_POLL_URL}")
     _assert_payment_logs(caplog)
@@ -144,13 +190,20 @@ async def test_gpu_rental_creation_async(caplog: pytest.LogCaptureFixture) -> No
             await client.get_gpu_rental_stage_status(
                 _POLL_URL.replace("stage-token", "redirect-token")
             )
-        with pytest.raises(ApiError, match="Stage unavailable"):
+        with pytest.raises(ResourceError, match="Stage unavailable") as failure:
             await client.get_gpu_rental_stage_status(
                 _POLL_URL.replace("stage-token", "forbidden-token")
             )
+        _assert_payment_status_error(failure.value)
+        with pytest.raises(RequestError, match="stages/REDACTED/status") as transport:
+            await client.get_gpu_rental_stage_status(
+                _POLL_URL.replace("stage-token", "transport-token")
+            )
+        assert transport.value.__context__ is None
         outcome = await client.safe_commit_cvm_provision({"token": "payment-token"})
         assert not outcome.ok
         assert isinstance(outcome.error, GpuRentalPaymentRequiredError)
+        assert outcome.error.payment.payment_url == _PAYMENT_CHALLENGE["payment_url"]
         status = await client.get_gpu_rental_stage_status(outcome.error.payment.poll_url)
         assert status.order_id == "gord_0123456789"
         order = await client.commit_cvm_provision({"token": "paid-token"})

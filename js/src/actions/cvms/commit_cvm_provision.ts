@@ -1,3 +1,4 @@
+import type { FetchOptions } from "ofetch";
 import { z } from "zod";
 import { type Client, type SafeResult } from "../../client";
 import type { ApiVersion } from "../../types/client";
@@ -241,24 +242,37 @@ export async function getGpuRentalStageStatus(
   if (!/^\/api\/v1\/gpu-rental\/stages\/[A-Za-z0-9_-]+\/status$/.test(pollUrl)) {
     throw new Error("Invalid GPU rental payment status URL.");
   }
-  const { baseURL } = client.config;
+  const { baseURL, onRequest } = client.config;
   if (!baseURL) throw new Error("Missing API base URL.");
   const location = globalThis.location;
   const origin = location ? new URL(baseURL, location.href) : new URL(baseURL);
   const url = new URL(pollUrl, origin);
+  const hooks = Array.isArray(onRequest) ? onRequest : onRequest ? [onRequest] : [];
+  function omitAuth(options: FetchOptions) {
+    const headers = new Headers(options.headers);
+    for (const header of ["X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace"]) {
+      headers.delete(header);
+    }
+    options.headers = headers;
+    options.credentials = "omit";
+  }
+
   return GpuRentalStageStatusSchema.parse(
     await client.get(url.toString(), {
       credentials: "omit",
       retry: false,
       signal: options?.signal,
-      // The stage token is the only credential. Delete headers after ofetch
-      // merges them with the authenticated client's defaults.
-      onRequest({ options }) {
-        const headers = new Headers(options.headers);
-        for (const header of ["X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace"]) {
-          headers.delete(header);
+      // ofetch replaces its default hook for this request. Run the configured
+      // hooks without credentials, then strip any credentials they set.
+      async onRequest(context) {
+        omitAuth(context.options);
+        for (const hook of hooks) await hook(context);
+        omitAuth(context.options);
+        context.options.retry = false;
+        if (options?.signal) {
+          options.signal.throwIfAborted();
+          context.options.signal = options.signal;
         }
-        options.headers = headers;
       },
     }),
   );

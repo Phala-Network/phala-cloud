@@ -5,7 +5,7 @@ import logging
 import re
 import ssl
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any, Literal, TypedDict, cast
 from urllib.parse import quote, urljoin
@@ -300,7 +300,35 @@ def _gpu_rental_payment_error(error: ApiError) -> GpuRentalPaymentRequiredError 
     )
 
 
-_GPU_RENTAL_POLL_PATH = re.compile(r"/api/v1/gpu-rental/stages/[A-Za-z0-9_-]+/status")
+_GPU_RENTAL_POLL_PATH = re.compile(r"/api/v1/gpu-rental/stages/([A-Za-z0-9_-]+)/status")
+_GPU_RENTAL_STAGE_PATH = re.compile(
+    r"(/(?:gpu-rental/stages|(?:pay|token-grant)/gpu-order)/)[A-Za-z0-9_-]+"
+)
+
+
+def _redact_gpu_rental_stage_text(value: str, token: str) -> str:
+    return _GPU_RENTAL_STAGE_PATH.sub(r"\g<1>REDACTED", value.replace(token, "REDACTED"))
+
+
+def _redact_gpu_rental_stage_value(value: object, token: str) -> object:
+    if isinstance(value, str):
+        return _redact_gpu_rental_stage_text(value, token)
+    if isinstance(value, list):
+        return [_redact_gpu_rental_stage_value(item, token) for item in value]
+    if isinstance(value, dict):
+        return {
+            _redact_gpu_rental_stage_value(key, token): _redact_gpu_rental_stage_value(item, token)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _redact_gpu_rental_stage_error(error: ApiError, token: str) -> None:
+    # Preserve the original error type and metadata while removing tokens from
+    # both its rendered message and any structured fields from the response.
+    error.args = tuple(_redact_gpu_rental_stage_value(arg, token) for arg in error.args)
+    for key, value in vars(error).items():
+        setattr(error, key, _redact_gpu_rental_stage_value(value, token))
 
 
 class _RedactGpuRentalPollUrl(logging.Filter):
@@ -320,13 +348,27 @@ class _RedactGpuRentalPollUrl(logging.Filter):
 logging.getLogger("httpx").addFilter(_RedactGpuRentalPollUrl())
 
 
-def _gpu_rental_poll_request(base_url: httpx.URL, poll_url: str, version: str) -> httpx.Request:
-    if not _GPU_RENTAL_POLL_PATH.fullmatch(poll_url):
+def _gpu_rental_poll_request(
+    base_url: httpx.URL, poll_url: str, version: str
+) -> tuple[httpx.Request, str]:
+    match = _GPU_RENTAL_POLL_PATH.fullmatch(poll_url)
+    if match is None:
         raise ValueError("Invalid GPU rental payment status URL.")
     url = httpx.URL(urljoin(str(base_url), poll_url)).copy_with(username=None, password=None)
     # Build separately from the authenticated client so no default headers or
     # session cookies are merged into this token-authenticated request.
-    return httpx.Request("GET", url, headers={"X-Phala-Version": version})
+    return httpx.Request("GET", url, headers={"X-Phala-Version": version}), match[1]
+
+
+def _decode_gpu_rental_stage_status(
+    decode_or_raise: Callable[[httpx.Response], object], response: httpx.Response, token: str
+) -> GpuRentalStageStatus:
+    try:
+        data = decode_or_raise(response)
+    except ApiError as error:
+        _redact_gpu_rental_stage_error(error, token)
+        raise
+    return GpuRentalStageStatus.model_validate(data)
 
 
 def _replica_body(req: ReplicateCvmRequest) -> dict[str, Any]:
@@ -1151,12 +1193,17 @@ class PhalaCloud(_SyncBase, _ExtMixin):
 
     def get_gpu_rental_stage_status(self, poll_url: str) -> GpuRentalStageStatus:
         """Read the status at the payment challenge's relative poll URL."""
-        request = _gpu_rental_poll_request(self._client.base_url, poll_url, self.config.version)
+        request, token = _gpu_rental_poll_request(
+            self._client.base_url, poll_url, self.config.version
+        )
         try:
             response = self._client.send(request, auth=None, follow_redirects=False)
         except httpx.HTTPError as exc:
-            raise RequestError(str(exc)) from exc
-        return GpuRentalStageStatus.model_validate(self._decode_or_raise(response))
+            transport_error = RequestError(_redact_gpu_rental_stage_text(str(exc), token))
+        else:
+            return _decode_gpu_rental_stage_status(self._decode_or_raise, response, token)
+        # The original transport error includes the token-bearing request.
+        raise transport_error
 
     def get_cvm_compose_file(self, request: CvmIdRequest | Mapping[str, Any]) -> Any:
         cvm_id = CvmIdRequest.model_validate(request).resolved
@@ -2360,12 +2407,17 @@ class AsyncPhalaCloud(_AsyncBase, _ExtMixin):
 
     async def get_gpu_rental_stage_status(self, poll_url: str) -> GpuRentalStageStatus:
         """Read the status at the payment challenge's relative poll URL."""
-        request = _gpu_rental_poll_request(self._client.base_url, poll_url, self.config.version)
+        request, token = _gpu_rental_poll_request(
+            self._client.base_url, poll_url, self.config.version
+        )
         try:
             response = await self._client.send(request, auth=None, follow_redirects=False)
         except httpx.HTTPError as exc:
-            raise RequestError(str(exc)) from exc
-        return GpuRentalStageStatus.model_validate(self._decode_or_raise(response))
+            transport_error = RequestError(_redact_gpu_rental_stage_text(str(exc), token))
+        else:
+            return _decode_gpu_rental_stage_status(self._decode_or_raise, response, token)
+        # The original transport error includes the token-bearing request.
+        raise transport_error
 
     async def get_cvm_compose_file(self, request: CvmIdRequest | Mapping[str, Any]) -> Any:
         cvm_id = CvmIdRequest.model_validate(request).resolved

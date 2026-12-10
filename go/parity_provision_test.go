@@ -106,7 +106,7 @@ func TestGPURentalProvisionWire(t *testing.T) {
 		t.Fatalf("wanted APIError, got %v", err)
 	}
 	payment, ok := apiErr.GPURentalPaymentRequired()
-	if !ok || payment.PollURL != pollURL || payment.Breakdown.ProvisioningFee != "3.99" {
+	if !ok || payment.PollURL != pollURL || payment.PaymentURL != "https://cloud.phala.com/pay/gpu-order/stage-token" || payment.Breakdown.ProvisioningFee != "3.99" {
 		t.Fatalf("payment = %+v, %v", payment, ok)
 	}
 	status, err := client.GetGPURentalStageStatus(ctx, payment.PollURL)
@@ -117,8 +117,42 @@ func TestGPURentalProvisionWire(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTemporaryRedirect {
 		t.Fatalf("expected a redirect error, got %v", err)
 	}
+	if location := apiErr.Headers.Get("Location"); location != redirectTarget.URL+"/api/v1/gpu-rental/stages/REDACTED/status" {
+		t.Fatalf("redirect location = %q", location)
+	}
 	if _, err := client.GetGPURentalStageStatus(ctx, "https://untrusted.example"+pollURL); err == nil {
 		t.Fatal("accepted off-origin poll URL")
+	}
+}
+
+func TestGPURentalStageAPIError(t *testing.T) {
+	const token = "private-stage-token"
+	const pollURL = "/api/v1/gpu-rental/stages/" + token + "/status"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-ID", "payment-status-request")
+		w.Header().Set("X-Stage-Echo", r.URL.Path)
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprintf(w, `{"error_code":"ERR-04-403","detail":{"%s":["%s"]},"details":[{"field":"%s","message":"Invalid %s","value":{"nested":["%s"]}}],"suggestions":["Check %s"],"links":[{"url":"https://cloud.phala.com/pay/gpu-order/other-stage-token","label":"%s"}],"escaped":"\u0070rivate-stage-token"}`, token, pollURL, token, token, pollURL, token, token)
+	}))
+	defer server.Close()
+	client, err := NewClient(WithBaseURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.GetGPURentalStageStatus(context.Background(), pollURL)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden ||
+		apiErr.RequestID != "payment-status-request" || apiErr.ErrorCode != "ERR-04-403" {
+		t.Fatalf("unexpected API error: %v", err)
+	}
+	rendered := []string{err.Error(), apiErr.FormatError(), fmt.Sprintf("%+v", apiErr.Headers), fmt.Sprintf("%+v", apiErr.Detail), apiErr.Body}
+	for _, value := range rendered {
+		if !strings.Contains(value, "REDACTED") || strings.Contains(value, token) || strings.Contains(value, "other-stage-token") || strings.Contains(value, `\u0070rivate-stage-token`) {
+			t.Fatalf("unexpected diagnostic: %s", value)
+		}
+	}
+	if apiErr.Suggestions[0] != "Check REDACTED" || apiErr.Links[0].Label != "REDACTED" {
+		t.Fatalf("unexpected structured error: %s", apiErr.FormatError())
 	}
 }
 

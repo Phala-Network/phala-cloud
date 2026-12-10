@@ -75,6 +75,65 @@ func (c *Client) commitCVMProvision(ctx context.Context, req *CommitCVMProvision
 }
 
 var gpuRentalPollPath = regexp.MustCompile(`^/api/v1/gpu-rental/stages/([A-Za-z0-9_-]+)/status$`)
+var gpuRentalStagePath = regexp.MustCompile(`(/(?:gpu-rental/stages|(?:pay|token-grant)/gpu-order)/)[A-Za-z0-9_-]+`)
+
+func redactGPURentalStageValue(value any, redact func(string) string) any {
+	switch v := value.(type) {
+	case string:
+		return redact(v)
+	case []any:
+		for i, item := range v {
+			v[i] = redactGPURentalStageValue(item, redact)
+		}
+	case map[string]any:
+		result := make(map[string]any, len(v))
+		for key, item := range v {
+			result[redact(key)] = redactGPURentalStageValue(item, redact)
+		}
+		return result
+	}
+	return value
+}
+
+// Only poll errors are sanitized; commit errors carry the caller's checkout handoff.
+func redactGPURentalStageAPIError(err *APIError, redact func(string) string) {
+	err.Message = redact(err.Message)
+	err.RequestID = redact(err.RequestID)
+	err.ErrorCode = redact(err.ErrorCode)
+	err.Detail = redactGPURentalStageValue(err.Detail, redact)
+	for i, detail := range err.Details {
+		err.Details[i] = ErrorDetail{
+			Field: redact(detail.Field), Message: redact(detail.Message),
+			Value: redactGPURentalStageValue(detail.Value, redact),
+		}
+	}
+	for i, suggestion := range err.Suggestions {
+		err.Suggestions[i] = redact(suggestion)
+	}
+	for i, link := range err.Links {
+		err.Links[i] = ErrorLink{URL: redact(link.URL), Label: redact(link.Label)}
+	}
+	headers := make(http.Header, len(err.Headers))
+	for key, values := range err.Headers {
+		for _, value := range values {
+			headers.Add(redact(key), redact(value))
+		}
+	}
+	err.Headers = headers
+
+	// Redact decoded JSON strings too, so escaping a token does not hide it
+	// from redaction in the raw body.
+	var body any
+	decoder := json.NewDecoder(strings.NewReader(err.Body))
+	decoder.UseNumber()
+	if json.Valid([]byte(err.Body)) && decoder.Decode(&body) == nil {
+		if encoded, marshalErr := json.Marshal(redactGPURentalStageValue(body, redact)); marshalErr == nil {
+			err.Body = string(encoded)
+			return
+		}
+	}
+	err.Body = redact(err.Body)
+}
 
 type redactedGPURentalTransportError struct {
 	message string
@@ -114,18 +173,21 @@ func (c *Client) GetGPURentalStageStatus(ctx context.Context, pollURL string) (*
 	pollClient.httpClient = &httpClient
 	var result GPURentalStageStatus
 	if err := pollClient.getJSON(ctx, pollURL, &result); err != nil {
+		redact := func(value string) string {
+			return gpuRentalStagePath.ReplaceAllString(strings.ReplaceAll(value, match[1], "REDACTED"), "${1}REDACTED")
+		}
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
-			token := match[1]
 			sanitized := *urlErr
-			sanitized.URL = strings.ReplaceAll(urlErr.URL, token, "REDACTED")
-			if message := urlErr.Err.Error(); strings.Contains(message, token) {
-				sanitized.Err = redactedGPURentalTransportError{
-					message: strings.ReplaceAll(message, token, "REDACTED"),
-					cause:   urlErr.Err,
-				}
+			sanitized.URL = redact(urlErr.URL)
+			if message := urlErr.Err.Error(); redact(message) != message {
+				sanitized.Err = redactedGPURentalTransportError{message: redact(message), cause: urlErr.Err}
 			}
 			return nil, &sanitized
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			redactGPURentalStageAPIError(apiErr, redact)
 		}
 		return nil, err
 	}

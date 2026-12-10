@@ -117,15 +117,40 @@ describe("commitCvmProvision", () => {
   it("polls as a guest on the configured origin and does not follow redirects", async () => {
     const status = { status: "pending", order_id: "gord_0123456789" };
     const poll = "/api/v1/gpu-rental/stages/stage-token/status";
+    const credentialHeaders = ["X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace"];
+    const calls: string[] = [];
     const authenticated = createClient({
       apiKey: "api-key",
       baseURL: "https://api.test.com/api/v1",
       workspace: "workspace",
       headers: { Authorization: "Bearer token", Cookie: "session_token=session" },
       credentials: "include",
+      onRequest: [
+        async ({ options }) => {
+          const headers = new Headers(options.headers);
+          expect(credentialHeaders.some((header) => headers.has(header))).toBe(false);
+          expect(options.credentials).toBe("omit");
+          await Promise.resolve();
+          calls.push("paced");
+        },
+        ({ options }) => {
+          calls.push("configured");
+          options.headers = new Headers({
+            Authorization: "Bearer hook-token",
+            Cookie: "session_token=hook-token",
+            "X-API-Key": "hook-key",
+            "X-Phala-Workspace": "hook-workspace",
+            "X-Hook": "preserved",
+          });
+          options.credentials = "include";
+        },
+      ],
     });
     const fetch = vi.fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(Response.json(status))
+      .mockImplementationOnce(async () => {
+        expect(calls).toEqual(["paced", "configured"]);
+        return Response.json(status);
+      })
       .mockResolvedValueOnce(Response.redirect(`https://untrusted.test${poll}`, 307));
     vi.stubGlobal("fetch", fetch);
     try {
@@ -134,15 +159,17 @@ describe("commitCvmProvision", () => {
       const [url, init] = fetch.mock.calls[0];
       expect(url).toBe(`https://api.test.com${poll}`);
       const headers = new Headers(init?.headers);
-      for (const header of ["X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace"]) {
+      for (const header of credentialHeaders) {
         expect(headers.has(header)).toBe(false);
       }
+      expect(headers.get("X-Hook")).toBe("preserved");
       expect(init?.credentials).toBe("omit");
       expect(init?.redirect).toBe("manual");
       await expect(getGpuRentalStageStatus(authenticated, poll)).rejects.toMatchObject({ status: 307 });
       await expect(getGpuRentalStageStatus(authenticated, `https://untrusted.test${poll}`))
         .rejects.toThrow("Invalid GPU rental payment status URL");
       expect(fetch).toHaveBeenCalledTimes(2);
+      expect(calls).toEqual(["paced", "configured", "paced", "configured"]);
     } finally {
       vi.unstubAllGlobals();
     }
