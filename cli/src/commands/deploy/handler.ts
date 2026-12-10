@@ -3,6 +3,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { CommandContext } from "@/src/core/types";
 import {
+	DEFAULT_TIMEOUT_SECONDS,
 	type CliApiClient,
 	getClient,
 	getClientWithKey,
@@ -1492,47 +1493,66 @@ async function waitForGpuRentalPayment(
 ): Promise<GpuRentalStageStatus & { order_id: string }> {
 	onProgress(`Complete payment for this GPU rental: ${payment.payment_url}`);
 	const deadline = Date.parse(payment.expires_at);
-	for (;;) {
-		const remaining = deadline - Date.now();
-		if (remaining <= 0) break;
-		const signal = AbortSignal.timeout(remaining);
+	const requestTimeout = Math.min(
+		GPU_RENTAL_POLL_INTERVAL_MS,
+		Math.max(
+			1,
+			Math.floor(client.config.timeout ?? DEFAULT_TIMEOUT_SECONDS * 1000),
+		),
+	);
+
+	async function poll(timeout: number) {
+		const signal = AbortSignal.timeout(timeout);
+		let result: GpuRentalStageStatus;
 		try {
-			const result = await getGpuRentalStageStatus(client, payment.poll_url, {
+			result = await getGpuRentalStageStatus(client, payment.poll_url, {
 				signal,
 			});
-			switch (result.status) {
-				case "staged":
-					break;
-				case "expired":
-					throw new Error(
-						"The GPU rental payment stage expired without an order.",
-					);
-				case "cancelled":
-					throw new Error("The GPU rental order was cancelled.");
-				default:
-					if (!result.order_id) {
-						throw new Error(
-							"The payment status did not include a GPU rental order ID.",
-						);
-					}
-					return { ...result, order_id: result.order_id };
-			}
 		} catch (error) {
-			if (signal.aborted) break;
 			if (
-				!(error instanceof PhalaCloudError) ||
-				(error.status !== 0 &&
-					error.status !== 408 &&
-					error.status !== 429 &&
-					error.status < 500)
-			) {
-				throw error;
-			}
+				signal.aborted ||
+				(error instanceof PhalaCloudError &&
+					(error.status === 0 ||
+						error.status === 408 ||
+						error.status === 429 ||
+						error.status >= 500))
+			)
+				return;
+			throw error;
 		}
-		await sleep(
-			Math.max(0, Math.min(GPU_RENTAL_POLL_INTERVAL_MS, deadline - Date.now())),
-		);
+		switch (result.status) {
+			case "staged":
+				return;
+			case "expired":
+				throw new Error(
+					"The GPU rental payment stage expired without an order.",
+				);
+			case "cancelled":
+				throw new Error("The GPU rental order was cancelled.");
+			default:
+				if (!result.order_id) {
+					throw new Error(
+						"The payment status did not include a GPU rental order ID.",
+					);
+				}
+				return { ...result, order_id: result.order_id };
+		}
 	}
+
+	for (
+		let remaining = deadline - Date.now();
+		remaining > 0;
+		remaining = deadline - Date.now()
+	) {
+		const order = await poll(Math.min(requestTimeout, remaining));
+		if (order) return order;
+		const delay = Math.min(GPU_RENTAL_POLL_INTERVAL_MS, deadline - Date.now());
+		if (delay > 0) await sleep(delay);
+	}
+
+	// Payment may have cleared between the last poll and checkout expiry.
+	const order = await poll(requestTimeout);
+	if (order) return order;
 	throw new Error(
 		"Payment for the GPU rental was not confirmed before the payment link expired.",
 	);

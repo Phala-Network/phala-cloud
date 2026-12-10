@@ -41,6 +41,7 @@ import {
 	buildJsonCliError,
 	logger,
 	normalizeCliError,
+	renderHumanCliError,
 } from "@/src/utils/logger";
 import type { CommandContext } from "@/src/core/types";
 
@@ -245,7 +246,7 @@ let stdout = "";
 let stderr = "";
 // Per-test response for GET requests (CVM info, operations); defaults to 404.
 let osImagesResponse: unknown = OS_IMAGES;
-let respondGet: ((path: string) => Response) | undefined;
+let respondGet: ((path: string) => Response | Promise<Response>) | undefined;
 let provisionOverride: Record<string, unknown> | undefined;
 let prepareError: Response | undefined;
 let commitOverride: Record<string, unknown> | undefined;
@@ -1288,6 +1289,109 @@ describe("phala deploy on-chain create finality", () => {
 });
 
 describe("phala deploy (create)", () => {
+	const stageToken = "private-payment-stage-token";
+	const paymentUrl = `https://cloud.phala.com/pay/gpu-order/${stageToken}`;
+	const pollUrl = `/api/v1/gpu-rental/stages/${stageToken}/status`;
+
+	function requireGpuRentalPayment(expiresAt: number) {
+		return Response.json(
+			{
+				error_code: "ERR-04-402",
+				message: "Prepayment required to commit GPU rental order",
+				stage_id: "gord_0123456789",
+				payment_url: paymentUrl,
+				poll_url: pollUrl,
+				expires_at: new Date(expiresAt).toISOString(),
+				amount: "7.98",
+				currency: "USD",
+				breakdown: { provisioning_fee: "3.99", prepaid_usage: "3.99" },
+			},
+			{ status: 402 },
+		);
+	}
+
+	test("redacts the payment-stage request and nested API error from both error outputs", async () => {
+		respondCommit = () => requireGpuRentalPayment(Date.now() + 60_000);
+		respondGet = () =>
+			Response.json(
+				{
+					error_code: "ERR-04-403",
+					message: `Stage status is unavailable for ${stageToken}`,
+					details: [
+						{
+							field: "stage",
+							message: `See ${paymentUrl}`,
+							value: { nested: [stageToken, pollUrl] },
+						},
+					],
+				},
+				{ status: 403, headers: { "X-Request-ID": "stage-request-id" } },
+			);
+
+		const { exitCode, failure } = await deploy({ compose: composePath });
+		expect(exitCode).toBe(1);
+		const envelope = normalizeCliError(failure);
+		const json = buildJsonCliError(envelope, { debug: true });
+		const human = renderHumanCliError(envelope, { debug: true });
+		expect(json).toMatchObject({
+			http_status: 403,
+			request_id: "stage-request-id",
+			request: {
+				method: "GET",
+				url: `http://127.0.0.1:${server.port}/api/v1/gpu-rental/stages/[REDACTED]/status`,
+			},
+		});
+		expect(human).toContain(`Request: GET ${json.request?.url}`);
+		expect(human).toContain("Request ID: stage-request-id");
+		expect(human).not.toContain(stageToken);
+		expect(JSON.stringify(json)).not.toContain(stageToken);
+		expect(stdout).toBe("");
+		expect(stderr).toContain(paymentUrl);
+	});
+
+	test.each(["staged", "timeout"])(
+		"confirms payment with a final bounded query after %s",
+		async (first) => {
+			let expiry = 0;
+			let polls = 0;
+			const timeout = spyOn(AbortSignal, "timeout");
+			respondCommit = () => {
+				expiry = Date.now() + 700;
+				return requireGpuRentalPayment(expiry);
+			};
+			respondGet = async () => {
+				if (++polls === 1) {
+					if (first === "timeout") await Bun.sleep(300);
+					return Response.json({ status: "staged", order_id: null });
+				}
+				expect(Date.now()).toBeGreaterThanOrEqual(expiry);
+				return Response.json({
+					status: "pending",
+					order_id: "gord_0123456789",
+				});
+			};
+
+			try {
+				const { exitCode, failure } = await deploy(
+					{ compose: composePath },
+					[],
+					0.2,
+				);
+				expect(failure).toBeUndefined();
+				expect(exitCode).toBe(0);
+				expect(polls).toBe(2);
+				expect(timeout.mock.calls).toEqual([[200], [200]]);
+				expect(JSON.parse(stdout)).toMatchObject({
+					status: "pending",
+					order_id: "gord_0123456789",
+				});
+				expect(stdout).not.toContain(stageToken);
+			} finally {
+				timeout.mockRestore();
+			}
+		},
+	);
+
 	test("prints a GPU rental order instead of waiting for a CVM", async () => {
 		const order = {
 			order_id: "gord_0123456789",
