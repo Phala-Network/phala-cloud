@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGPURentalProvisionWire(t *testing.T) {
@@ -153,6 +154,38 @@ func TestGPURentalStageAPIError(t *testing.T) {
 	}
 	if apiErr.Suggestions[0] != "Check REDACTED" || apiErr.Links[0].Label != "REDACTED" {
 		t.Fatalf("unexpected structured error: %s", apiErr.FormatError())
+	}
+}
+
+func TestGPURentalStageRetryDeadlineRedactsError(t *testing.T) {
+	const token = "private-stage-token"
+	const pollURL = "/api/v1/gpu-rental/stages/" + token + "/status"
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "60")
+				w.WriteHeader(status)
+				fmt.Fprintf(w, `{"message":"Cannot check %s yet"}`, r.URL.Path)
+			}))
+			defer server.Close()
+			client, err := NewClient(WithBaseURL(server.URL), WithMaxRetries(1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err = client.GetGPURentalStageStatus(ctx, pollURL)
+			var apiErr *APIError
+			if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &apiErr) ||
+				apiErr.StatusCode != status || apiErr.RetryAfter() != time.Minute {
+				t.Fatalf("expected a retry deadline wrapping the stage API error, got %v", err)
+			}
+			for _, message := range []string{err.Error(), apiErr.Error()} {
+				if !strings.Contains(message, "/stages/REDACTED/status") || strings.Contains(message, token) {
+					t.Fatalf("unexpected diagnostic: %s", message)
+				}
+			}
+		})
 	}
 }
 

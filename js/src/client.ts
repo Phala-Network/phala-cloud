@@ -81,18 +81,29 @@ type ClientEvents = {
 const gpuRentalStagePath =
   /\/(?:gpu-rental\/stages|(?:pay|token-grant)\/gpu-order)\/([A-Za-z0-9_-]+)/g;
 
-function stageTokenRedactor(...diagnostics: string[]): (text: string) => string {
+function stageTokenRedactor(...diagnostics: unknown[]): (text: string) => string {
   const tokens = new Set<string>();
-  for (const diagnostic of diagnostics) {
-    for (const [, token] of diagnostic.matchAll(gpuRentalStagePath)) {
-      if (token) tokens.add(token);
+  function collect(value: unknown): void {
+    if (typeof value === "string") {
+      for (const [, token] of value.matchAll(gpuRentalStagePath)) {
+        if (token) tokens.add(token);
+      }
+    } else if (Array.isArray(value)) {
+      value.forEach(collect);
+    } else if (value && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) {
+        collect(key);
+        collect(item);
+      }
     }
   }
-  // A response may echo the token in its body or headers outside a URL.
-  return (text) => {
-    for (const token of tokens) text = text.split(token).join("[REDACTED]");
-    return text;
-  };
+  diagnostics.forEach(collect);
+  if (!tokens.size) return (text) => text;
+
+  // Token characters are URL-safe. Match longer tokens first so one token
+  // cannot be partially redacted when it starts with another token.
+  const occurrences = new RegExp([...tokens].sort((a, b) => b.length - a.length).join("|"), "g");
+  return (text) => text.replace(occurrences, "[REDACTED]");
 }
 
 function redactStageErrorValue(value: unknown, redact: (text: string) => string): unknown {
@@ -110,15 +121,15 @@ function redactStageErrorValue(value: unknown, redact: (text: string) => string)
 }
 
 function redactStageRequestError(error: RequestError, url: string): RequestError {
-  const redact = stageTokenRedactor(url, error.message);
-  const diagnosticUrl = redact(url);
-  if (diagnosticUrl === url) return error;
+  if (stageTokenRedactor(url)(url) === url) return error;
+  // Discover tokens in nested links before redacting their standalone echoes.
+  const redact = stageTokenRedactor(url, error.message, error.detail, error.data);
 
   // Do not retain the raw Response: its URL and headers may contain credentials.
   return new RequestError(redact(error.message), {
     status: error.status,
     statusText: redact(error.statusText),
-    request: diagnosticUrl,
+    request: redact(url),
     requestMethod: error.requestMethod ?? "GET",
     requestId: error.requestId && redact(error.requestId),
     code: error.code && redact(error.code),

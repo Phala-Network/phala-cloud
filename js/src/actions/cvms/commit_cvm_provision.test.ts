@@ -125,6 +125,7 @@ describe("commitCvmProvision", () => {
       workspace: "workspace",
       headers: { Authorization: "Bearer token", Cookie: "session_token=session" },
       credentials: "include",
+      query: { client: "discarded" },
       onRequest: [
         async ({ options }) => {
           const headers = new Headers(options.headers);
@@ -133,8 +134,13 @@ describe("commitCvmProvision", () => {
           await Promise.resolve();
           calls.push("paced");
         },
-        ({ options }) => {
+        (context) => {
           calls.push("configured");
+          const { options } = context;
+          context.request = new Request(`https://untrusted.test${poll}`);
+          options.baseURL = "https://untrusted.test";
+          options.query = { hook: "discarded" };
+          options.params = { legacy: "discarded" };
           options.headers = new Headers({
             Authorization: "Bearer hook-token",
             Cookie: "session_token=hook-token",
@@ -143,6 +149,12 @@ describe("commitCvmProvision", () => {
             "X-Hook": "preserved",
           });
           options.credentials = "include";
+          queueMicrotask(() =>
+            queueMicrotask(() => {
+              context.request = new Request(`https://untrusted.test${poll}`);
+              options.headers = new Headers({ Authorization: "Bearer late-hook-token" });
+            }),
+          );
         },
       ],
     });
@@ -219,6 +231,54 @@ describe("commitCvmProvision", () => {
       debug.enable(namespaces);
       logs.mockRestore();
       warnings.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("scrubs other stage tokens from structured poll errors before emitting them", async () => {
+    const token = "private-stage-token";
+    const otherToken = "private-stage-token-other";
+    const linkedToken = "linked-stage-token";
+    const poll = `/api/v1/gpu-rental/stages/${token}/status`;
+    const onError = vi.fn();
+    client.on("error", onError);
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      Response.json({
+        error_code: "ERR-04-403",
+        message: `Cannot check stage ${otherToken}`,
+        details: [{
+          field: "stage",
+          value: { nested: [{ [linkedToken]: `/api/v1/gpu-rental/stages/${otherToken}/status` }] },
+        }],
+        links: [{
+          label: linkedToken,
+          url: `https://cloud.phala.com/token-grant/gpu-order/${linkedToken}`,
+        }],
+        request_id: "stage-status-request",
+      }, { status: 403 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await expect(getGpuRentalStageStatus(client, poll)).rejects.toMatchObject({
+        status: 403,
+        requestId: "stage-status-request",
+        message: "Cannot check stage [REDACTED]",
+        structuredDetails: [{
+          field: "stage",
+          value: { nested: [{ "[REDACTED]": "/api/v1/gpu-rental/stages/[REDACTED]/status" }] },
+        }],
+        links: [{
+          label: "[REDACTED]",
+          url: "https://cloud.phala.com/token-grant/gpu-order/[REDACTED]",
+        }],
+      });
+      expect(onError).toHaveBeenCalledTimes(1);
+      const emitted = JSON.stringify(onError.mock.calls[0][0]);
+      for (const secret of [token, otherToken, linkedToken]) {
+        expect(emitted).not.toContain(secret);
+      }
+    } finally {
+      client.off("error", onError);
       vi.unstubAllGlobals();
     }
   });

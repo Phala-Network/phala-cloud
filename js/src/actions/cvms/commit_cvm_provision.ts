@@ -246,7 +246,7 @@ export async function getGpuRentalStageStatus(
   if (!baseURL) throw new Error("Missing API base URL.");
   const location = globalThis.location;
   const origin = location ? new URL(baseURL, location.href) : new URL(baseURL);
-  const url = new URL(pollUrl, origin);
+  const url = new URL(pollUrl, origin).href;
   const hooks = Array.isArray(onRequest) ? onRequest : onRequest ? [onRequest] : [];
   function omitAuth(options: FetchOptions) {
     const headers = new Headers(options.headers);
@@ -258,21 +258,29 @@ export async function getGpuRentalStageStatus(
   }
 
   return GpuRentalStageStatusSchema.parse(
-    await client.get(url.toString(), {
+    await client.get(url, {
       credentials: "omit",
       retry: false,
       signal: options?.signal,
       // ofetch replaces its default hook for this request. Run the configured
-      // hooks without credentials, then strip any credentials they set.
+      // hooks as a guest, then restore the validated destination and guest credentials.
       async onRequest(context) {
-        omitAuth(context.options);
-        for (const hook of hooks) await hook(context);
-        omitAuth(context.options);
-        context.options.retry = false;
+        const hookContext = { ...context, options: { ...context.options } };
+        omitAuth(hookContext.options);
+        for (const hook of hooks) await hook(hookContext);
+
+        // Keep the transport context separate from objects retained by hooks.
+        const guestOptions = { ...hookContext.options, retry: false as const };
+        delete guestOptions.baseURL;
+        delete guestOptions.query;
+        delete guestOptions.params;
+        omitAuth(guestOptions);
         if (options?.signal) {
           options.signal.throwIfAborted();
-          context.options.signal = options.signal;
+          guestOptions.signal = options.signal;
         }
+        context.request = url;
+        context.options = guestOptions;
       },
     }),
   );

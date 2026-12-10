@@ -171,24 +171,30 @@ func (c *Client) GetGPURentalStageStatus(ctx context.Context, pollURL string) (*
 	httpClient := *c.httpClient
 	httpClient.Jar = nil
 	pollClient.httpClient = &httpClient
+	redact := func(value string) string {
+		return gpuRentalStagePath.ReplaceAllString(strings.ReplaceAll(value, match[1], "REDACTED"), "${1}REDACTED")
+	}
 	var result GPURentalStageStatus
-	if err := pollClient.getJSON(ctx, pollURL, &result); err != nil {
-		redact := func(value string) string {
-			return gpuRentalStagePath.ReplaceAllString(strings.ReplaceAll(value, match[1], "REDACTED"), "${1}REDACTED")
-		}
+	// Redact each attempt before the retry loop can format its error.
+	err = pollClient.doReadWithRetry(ctx, func() error {
+		err := pollClient.doJSON(ctx, http.MethodGet, pollURL, nil, &result)
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
 			sanitized := *urlErr
 			sanitized.URL = redact(urlErr.URL)
-			if message := urlErr.Err.Error(); redact(message) != message {
-				sanitized.Err = redactedGPURentalTransportError{message: redact(message), cause: urlErr.Err}
+			message := urlErr.Err.Error()
+			if redacted := redact(message); redacted != message {
+				sanitized.Err = redactedGPURentalTransportError{message: redacted, cause: urlErr.Err}
 			}
-			return nil, &sanitized
+			return &sanitized
 		}
 		var apiErr *APIError
 		if errors.As(err, &apiErr) {
 			redactGPURentalStageAPIError(apiErr, redact)
 		}
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &result, nil
