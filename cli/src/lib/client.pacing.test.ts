@@ -56,14 +56,25 @@ describe("CLI API request pacing", () => {
 		expect(requestStarts[2] - requestStarts[1]).toBeGreaterThanOrEqual(70);
 	}, 5000);
 
-	test("bounds GPU rental polls without spending future request starts", async () => {
-		const paths: string[] = [];
-		const starts: number[] = [];
+	test("GPU rental polls do not use the workspace request budget", async () => {
+		const poll = "/api/v1/gpu-rental/stages/private-stage-token/status";
+		const controller = new AbortController();
+		let abortNextPoll = false;
+		const requests: {
+			path: string;
+			apiKey: string | null;
+			startedAt: number;
+		}[] = [];
 		const paymentServer = Bun.serve({
 			port: 0,
 			fetch(request) {
-				paths.push(new URL(request.url).pathname);
-				starts.push(Date.now());
+				const path = new URL(request.url).pathname;
+				requests.push({
+					path,
+					apiKey: request.headers.get("X-API-Key"),
+					startedAt: Date.now(),
+				});
+				if (abortNextPoll && path === poll) controller.abort();
 				return Response.json({ status: "staged" });
 			},
 		});
@@ -75,34 +86,38 @@ describe("CLI API request pacing", () => {
 				}),
 			);
 			await client.get("/first");
-			const poll = "/api/v1/gpu-rental/stages/private-stage-token/status";
-			const signal = AbortSignal.timeout(20);
-			const results = await Promise.race([
-				Promise.all(
-					Array.from({ length: 3 }, () =>
-						getGpuRentalStageStatus(client, poll, { signal }).catch(
-							(error: unknown) => error,
-						),
-					),
-				),
-				Bun.sleep(300).then(() => [
-					"did not stop waiting for the request budget",
-				]),
-			]);
-			for (const result of results) {
-				expect(result).toBeInstanceOf(Error);
-				expect(String(result)).not.toContain("private-stage-token");
-			}
-			expect(paths).toEqual(["/first"]);
+			await expect(
+				getGpuRentalStageStatus(client, poll, {
+					signal: AbortSignal.timeout(500),
+				}),
+			).resolves.toEqual({ status: "staged" });
+
+			abortNextPoll = true;
+			await expect(
+				getGpuRentalStageStatus(client, poll, { signal: controller.signal }),
+			).rejects.toMatchObject({ status: 0 });
 
 			const followUpSignal = AbortSignal.timeout(3500);
 			await Promise.all([
 				client.get("/second", { signal: followUpSignal }),
 				client.get("/third", { signal: followUpSignal }),
 			]);
-			expect(paths.slice(1).sort()).toEqual(["/second", "/third"]);
-			expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(850);
-			expect(starts[2] - starts[1]).toBeGreaterThanOrEqual(850);
+			const [first, guest, abortedGuest, ...followUps] = requests;
+			expect(first).toMatchObject({ path: "/first", apiKey: API_KEY });
+			expect(guest).toMatchObject({ path: poll, apiKey: null });
+			expect(abortedGuest).toMatchObject({ path: poll, apiKey: null });
+			expect(
+				followUps.map(({ path, apiKey }) => [path, apiKey]).sort(),
+			).toEqual([
+				["/second", API_KEY],
+				["/third", API_KEY],
+			]);
+			expect(followUps[0].startedAt - first.startedAt).toBeGreaterThanOrEqual(
+				850,
+			);
+			expect(
+				followUps[1].startedAt - followUps[0].startedAt,
+			).toBeGreaterThanOrEqual(850);
 		} finally {
 			paymentServer.stop(true);
 		}

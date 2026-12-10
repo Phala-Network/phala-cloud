@@ -1,5 +1,6 @@
 import {
   ofetch,
+  type FetchContext,
   type FetchOptions,
   type FetchRequest,
   type FetchResponse,
@@ -202,6 +203,21 @@ function responseDiagnostic(request: FetchRequest, response: FetchResponse<unkno
   };
 }
 
+type ResponseContext = FetchContext<unknown> & { response: FetchResponse<unknown> };
+
+function logResponse({ request, response, options }: ResponseContext) {
+  if (!logger.enabled) return;
+  const { url, elapsed, body } = responseDiagnostic(request, response);
+  logger("\n=== RESPONSE [%s %s] (%dms) ===\n%s\n", options.method || "GET", url, elapsed, body);
+}
+
+function logResponseError({ request, response, options }: ResponseContext) {
+  if (!logger.enabled) return;
+  const { url, responseUrl, body } = responseDiagnostic(request, response);
+  console.warn(`HTTP ${response.status}: ${responseUrl}`);
+  logger("\n=== ERROR RESPONSE [%s %s] ===\n%s\n", options.method || "GET", url, body);
+}
+
 /**
  * HTTP Client class with ofetch compatibility
  */
@@ -326,28 +342,11 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
         }
       },
 
-      // Log response in cURL format
-      onResponse({ request, response, options }) {
-        if (logger.enabled) {
-          const method = options.method || "GET";
-          const { url, elapsed, body } = responseDiagnostic(request, response);
-          logger("\n=== RESPONSE [%s %s] (%dms) ===\n%s\n", method, url, elapsed, body);
-        }
-      },
-
-      // Generic handlers for response error (similar to request.ts)
-      onResponseError: ({ request, response, options }) => {
-        if (logger.enabled) {
-          const method = options.method || "GET";
-          const { url, responseUrl, body } = responseDiagnostic(request, response);
-          console.warn(`HTTP ${response.status}: ${responseUrl}`);
-          logger("\n=== ERROR RESPONSE [%s %s] ===\n%s\n", method, url, body);
-        }
-
-        // Call custom error handler if provided
-        if (onResponseError) {
-          onResponseError({ request, response, options });
-        }
+      onResponse: logResponse,
+      onResponseError(context) {
+        logResponseError(context);
+        const { request, response, options } = context;
+        onResponseError?.({ request, response, options });
       },
     };
     this.fetchInstance = ofetch.create(defaultOptions, {
@@ -440,10 +439,11 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
   private async fetchData<T>(
     request: FetchRequest,
     options?: Parameters<typeof this.fetchInstance<T>>[1],
+    transport = this.fetchInstance,
   ): Promise<T> {
-    const response = await this.fetchInstance.raw<T>(
+    const response = await transport.raw<T>(
       request,
-      options as Parameters<typeof this.fetchInstance.raw<T>>[1],
+      options as Parameters<typeof transport.raw<T>>[1],
     );
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       if (!response.bodyUsed) await response.body?.cancel();
@@ -521,6 +521,29 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
       const requestError = this.convertToRequestError(error);
       const url = typeof request === "string" ? request : request.url;
       throw this.emitError(redactStageRequestError(requestError, url));
+    }
+  }
+
+  /** @internal Read a validated GPU rental stage URL without workspace credentials or hooks. */
+  async getAnonymous(url: string, signal?: AbortSignal): Promise<unknown> {
+    const transport = ofetch.create(
+      {
+        method: "GET",
+        credentials: "omit",
+        redirect: "manual",
+        retry: false,
+        timeout: this.config.timeout || 60000,
+        headers: { "X-Phala-Version": this.config.version },
+        onResponse: logResponse,
+        onResponseError: logResponseError,
+      },
+      { fetch: this.raw.native },
+    );
+    try {
+      signal?.throwIfAborted();
+      return await this.fetchData(url, { signal }, transport);
+    } catch (error) {
+      throw this.emitError(redactStageRequestError(this.convertToRequestError(error), url));
     }
   }
 

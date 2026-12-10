@@ -114,74 +114,66 @@ describe("commitCvmProvision", () => {
     expect(result).toEqual(order);
   });
 
-  it("polls as a guest on the configured origin and does not follow redirects", async () => {
+  it("polls without workspace credentials or client hooks and rejects redirects", async () => {
     const status = { status: "pending", order_id: "gord_0123456789" };
     const poll = "/api/v1/gpu-rental/stages/stage-token/status";
-    const credentialHeaders = ["X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace"];
-    const calls: string[] = [];
-    const authenticated = createClient({
+    const onRequest = vi.fn();
+    const onResponseError = vi.fn();
+    const config = {
       apiKey: "api-key",
       baseURL: "https://api.test.com/api/v1",
       workspace: "workspace",
-      headers: { Authorization: "Bearer token", Cookie: "session_token=session" },
-      credentials: "include",
+      headers: {
+        Authorization: "Bearer token",
+        Cookie: "session_token=session",
+        "X-Private": "private",
+      },
+      credentials: "include" as const,
       query: { client: "discarded" },
-      onRequest: [
-        async ({ options }) => {
-          const headers = new Headers(options.headers);
-          expect(credentialHeaders.some((header) => headers.has(header))).toBe(false);
-          expect(options.credentials).toBe("omit");
-          await Promise.resolve();
-          calls.push("paced");
-        },
-        (context) => {
-          calls.push("configured");
-          const { options } = context;
-          context.request = new Request(`https://untrusted.test${poll}`);
-          options.baseURL = "https://untrusted.test";
-          options.query = { hook: "discarded" };
-          options.params = { legacy: "discarded" };
-          options.headers = new Headers({
-            Authorization: "Bearer hook-token",
-            Cookie: "session_token=hook-token",
-            "X-API-Key": "hook-key",
-            "X-Phala-Workspace": "hook-workspace",
-            "X-Hook": "preserved",
-          });
-          options.credentials = "include";
-          queueMicrotask(() =>
-            queueMicrotask(() => {
-              context.request = new Request(`https://untrusted.test${poll}`);
-              options.headers = new Headers({ Authorization: "Bearer late-hook-token" });
-            }),
-          );
-        },
-      ],
-    });
+      onRequest,
+      onResponseError,
+    };
+    const signal = new AbortController().signal;
     const fetch = vi.fn<typeof globalThis.fetch>()
-      .mockImplementationOnce(async () => {
-        expect(calls).toEqual(["paced", "configured"]);
-        return Response.json(status);
-      })
-      .mockResolvedValueOnce(Response.redirect(`https://untrusted.test${poll}`, 307));
+      .mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.redirect(`https://untrusted.test${poll}`, 307))
+      .mockResolvedValueOnce(Response.json({ detail: "Forbidden" }, { status: 403 }));
     vi.stubGlobal("fetch", fetch);
     try {
-      const actionClient: Client = createActionClient(authenticated.config);
-      expect(await actionClient.getGpuRentalStageStatus(poll)).toEqual(status);
+      const actionClient: Client = createActionClient(config);
+      expect(await actionClient.getGpuRentalStageStatus(poll, { signal })).toEqual(status);
       const [url, init] = fetch.mock.calls[0];
       expect(url).toBe(`https://api.test.com${poll}`);
       const headers = new Headers(init?.headers);
-      for (const header of credentialHeaders) {
+      for (const header of ["X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace", "X-Private"]) {
         expect(headers.has(header)).toBe(false);
       }
-      expect(headers.get("X-Hook")).toBe("preserved");
+      expect(init?.method).toBe("GET");
       expect(init?.credentials).toBe("omit");
       expect(init?.redirect).toBe("manual");
-      await expect(getGpuRentalStageStatus(authenticated, poll)).rejects.toMatchObject({ status: 307 });
-      await expect(getGpuRentalStageStatus(authenticated, `https://untrusted.test${poll}`))
-        .rejects.toThrow("Invalid GPU rental payment status URL");
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(calls).toEqual(["paced", "configured", "paced", "configured"]);
+      expect(init?.signal).toBe(signal);
+
+      const authenticated = createClient(config);
+      await expect(getGpuRentalStageStatus(authenticated, poll)).rejects.toMatchObject({
+        status: 307,
+      });
+      await expect(getGpuRentalStageStatus(authenticated, poll)).rejects.toMatchObject({
+        status: 403,
+      });
+      for (const invalid of [
+        `https://untrusted.test${poll}`,
+        `/${poll}`,
+        `${poll}?extra=1`,
+        `${poll}#extra`,
+        `${poll}\n`,
+      ]) {
+        await expect(getGpuRentalStageStatus(authenticated, invalid)).rejects.toThrow(
+          "Invalid GPU rental payment status URL",
+        );
+      }
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(onRequest).not.toHaveBeenCalled();
+      expect(onResponseError).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
