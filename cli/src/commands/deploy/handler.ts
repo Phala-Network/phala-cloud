@@ -1487,7 +1487,7 @@ function deployProgress(stderr: NodeJS.WriteStream) {
 
 const GPU_RENTAL_POLL_INTERVAL_MS = 5000;
 const GPU_RENTAL_PAYMENT_STATUS_GUIDANCE =
-	"If you started checkout, payment may still complete after the deadline. Use the original payment link to check the order status before deploying or paying again.";
+	"GPU rental payment is not yet confirmed. Use the original payment link to check the order status before deploying or paying again.";
 
 async function waitForGpuRentalPayment(
 	client: CliApiClient,
@@ -1521,15 +1521,14 @@ async function waitForGpuRentalPayment(
 						error.status >= 500))
 			)
 				return;
+			onProgress(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
 			throw error;
 		}
 		switch (result.status) {
 			case "staged":
 				return;
 			case "expired":
-				throw new Error(
-					`The GPU rental payment stage expired. ${GPU_RENTAL_PAYMENT_STATUS_GUIDANCE}`,
-				);
+				throw new Error("The GPU rental payment stage expired.");
 			case "cancelled":
 				throw new Error("The GPU rental order was cancelled.");
 			default:
@@ -1556,9 +1555,7 @@ async function waitForGpuRentalPayment(
 	// Payment may have cleared between the last poll and checkout expiry.
 	const order = await poll(requestTimeout);
 	if (order) return order;
-	throw new Error(
-		`The CLI stopped waiting for GPU rental payment without confirming the order. ${GPU_RENTAL_PAYMENT_STATUS_GUIDANCE}`,
-	);
+	throw new Error(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
 }
 
 function printGpuRentalOrder(
@@ -1822,7 +1819,6 @@ const deployNewCvm = async (
 				onProgress,
 			);
 		} catch (error) {
-			onProgress(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
 			throw registration
 				? createGpuRentalPaymentRecoveryError(error, registration)
 				: error;

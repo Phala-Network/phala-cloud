@@ -21,13 +21,16 @@ class RequestStartPacer {
 	constructor(private readonly intervalMs: number) {}
 
 	async wait(signal?: AbortSignal): Promise<void> {
-		signal?.throwIfAborted();
-		const now = Date.now();
-		const startAt = Math.max(now, this.nextStartAt);
-		this.nextStartAt = startAt + this.intervalMs;
-		const delayMs = startAt - now;
-		if (delayMs > 0) {
-			await delay(delayMs, undefined, { signal });
+		for (;;) {
+			signal?.throwIfAborted();
+			const now = performance.now();
+			const delayMs = this.nextStartAt - now;
+			if (delayMs <= 0) {
+				// Claim the start without yielding so only one waiter can take it.
+				this.nextStartAt = now + this.intervalMs;
+				return;
+			}
+			await delay(Math.ceil(delayMs), undefined, { signal });
 		}
 	}
 }

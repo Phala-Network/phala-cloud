@@ -523,7 +523,7 @@ describe("phala deploy on-chain create finality", () => {
 		return message;
 	};
 
-	test.each(["staged", "expired", "poll-error"])(
+	test.each(["staged", "expired", "cancelled", "poll-error"])(
 		"keeps registration recovery details when GPU rental payment polling ends with %s",
 		async (outcome) => {
 			configureProvision();
@@ -548,20 +548,30 @@ describe("phala deploy on-chain create finality", () => {
 				expect(output).not.toContain("without an order");
 				expect(output).not.toContain("--custom-app-id");
 			}
-			if (outcome === "poll-error") {
-				expect(json.http_status).toBe(403);
+			const report = stderr + renderHumanCliError(envelope);
+			const notConfirmed = "GPU rental payment is not yet confirmed.";
+			expect(report).not.toContain("payment may still complete");
+			if (outcome === "expired" || outcome === "cancelled") {
+				const terminal =
+					outcome === "expired"
+						? "The GPU rental payment stage expired."
+						: "The GPU rental order was cancelled.";
+				expect(json.error).toContain(terminal);
+				expect(report.split(terminal)).toHaveLength(2);
+				expect(report).not.toContain(notConfirmed);
+				expect(json.error).not.toContain(notConfirmed);
 			} else {
-				expect(json.error).toContain(
-					"payment may still complete after the deadline",
-				);
-				expect(json.error).toContain(
+				if (outcome === "poll-error") {
+					expect(json.http_status).toBe(403);
+				} else {
+					expect(json.error).toContain(notConfirmed);
+				}
+				expect(report.split(notConfirmed)).toHaveLength(2);
+				expect(report).toContain(
 					"check the order status before deploying or paying again",
 				);
 			}
 			expect(stderr).toContain(paymentUrl);
-			expect(stderr).toContain(
-				"check the order status before deploying or paying again",
-			);
 			expect(stdout).toBe("");
 			expect(requests.filter((r) => r.method === "GET")).toHaveLength(1);
 			expect(
