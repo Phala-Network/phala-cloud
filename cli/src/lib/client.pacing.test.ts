@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { getGpuRentalStageStatus } from "@phala/cloud";
 import type { CommandContext } from "@/src/core/types";
 import { getClient } from "./client";
 
@@ -54,6 +55,41 @@ describe("CLI API request pacing", () => {
 		expect(requestStarts[1] - requestStarts[0]).toBeGreaterThanOrEqual(70);
 		expect(requestStarts[2] - requestStarts[1]).toBeGreaterThanOrEqual(70);
 	}, 5000);
+
+	test("bounds GPU rental polls while waiting for the request budget", async () => {
+		const paths: string[] = [];
+		const paymentServer = Bun.serve({
+			port: 0,
+			fetch(request) {
+				paths.push(new URL(request.url).pathname);
+				return Response.json({ status: "staged" });
+			},
+		});
+		try {
+			const client = await getClient(
+				context({
+					PHALA_CLOUD_API_PREFIX: `http://127.0.0.1:${paymentServer.port}`,
+					PHALA_CLOUD_REQUESTS_PER_MINUTE: "6",
+				}),
+			);
+			await client.get("/first");
+			const poll = "/api/v1/gpu-rental/stages/private-stage-token/status";
+			const signal = AbortSignal.timeout(20);
+			const result = await Promise.race([
+				getGpuRentalStageStatus(client, poll, { signal }).catch(
+					(error: unknown) => error,
+				),
+				Bun.sleep(300).then(
+					() => "did not stop waiting for the request budget",
+				),
+			]);
+			expect(result).toBeInstanceOf(Error);
+			expect(String(result)).not.toContain("private-stage-token");
+			expect(paths).toEqual(["/first"]);
+		} finally {
+			paymentServer.stop(true);
+		}
+	});
 
 	test.each(["", "0", "-1", "unlimited"])(
 		"rejects invalid PHALA_CLOUD_REQUESTS_PER_MINUTE=%p",

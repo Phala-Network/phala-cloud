@@ -450,6 +450,27 @@ describe("phala deploy create with a project port policy", () => {
 	});
 });
 
+const stageToken = "private-payment-stage-token";
+const paymentUrl = `https://cloud.phala.com/pay/gpu-order/${stageToken}`;
+const pollUrl = `/api/v1/gpu-rental/stages/${stageToken}/status`;
+
+function requireGpuRentalPayment(expiresAt: number) {
+	return Response.json(
+		{
+			error_code: "ERR-04-402",
+			message: "Prepayment required to commit GPU rental order",
+			stage_id: "gord_0123456789",
+			payment_url: paymentUrl,
+			poll_url: pollUrl,
+			expires_at: new Date(expiresAt).toISOString(),
+			amount: "7.98",
+			currency: "USD",
+			breakdown: { provisioning_fee: "3.99", prepaid_usage: "3.99" },
+		},
+		{ status: 402 },
+	);
+}
+
 describe("phala deploy on-chain create finality", () => {
 	const rpcUrl = () => `http://127.0.0.1:${server.port}/mock-rpc`;
 	const input = () => ({
@@ -501,6 +522,53 @@ describe("phala deploy on-chain create finality", () => {
 		expect(message).toContain(`--custom-app-id ${APP_ID}`);
 		return message;
 	};
+
+	test.each(["staged", "expired", "poll-error"])(
+		"keeps registration recovery details when GPU rental payment polling ends with %s",
+		async (outcome) => {
+			configureProvision();
+			respondCommit = () => requireGpuRentalPayment(Date.now() - 100);
+			respondGet = () =>
+				outcome === "poll-error"
+					? Response.json(
+							{ detail: `Cannot check ${pollUrl}` },
+							{ status: 403 },
+						)
+					: Response.json({ status: outcome, order_id: null });
+			const { exitCode, failure } = await deploy(input());
+
+			expect(exitCode).toBe(1);
+			const envelope = normalizeCliError(failure);
+			const json = buildJsonCliError(envelope, { debug: true });
+			const human = renderHumanCliError(envelope, { debug: true });
+			for (const output of [JSON.stringify(json), human]) {
+				expect(output).toContain(`App contract: ${APP_ID}`);
+				expect(output).toContain(`Registration transaction hash: ${TX_HASH}`);
+				expect(output).not.toContain(stageToken);
+				expect(output).not.toContain("without an order");
+				expect(output).not.toContain("--custom-app-id");
+			}
+			if (outcome === "poll-error") {
+				expect(json.http_status).toBe(403);
+			} else {
+				expect(json.error).toContain(
+					"payment may still complete after the deadline",
+				);
+				expect(json.error).toContain(
+					"check the order status before deploying or paying again",
+				);
+			}
+			expect(stderr).toContain(paymentUrl);
+			expect(stderr).toContain(
+				"check the order status before deploying or paying again",
+			);
+			expect(stdout).toBe("");
+			expect(requests.filter((r) => r.method === "GET")).toHaveLength(1);
+			expect(
+				rpcCalls.filter((method) => method === "eth_sendRawTransaction"),
+			).toHaveLength(1);
+		},
+	);
 
 	test("uses measured mainnet ETAs and a 45-minute fallback for unknown tags or chains", () => {
 		expect(getChainFinalityEtaSeconds(8453, "safe")).toBe(73);
@@ -1289,27 +1357,6 @@ describe("phala deploy on-chain create finality", () => {
 });
 
 describe("phala deploy (create)", () => {
-	const stageToken = "private-payment-stage-token";
-	const paymentUrl = `https://cloud.phala.com/pay/gpu-order/${stageToken}`;
-	const pollUrl = `/api/v1/gpu-rental/stages/${stageToken}/status`;
-
-	function requireGpuRentalPayment(expiresAt: number) {
-		return Response.json(
-			{
-				error_code: "ERR-04-402",
-				message: "Prepayment required to commit GPU rental order",
-				stage_id: "gord_0123456789",
-				payment_url: paymentUrl,
-				poll_url: pollUrl,
-				expires_at: new Date(expiresAt).toISOString(),
-				amount: "7.98",
-				currency: "USD",
-				breakdown: { provisioning_fee: "3.99", prepaid_usage: "3.99" },
-			},
-			{ status: 402 },
-		);
-	}
-
 	test("redacts the payment-stage request and nested API error from both error outputs", async () => {
 		respondCommit = () => requireGpuRentalPayment(Date.now() + 60_000);
 		respondGet = () =>

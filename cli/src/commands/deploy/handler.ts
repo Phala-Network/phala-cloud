@@ -128,6 +128,7 @@ import {
 import { splitPlatformFlag } from "@/src/lib/attestation-platforms";
 import type { DeployCommandInput } from "./command";
 import {
+	createGpuRentalPaymentRecoveryError,
 	createRecoveryError,
 	getNewContractEnvPubkey,
 	isDefinitiveCreateRejection,
@@ -1485,6 +1486,8 @@ function deployProgress(stderr: NodeJS.WriteStream) {
 }
 
 const GPU_RENTAL_POLL_INTERVAL_MS = 5000;
+const GPU_RENTAL_PAYMENT_STATUS_GUIDANCE =
+	"If you started checkout, payment may still complete after the deadline. Use the original payment link to check the order status before deploying or paying again.";
 
 async function waitForGpuRentalPayment(
 	client: CliApiClient,
@@ -1525,7 +1528,7 @@ async function waitForGpuRentalPayment(
 				return;
 			case "expired":
 				throw new Error(
-					"The GPU rental payment stage expired without an order.",
+					`The GPU rental payment stage expired. ${GPU_RENTAL_PAYMENT_STATUS_GUIDANCE}`,
 				);
 			case "cancelled":
 				throw new Error("The GPU rental order was cancelled.");
@@ -1554,7 +1557,7 @@ async function waitForGpuRentalPayment(
 	const order = await poll(requestTimeout);
 	if (order) return order;
 	throw new Error(
-		"Payment for the GPU rental was not confirmed before the payment link expired.",
+		`The CLI stopped waiting for GPU rental payment without confirming the order. ${GPU_RENTAL_PAYMENT_STATUS_GUIDANCE}`,
 	);
 }
 
@@ -1811,11 +1814,19 @@ const deployNewCvm = async (
 		if (!(commit_result.error instanceof GpuRentalPaymentRequiredError)) {
 			throw commit_result.error;
 		}
-		const order = await waitForGpuRentalPayment(
-			client,
-			commit_result.error.payment,
-			onProgress,
-		);
+		let order: Awaited<ReturnType<typeof waitForGpuRentalPayment>>;
+		try {
+			order = await waitForGpuRentalPayment(
+				client,
+				commit_result.error.payment,
+				onProgress,
+			);
+		} catch (error) {
+			onProgress(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
+			throw registration
+				? createGpuRentalPaymentRecoveryError(error, registration)
+				: error;
+		}
 		printGpuRentalOrder(stdout, validatedOptions, name, order, registration);
 		return { vmUuid: undefined };
 	}
