@@ -307,6 +307,21 @@ beforeAll(async () => {
 					correlation_id: "",
 				});
 			}
+			if (
+				req.method === "GET" &&
+				url.pathname.startsWith("/api/v1/gpu-rental/stages/")
+			) {
+				if (
+					["X-API-Key", "Authorization", "Cookie"].some((header) =>
+						req.headers.has(header),
+					)
+				) {
+					return Response.json(
+						{ detail: "Continue as a guest" },
+						{ status: 403 },
+					);
+				}
+			}
 			if (req.method === "GET" && respondGet) return respondGet(url.pathname);
 			return Response.json({ detail: "unexpected" }, { status: 404 });
 		},
@@ -1273,6 +1288,83 @@ describe("phala deploy on-chain create finality", () => {
 });
 
 describe("phala deploy (create)", () => {
+	test("prints a GPU rental order instead of waiting for a CVM", async () => {
+		const order = {
+			order_id: "gord_0123456789",
+			status: "pending",
+			deployment_name: "my-app",
+			requested_start_time: "2026-12-12T08:12:00Z",
+			upfront_charge: "7.98",
+			provisioning_fee: "3.99",
+		};
+		respondCommit = () => Response.json(order);
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			wait: true,
+		});
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({ success: true, ...order });
+		expect(requests.filter((r) => r.method === "GET")).toEqual([]);
+	});
+
+	test.each([
+		{ status: "pending", order_id: "gord_0123456789", exitCode: 0 },
+		{ status: "expired", order_id: null, exitCode: 1 },
+		{ status: "cancelled", order_id: null, exitCode: 1 },
+	])(
+		"prints the payment link and handles $status",
+		async (outcome) => {
+			const challenge = {
+				error_code: "ERR-04-402",
+				message: "Prepayment required to commit GPU rental order",
+				stage_id: "gord_0123456789",
+				payment_url: "https://cloud.phala.com/pay/gpu-order/stage-token",
+				poll_url: "/api/v1/gpu-rental/stages/stage-token/status",
+				expires_at: new Date(Date.now() + 60_000).toISOString(),
+				amount: "7.98",
+				currency: "USD",
+				breakdown: { provisioning_fee: "3.99", prepaid_usage: "3.99" },
+			};
+			respondCommit = () => Response.json(challenge, { status: 402 });
+			let polls = 0;
+			respondGet = (path) => {
+				expect(path).toBe(challenge.poll_url);
+				expect(stderr).toContain(challenge.payment_url);
+				polls += 1;
+				if (outcome.exitCode === 0 && polls === 1) {
+					return Response.json({ status: "staged", order_id: null });
+				}
+				return Response.json({
+					status: outcome.status,
+					order_id: outcome.order_id,
+				});
+			};
+
+			const { exitCode, failure } = await deploy({ compose: composePath });
+			expect(exitCode).toBe(outcome.exitCode);
+			expect(requests.map((r) => [r.method, r.path])).toEqual([
+				["POST", "/api/v1/cvms"],
+				["POST", "/api/v1/cvms"],
+				["GET", challenge.poll_url],
+				...(outcome.exitCode === 0 ? [["GET", challenge.poll_url]] : []),
+			]);
+			if (outcome.exitCode === 0) {
+				expect(failure).toBeUndefined();
+				expect(JSON.parse(stdout)).toEqual({
+					success: true,
+					deployment_name: "my-app",
+					order_id: outcome.order_id,
+					status: outcome.status,
+				});
+			} else {
+				expect(String(failure)).toContain(outcome.status);
+				expect(stdout).toBe("");
+			}
+		},
+		10_000,
+	);
+
 	test("sends runner, init scripts, launch token and compose fields", async () => {
 		const { exitCode, failure } = await deploy({
 			compose: composePath,
