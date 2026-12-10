@@ -565,6 +565,7 @@ type GPURentalQuote struct {
 	CommitmentDays   *int          `json:"commitment_days"`
 	HourlyRate       string        `json:"hourly_rate"`
 	ProvisioningFee  string        `json:"provisioning_fee"`
+	IncludedDiskGB   *uint64       `json:"included_disk_gb,omitempty"`
 	PrepaidUsage     string        `json:"prepaid_usage"`
 	UpfrontCharge    string        `json:"upfront_charge"`
 	AvailableBalance string        `json:"available_balance"`

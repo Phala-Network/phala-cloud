@@ -249,6 +249,7 @@ export async function getGpuRentalStageStatus(
   return GpuRentalStageStatusSchema.parse(
     await client.get(url.toString(), {
       credentials: "omit",
+      retry: false,
       signal: options?.signal,
       // The stage token is the only credential. Delete headers after ofetch
       // merges them with the authenticated client's defaults.

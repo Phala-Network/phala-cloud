@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import ssl
 import time
@@ -299,8 +300,28 @@ def _gpu_rental_payment_error(error: ApiError) -> GpuRentalPaymentRequiredError 
     )
 
 
+_GPU_RENTAL_POLL_PATH = re.compile(r"/api/v1/gpu-rental/stages/[A-Za-z0-9_-]+/status")
+
+
+class _RedactGpuRentalPollUrl(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # httpx logs the URL object as a positional argument for sync and async
+        # requests. Redact only that argument, leaving the status and other logs intact.
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                arg.copy_with(path="/api/v1/gpu-rental/stages/REDACTED/status")
+                if isinstance(arg, httpx.URL) and _GPU_RENTAL_POLL_PATH.fullmatch(arg.path)
+                else arg
+                for arg in record.args
+            )
+        return True
+
+
+logging.getLogger("httpx").addFilter(_RedactGpuRentalPollUrl())
+
+
 def _gpu_rental_poll_request(base_url: httpx.URL, poll_url: str, version: str) -> httpx.Request:
-    if not re.fullmatch(r"/api/v1/gpu-rental/stages/[A-Za-z0-9_-]+/status", poll_url):
+    if not _GPU_RENTAL_POLL_PATH.fullmatch(poll_url):
         raise ValueError("Invalid GPU rental payment status URL.")
     url = httpx.URL(urljoin(str(base_url), poll_url)).copy_with(username=None, password=None)
     # Build separately from the authenticated client so no default headers or

@@ -1,4 +1,5 @@
 import json
+import logging
 
 import httpx
 import pytest
@@ -38,6 +39,8 @@ def _gpu_rental_transport(request: httpx.Request) -> httpx.Response:
             return httpx.Response(
                 307, headers={"Location": f"https://untrusted.example{_POLL_URL}"}
             )
+        if request.url.path == _POLL_URL.replace("stage-token", "forbidden-token"):
+            return httpx.Response(403, json={"detail": "Stage unavailable"})
         assert request.url.path == _POLL_URL
         return httpx.Response(200, json={"status": "pending", "order_id": "gord_0123456789"})
 
@@ -71,6 +74,7 @@ def _gpu_rental_transport(request: httpx.Request) -> httpx.Response:
                 "commitment_days": None,
                 "hourly_rate": "3.99",
                 "provisioning_fee": "3.99",
+                "included_disk_gb": 100,
                 "prepaid_usage": "3.99",
                 "upfront_charge": "7.98",
                 "available_balance": "10.00",
@@ -80,7 +84,22 @@ def _gpu_rental_transport(request: httpx.Request) -> httpx.Response:
     )
 
 
-def test_gpu_rental_creation_sync() -> None:
+def _assert_payment_logs(caplog: pytest.LogCaptureFixture) -> None:
+    assert "stage-token" not in caplog.text
+    assert "redirect-token" not in caplog.text
+    assert "forbidden-token" not in caplog.text
+    for status in ("200 OK", "307 Temporary Redirect", "403 Forbidden"):
+        assert (
+            f'GET https://example.com/api/v1/gpu-rental/stages/REDACTED/status "HTTP/1.1 {status}"'
+            in caplog.text
+        )
+    assert "POST https://example.com/api/v1/cvms" in caplog.text
+    assert "application log remains visible" in caplog.text
+
+
+def test_gpu_rental_creation_sync(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    logging.getLogger(__name__).info("application log remains visible")
     with httpx.Client(
         transport=httpx.MockTransport(_gpu_rental_transport),
         base_url="https://example.com/api/v1",
@@ -93,6 +112,7 @@ def test_gpu_rental_creation_sync() -> None:
         provision = client.provision_cvm(CvmCreationRequest(name="test-gpu", gpu_rental=options))
         assert provision.gpu_rental_quote is not None
         assert provision.gpu_rental_quote.upfront_charge == "7.98"
+        assert provision.gpu_rental_quote.included_disk_gb == 100
         order = client.commit_cvm_provision({"token": provision.token})
         assert isinstance(order, CreatedGpuRentalOrder)
         assert order.order_id == "gord_0123456789"
@@ -102,12 +122,17 @@ def test_gpu_rental_creation_sync() -> None:
         assert client.get_gpu_rental_stage_status(caught.value.payment.poll_url).status == "pending"
         with pytest.raises(ApiError, match="API redirects are not allowed"):
             client.get_gpu_rental_stage_status(_POLL_URL.replace("stage-token", "redirect-token"))
+        with pytest.raises(ApiError, match="Stage unavailable"):
+            client.get_gpu_rental_stage_status(_POLL_URL.replace("stage-token", "forbidden-token"))
         with pytest.raises(ValueError, match="Invalid GPU rental payment status URL"):
             client.get_gpu_rental_stage_status(f"https://untrusted.example{_POLL_URL}")
+    _assert_payment_logs(caplog)
 
 
 @pytest.mark.anyio
-async def test_gpu_rental_creation_async() -> None:
+async def test_gpu_rental_creation_async(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    logging.getLogger(__name__).info("application log remains visible")
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(_gpu_rental_transport),
         base_url="https://example.com/api/v1",
@@ -119,6 +144,10 @@ async def test_gpu_rental_creation_async() -> None:
             await client.get_gpu_rental_stage_status(
                 _POLL_URL.replace("stage-token", "redirect-token")
             )
+        with pytest.raises(ApiError, match="Stage unavailable"):
+            await client.get_gpu_rental_stage_status(
+                _POLL_URL.replace("stage-token", "forbidden-token")
+            )
         outcome = await client.safe_commit_cvm_provision({"token": "payment-token"})
         assert not outcome.ok
         assert isinstance(outcome.error, GpuRentalPaymentRequiredError)
@@ -126,6 +155,7 @@ async def test_gpu_rental_creation_async() -> None:
         assert status.order_id == "gord_0123456789"
         order = await client.commit_cvm_provision({"token": "paid-token"})
         assert isinstance(order, CreatedGpuRentalOrder)
+    _assert_payment_logs(caplog)
 
 
 def test_catalog_physical_node_name() -> None:

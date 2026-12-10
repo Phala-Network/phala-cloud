@@ -76,6 +76,7 @@ class GpuRentalQuote(CloudModel):
     commitment_days: int | None = None
     hourly_rate: str
     provisioning_fee: str
+    included_disk_gb: int | None = Field(default=None, ge=0)
     prepaid_usage: str
     upfront_charge: str
     available_balance: str

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // cvmPath returns the API path for a CVM, resolving the ID format.
@@ -73,11 +74,22 @@ func (c *Client) commitCVMProvision(ctx context.Context, req *CommitCVMProvision
 	return nil
 }
 
-var gpuRentalPollPath = regexp.MustCompile(`^/api/v1/gpu-rental/stages/[A-Za-z0-9_-]+/status$`)
+var gpuRentalPollPath = regexp.MustCompile(`^/api/v1/gpu-rental/stages/([A-Za-z0-9_-]+)/status$`)
+
+type redactedGPURentalTransportError struct {
+	message string
+	cause   error
+}
+
+func (e redactedGPURentalTransportError) Error() string { return e.message }
+
+// Preserve errors.Is without exposing the raw transport error via errors.Unwrap.
+func (e redactedGPURentalTransportError) Is(target error) bool { return errors.Is(e.cause, target) }
 
 // GetGPURentalStageStatus reads the status once at the relative poll URL from a payment challenge.
 func (c *Client) GetGPURentalStageStatus(ctx context.Context, pollURL string) (*GPURentalStageStatus, error) {
-	if !gpuRentalPollPath.MatchString(pollURL) {
+	match := gpuRentalPollPath.FindStringSubmatch(pollURL)
+	if match == nil {
 		return nil, fmt.Errorf("phala: invalid GPU rental payment status URL")
 	}
 	base, err := url.Parse(c.baseURL)
@@ -102,6 +114,19 @@ func (c *Client) GetGPURentalStageStatus(ctx context.Context, pollURL string) (*
 	pollClient.httpClient = &httpClient
 	var result GPURentalStageStatus
 	if err := pollClient.getJSON(ctx, pollURL, &result); err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			token := match[1]
+			sanitized := *urlErr
+			sanitized.URL = strings.ReplaceAll(urlErr.URL, token, "REDACTED")
+			if message := urlErr.Err.Error(); strings.Contains(message, token) {
+				sanitized.Err = redactedGPURentalTransportError{
+					message: strings.ReplaceAll(message, token, "REDACTED"),
+					cause:   urlErr.Err,
+				}
+			}
+			return nil, &sanitized
+		}
 		return nil, err
 	}
 	return &result, nil

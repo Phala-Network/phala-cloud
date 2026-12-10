@@ -1,4 +1,10 @@
-import { createClient, encryptEnvVars, watchCvmState } from "@phala/cloud";
+import {
+  createClient,
+  encryptEnvVars,
+  GpuRentalPaymentRequiredError,
+  isCreatedGpuRentalOrder,
+  watchCvmState,
+} from "@phala/cloud";
 
 const DOCKER_COMPOSE = `
 services:
@@ -38,8 +44,8 @@ async function main() {
       docker_compose_file: DOCKER_COMPOSE,
     },
   });
-  if (!provision.app_id || !provision.app_env_encrypt_pubkey) {
-    throw new Error("Unxpected provisioning result: app_id or app_env_encrypt_pubkey not found.");
+  if (!provision.app_env_encrypt_pubkey) {
+    throw new Error("Provisioning did not return an environment encryption public key.");
   }
 
   //
@@ -51,17 +57,27 @@ async function main() {
   );
 
   //
-  // #3: Commit the CVM provisioning.
+  // #3: Commit the provision with its one-time token.
   //
-  const result = await client.commitCvmProvision({
-    app_id: provision.app_id,
-    compose_hash: provision.compose_hash,
+  const outcome = await client.safeCommitCvmProvision({
+    token: provision.token,
     encrypted_env: encrypted,
   });
-  if (!result.vm_uuid || result.vm_uuid === null) {
-    throw new Error("VM Create failed: vm_uuid is missing");
+  if (!outcome.success) {
+    if (outcome.error instanceof GpuRentalPaymentRequiredError) {
+      console.error(`Complete payment for this GPU rental: ${outcome.error.payment.payment_url}`);
+      return;
+    }
+    throw outcome.error;
   }
-  console.log(`CVM Created: ${result.vm_uuid}`);
+
+  const result = outcome.data;
+  if (isCreatedGpuRentalOrder(result)) {
+    console.log(`GPU rental order submitted: ${result.order_id} (${result.status})`);
+    return;
+  }
+  const cvmId = result.vm_uuid ?? result.id;
+  console.log(`CVM Created: ${cvmId}`);
 
   //
   // #4: (Optional) - watch the boot progress until it reaches the target state.
@@ -74,7 +90,7 @@ async function main() {
   await watchCvmState(
     client,
     {
-      id: result.vm_uuid,
+      id: cvmId,
       target: "running",
     },
     {

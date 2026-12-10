@@ -197,6 +197,7 @@ export const GpuRentalQuoteSchema = z.object({
   commitment_days: z.number().int().nullish(),
   hourly_rate: z.string(),
   provisioning_fee: z.string(),
+  included_disk_gb: z.number().int().nonnegative().optional(),
   prepaid_usage: z.string(),
   upfront_charge: z.string(),
   available_balance: z.string(),

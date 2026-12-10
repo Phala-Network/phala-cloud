@@ -95,6 +95,39 @@ function stageTokenRedactor(...diagnostics: string[]): (text: string) => string 
   };
 }
 
+function redactStageErrorValue(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactStageErrorValue(item, redact));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        redact(key),
+        redactStageErrorValue(item, redact),
+      ]),
+    );
+  }
+  return value;
+}
+
+function redactStageRequestError(error: RequestError, url: string): RequestError {
+  const redact = stageTokenRedactor(url, error.message);
+  const diagnosticUrl = redact(url);
+  if (diagnosticUrl === url) return error;
+
+  // Do not retain the raw Response: its URL and headers may contain credentials.
+  return new RequestError(redact(error.message), {
+    status: error.status,
+    statusText: redact(error.statusText),
+    request: diagnosticUrl,
+    requestMethod: error.requestMethod ?? "GET",
+    requestId: error.requestId && redact(error.requestId),
+    code: error.code && redact(error.code),
+    type: error.type && redact(error.type),
+    detail: redactStageErrorValue(error.detail, redact) as RequestError["detail"],
+    data: redactStageErrorValue(error.data, redact),
+  });
+}
+
 /**
  * Format headers for cURL-like output
  */
@@ -475,8 +508,8 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
       } as Parameters<typeof this.fetchInstance<T>>[1]);
     } catch (error) {
       const requestError = this.convertToRequestError(error);
-      const phalaCloudError = this.emitError(requestError);
-      throw phalaCloudError;
+      const url = typeof request === "string" ? request : request.url;
+      throw this.emitError(redactStageRequestError(requestError, url));
     }
   }
 

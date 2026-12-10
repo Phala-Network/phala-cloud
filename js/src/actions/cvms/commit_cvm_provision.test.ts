@@ -1,6 +1,7 @@
 import debug from "debug";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createClient } from "../../client";
+import { createClient as createActionClient, type Client } from "../../create-client";
 import { provisionCvm } from "./provision_cvm";
 import {
   commitCvmProvision,
@@ -87,6 +88,7 @@ describe("commitCvmProvision", () => {
       commitment_days: null,
       hourly_rate: "3.99",
       provisioning_fee: "3.99",
+      included_disk_gb: 100,
       prepaid_usage: "3.99",
       upfront_charge: "7.98",
       available_balance: "10.00",
@@ -127,7 +129,8 @@ describe("commitCvmProvision", () => {
       .mockResolvedValueOnce(Response.redirect(`https://untrusted.test${poll}`, 307));
     vi.stubGlobal("fetch", fetch);
     try {
-      expect(await getGpuRentalStageStatus(authenticated, poll)).toEqual(status);
+      const actionClient: Client = createActionClient(authenticated.config);
+      expect(await actionClient.getGpuRentalStageStatus(poll)).toEqual(status);
       const [url, init] = fetch.mock.calls[0];
       expect(url).toBe(`https://api.test.com${poll}`);
       const headers = new Headers(init?.headers);

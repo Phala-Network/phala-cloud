@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -56,7 +57,7 @@ func TestGPURentalProvisionWire(t *testing.T) {
 				req.GPURental.AutoRenew == nil || *req.GPURental.AutoRenew {
 				t.Errorf("unexpected GPU rental options: %+v", req.GPURental)
 			}
-			w.Write([]byte(`{"compose_hash":"hash","token":"paid-token","gpu_rental_quote":{"is_rental_order":true,"sku_price_id":"gprice_0123456789","region":"us-west","plan":"on_demand","commitment_days":null,"hourly_rate":"3.99","provisioning_fee":"3.99","prepaid_usage":"3.99","upfront_charge":"7.98","available_balance":"10.00","shortfall":"0.00"}}`))
+			w.Write([]byte(`{"compose_hash":"hash","token":"paid-token","gpu_rental_quote":{"is_rental_order":true,"sku_price_id":"gprice_0123456789","region":"us-west","plan":"on_demand","commitment_days":null,"hourly_rate":"3.99","provisioning_fee":"3.99","included_disk_gb":100,"prepaid_usage":"3.99","upfront_charge":"7.98","available_balance":"10.00","shortfall":"0.00"}}`))
 		}
 	}))
 	defer server.Close()
@@ -91,6 +92,9 @@ func TestGPURentalProvisionWire(t *testing.T) {
 	if err != nil || provision.GPURentalQuote == nil || provision.GPURentalQuote.UpfrontCharge != "7.98" {
 		t.Fatalf("provision = %+v, %v", provision, err)
 	}
+	if disk := provision.GPURentalQuote.IncludedDiskGB; disk == nil || *disk != 100 {
+		t.Fatalf("included disk = %v, want 100 GB", disk)
+	}
 	commit, err := client.CommitCVMProvision(ctx, &CommitCVMProvisionRequest{Token: &provision.Token})
 	if err != nil || commit.GPURentalOrder == nil || commit.GPURentalOrder.OrderID != "gord_0123456789" {
 		t.Fatalf("commit = %+v, %v", commit, err)
@@ -115,6 +119,39 @@ func TestGPURentalProvisionWire(t *testing.T) {
 	}
 	if _, err := client.GetGPURentalStageStatus(ctx, "https://untrusted.example"+pollURL); err == nil {
 		t.Fatal("accepted off-origin poll URL")
+	}
+}
+
+func TestGPURentalStageTransportError(t *testing.T) {
+	const token = "sensitive-stage-token"
+	const pollURL = "/api/v1/gpu-rental/stages/" + token + "/status"
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path != pollURL {
+					t.Fatalf("transport path = %s", req.URL.Path)
+				}
+				return nil, fmt.Errorf("transport failed for %s: %w", req.URL, cause)
+			})
+			client, err := NewClient(
+				WithBaseURL("https://api.example"),
+				WithHTTPClient(&http.Client{Transport: transport}),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.GetGPURentalStageStatus(context.Background(), pollURL)
+			if !errors.Is(err, cause) {
+				t.Fatalf("error = %v, want %v", err, cause)
+			}
+			var urlErr *url.Error
+			if !errors.As(err, &urlErr) || urlErr.URL != "https://api.example/api/v1/gpu-rental/stages/REDACTED/status" {
+				t.Fatalf("expected a redacted URL error, got %v", err)
+			}
+			if strings.Contains(err.Error(), token) || strings.Contains(urlErr.Err.Error(), token) {
+				t.Fatalf("transport error exposed the stage token: %v", err)
+			}
+		})
 	}
 }
 

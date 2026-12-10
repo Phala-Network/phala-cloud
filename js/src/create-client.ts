@@ -62,6 +62,7 @@ import {
   getGpuRentalStageStatus,
   type CommitCvmProvisionRequest,
   type CommitCvmProvision,
+  type GpuRentalStageStatus,
 } from "./actions/cvms/commit_cvm_provision";
 import {
   getCvmComposeFile,
@@ -1167,6 +1168,11 @@ export interface Client<V extends ApiVersion = DefaultApiVersion>
     request: CommitCvmProvisionRequest,
     parameters: { schema: false },
   ): Promise<SafeResult<unknown>>;
+
+  getGpuRentalStageStatus(
+    pollUrl: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<GpuRentalStageStatus>;
 
   provisionCvmComposeFileUpdate(
     request: ProvisionCvmComposeFileUpdateRequest,
