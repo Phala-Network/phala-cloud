@@ -1,4 +1,10 @@
-import { ofetch, type FetchOptions, type FetchRequest, FetchError } from "ofetch";
+import {
+  ofetch,
+  type FetchOptions,
+  type FetchRequest,
+  type FetchResponse,
+  FetchError,
+} from "ofetch";
 import debug from "debug";
 import mitt, { type Emitter, type Handler } from "mitt";
 import {
@@ -72,6 +78,23 @@ type ClientEvents = {
   error: PhalaCloudError;
 };
 
+const gpuRentalStagePath =
+  /\/(?:gpu-rental\/stages|(?:pay|token-grant)\/gpu-order)\/([A-Za-z0-9_-]+)/g;
+
+function stageTokenRedactor(...diagnostics: string[]): (text: string) => string {
+  const tokens = new Set<string>();
+  for (const diagnostic of diagnostics) {
+    for (const [, token] of diagnostic.matchAll(gpuRentalStagePath)) {
+      if (token) tokens.add(token);
+    }
+  }
+  // A response may echo the token in its body or headers outside a URL.
+  return (text) => {
+    for (const token of tokens) text = text.split(token).join("[REDACTED]");
+    return text;
+  };
+}
+
 /**
  * Format headers for cURL-like output
  */
@@ -116,6 +139,23 @@ function formatResponse(
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function responseDiagnostic(request: FetchRequest, response: FetchResponse<unknown>) {
+  const url = typeof request === "string" ? request : request.url;
+  const body = formatResponse(
+    response.status,
+    response.statusText,
+    response.headers,
+    response._data,
+  );
+  const redact = stageTokenRedactor(url, response.url, body);
+  return {
+    url: redact(url),
+    responseUrl: redact(response.url),
+    elapsed: redact(response.headers.get("x-response-time") || "?"),
+    body: redact(body),
+  };
 }
 
 /**
@@ -238,7 +278,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
             .filter(Boolean)
             .join("\n");
 
-          logger("\n=== REQUEST ===\n%s\n", curlCommand);
+          logger("\n=== REQUEST ===\n%s\n", stageTokenRedactor(curlCommand)(curlCommand));
         }
       },
 
@@ -246,31 +286,18 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
       onResponse({ request, response, options }) {
         if (logger.enabled) {
           const method = options.method || "GET";
-          const url = typeof request === "string" ? request : request.url;
-
-          logger(
-            "\n=== RESPONSE [%s %s] (%dms) ===\n%s\n",
-            method,
-            url,
-            response.headers.get("x-response-time") || "?",
-            formatResponse(response.status, response.statusText, response.headers, response._data),
-          );
+          const { url, elapsed, body } = responseDiagnostic(request, response);
+          logger("\n=== RESPONSE [%s %s] (%dms) ===\n%s\n", method, url, elapsed, body);
         }
       },
 
       // Generic handlers for response error (similar to request.ts)
       onResponseError: ({ request, response, options }) => {
         if (logger.enabled) {
-          console.warn(`HTTP ${response.status}: ${response.url}`);
           const method = options.method || "GET";
-          const url = typeof request === "string" ? request : request.url;
-
-          logger(
-            "\n=== ERROR RESPONSE [%s %s] ===\n%s\n",
-            method,
-            url,
-            formatResponse(response.status, response.statusText, response.headers, response._data),
-          );
+          const { url, responseUrl, body } = responseDiagnostic(request, response);
+          console.warn(`HTTP ${response.status}: ${responseUrl}`);
+          logger("\n=== ERROR RESPONSE [%s %s] ===\n%s\n", method, url, body);
         }
 
         // Call custom error handler if provided

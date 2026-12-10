@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 )
 
@@ -33,10 +35,11 @@ func (c *Client) ProvisionCVM(ctx context.Context, req *ProvisionCVMRequest) (*P
 	return &result, nil
 }
 
-// CommitCVMProvision commits a provisioned CVM.
+// CommitCVMProvision commits a provision to create a CVM or order a GPU rental.
+// For a staged rental, the API error's GPURentalPaymentRequired method exposes checkout.
 func (c *Client) CommitCVMProvision(ctx context.Context, req *CommitCVMProvisionRequest) (*CommitCVMProvisionResponse, error) {
 	var result CommitCVMProvisionResponse
-	if err := c.doJSON(ctx, "POST", "/cvms", req, &result); err != nil {
+	if err := c.commitCVMProvision(ctx, req, &result, &result.GPURentalOrder); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -46,7 +49,59 @@ func (c *Client) CommitCVMProvision(ctx context.Context, req *CommitCVMProvision
 func (c *Client) CommitCVMProvisionV20260121(ctx context.Context, req *CommitCVMProvisionRequest) (*CommitCVMProvisionResponseV20260121, error) {
 	c = c.withVersion("2026-01-21")
 	var result CommitCVMProvisionResponseV20260121
-	if err := c.doJSON(ctx, "POST", "/cvms", req, &result); err != nil {
+	if err := c.commitCVMProvision(ctx, req, &result, &result.GPURentalOrder); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (c *Client) commitCVMProvision(ctx context.Context, req *CommitCVMProvisionRequest, result any, rentalOrder **CreatedGPURentalOrder) error {
+	var body json.RawMessage
+	if err := c.doJSON(ctx, "POST", "/cvms", req, &body); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, result); err != nil {
+		return err
+	}
+	var order CreatedGPURentalOrder
+	if err := json.Unmarshal(body, &order); err != nil {
+		return err
+	}
+	if order.OrderID != "" {
+		*rentalOrder = &order
+	}
+	return nil
+}
+
+var gpuRentalPollPath = regexp.MustCompile(`^/api/v1/gpu-rental/stages/[A-Za-z0-9_-]+/status$`)
+
+// GetGPURentalStageStatus reads the status once at the relative poll URL from a payment challenge.
+func (c *Client) GetGPURentalStageStatus(ctx context.Context, pollURL string) (*GPURentalStageStatus, error) {
+	if !gpuRentalPollPath.MatchString(pollURL) {
+		return nil, fmt.Errorf("phala: invalid GPU rental payment status URL")
+	}
+	base, err := url.Parse(c.baseURL)
+	if err != nil {
+		return nil, err
+	}
+	// The stage token is the only credential. Keep the transport and redirect
+	// policy, but isolate this request from the API credentials and cookie jar.
+	pollClient := *c
+	pollClient.baseURL = (&url.URL{Scheme: base.Scheme, Host: base.Host}).String()
+	pollClient.apiKey, pollClient.bearerToken, pollClient.workspace = "", "", ""
+	pollClient.headers = make(map[string]string, len(c.headers))
+	for key, value := range c.headers {
+		switch http.CanonicalHeaderKey(key) {
+		case "X-Api-Key", "Authorization", "Cookie", "X-Phala-Workspace":
+		default:
+			pollClient.headers[key] = value
+		}
+	}
+	httpClient := *c.httpClient
+	httpClient.Jar = nil
+	pollClient.httpClient = &httpClient
+	var result GPURentalStageStatus
+	if err := pollClient.getJSON(ctx, pollURL, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil

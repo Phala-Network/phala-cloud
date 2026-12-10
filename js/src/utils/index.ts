@@ -37,6 +37,8 @@ export {
   generateDefaultCvmName,
 } from "./hostname";
 
+export { isCreatedGpuRentalOrder } from "../actions/cvms/commit_cvm_provision";
+
 // Error parsing utilities
 export {
   // Error parser
@@ -47,6 +49,9 @@ export {
   ValidationError,
   AuthError,
   BusinessError,
+  GpuRentalPaymentRequiredError,
+  GpuRentalPaymentRequiredSchema,
+  type GpuRentalPaymentRequired,
   ServerError,
   UnknownError,
   ResourceError,

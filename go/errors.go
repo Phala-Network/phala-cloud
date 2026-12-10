@@ -157,6 +157,21 @@ func (e *APIError) FinalityReplacementRequired() (*FinalityReplacementRequired, 
 	return &out, true
 }
 
+// GPURentalPaymentRequired extracts the checkout link and poll URL from a GPU rental 402.
+func (e *APIError) GPURentalPaymentRequired() (*GPURentalPaymentRequired, bool) {
+	if e.StatusCode != http.StatusPaymentRequired || e.ErrorCode != "ERR-04-402" {
+		return nil, false
+	}
+	var payment GPURentalPaymentRequired
+	if err := json.Unmarshal([]byte(e.Body), &payment); err != nil ||
+		payment.StageID == "" || payment.PaymentURL == "" || payment.PollURL == "" ||
+		payment.ExpiresAt.IsZero() || payment.Amount == "" || payment.Currency == "" ||
+		payment.Breakdown.ProvisioningFee == "" || payment.Breakdown.PrepaidUsage == "" {
+		return nil, false
+	}
+	return &payment, true
+}
+
 // maxRetryAfter bounds the wait taken from a Retry-After header. The API's
 // rate limiter sends 60 seconds, so the bound leaves ample headroom while
 // keeping a malformed or hostile header from stalling a caller for hours.

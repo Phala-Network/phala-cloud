@@ -4,9 +4,128 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from phala_cloud import AsyncPhalaCloud, PhalaCloud
+from phala_cloud import (
+    ApiError,
+    AsyncPhalaCloud,
+    CreatedGpuRentalOrder,
+    GpuRentalLaunchOptions,
+    GpuRentalPaymentRequiredError,
+    PhalaCloud,
+)
 from phala_cloud.full_client import CvmCreationRequest
 from phala_cloud.models.nodes import TeepodCapacity
+
+_POLL_URL = "/api/v1/gpu-rental/stages/stage-token/status"
+_PAYMENT_CHALLENGE = {
+    "error_code": "ERR-04-402",
+    "message": "Prepayment required to commit GPU rental order",
+    "stage_id": "gord_0123456789",
+    "payment_url": "https://cloud.phala.com/pay/gpu-order/stage-token",
+    "poll_url": _POLL_URL,
+    "expires_at": "2026-12-10T08:12:00Z",
+    "amount": "7.98",
+    "currency": "USD",
+    "breakdown": {"provisioning_fee": "3.99", "prepaid_usage": "3.99"},
+}
+
+
+def _gpu_rental_transport(request: httpx.Request) -> httpx.Response:
+    assert request.url.host == "example.com"
+    if request.method == "GET":
+        for header in ("X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace"):
+            assert header not in request.headers
+        if request.url.path == _POLL_URL.replace("stage-token", "redirect-token"):
+            return httpx.Response(
+                307, headers={"Location": f"https://untrusted.example{_POLL_URL}"}
+            )
+        assert request.url.path == _POLL_URL
+        return httpx.Response(200, json={"status": "pending", "order_id": "gord_0123456789"})
+
+    assert request.url.path == "/api/v1/cvms"
+    body = json.loads(request.content)
+    if body.get("token") == "payment-token":
+        return httpx.Response(402, json=_PAYMENT_CHALLENGE)
+    if body.get("token") == "paid-token":
+        return httpx.Response(
+            200,
+            json={
+                "order_id": "gord_0123456789",
+                "status": "pending",
+                "deployment_name": "test-gpu",
+                "requested_start_time": None,
+                "upfront_charge": "7.98",
+                "provisioning_fee": "3.99",
+            },
+        )
+    assert body["gpu_rental"] == {"plan": "on_demand", "auto_renew": False}
+    return httpx.Response(
+        200,
+        json={
+            "compose_hash": "hash",
+            "token": "paid-token",
+            "gpu_rental_quote": {
+                "is_rental_order": True,
+                "sku_price_id": "gprice_0123456789",
+                "region": "us-west",
+                "plan": "on_demand",
+                "commitment_days": None,
+                "hourly_rate": "3.99",
+                "provisioning_fee": "3.99",
+                "prepaid_usage": "3.99",
+                "upfront_charge": "7.98",
+                "available_balance": "10.00",
+                "shortfall": "0.00",
+            },
+        },
+    )
+
+
+def test_gpu_rental_creation_sync() -> None:
+    with httpx.Client(
+        transport=httpx.MockTransport(_gpu_rental_transport),
+        base_url="https://example.com/api/v1",
+        auth=("username", "password"),
+        headers={"Cookie": "session_token=default-cookie"},
+        follow_redirects=True,
+    ) as raw:
+        client = PhalaCloud(api_key="test-key", workspace="workspace", http_client=raw)
+        options = GpuRentalLaunchOptions(plan="on_demand", auto_renew=False)
+        provision = client.provision_cvm(CvmCreationRequest(name="test-gpu", gpu_rental=options))
+        assert provision.gpu_rental_quote is not None
+        assert provision.gpu_rental_quote.upfront_charge == "7.98"
+        order = client.commit_cvm_provision({"token": provision.token})
+        assert isinstance(order, CreatedGpuRentalOrder)
+        assert order.order_id == "gord_0123456789"
+        with pytest.raises(GpuRentalPaymentRequiredError) as caught:
+            client.commit_cvm_provision({"token": "payment-token"})
+        assert caught.value.payment.payment_url == _PAYMENT_CHALLENGE["payment_url"]
+        assert client.get_gpu_rental_stage_status(caught.value.payment.poll_url).status == "pending"
+        with pytest.raises(ApiError, match="API redirects are not allowed"):
+            client.get_gpu_rental_stage_status(_POLL_URL.replace("stage-token", "redirect-token"))
+        with pytest.raises(ValueError, match="Invalid GPU rental payment status URL"):
+            client.get_gpu_rental_stage_status(f"https://untrusted.example{_POLL_URL}")
+
+
+@pytest.mark.anyio
+async def test_gpu_rental_creation_async() -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_gpu_rental_transport),
+        base_url="https://example.com/api/v1",
+        cookies={"session_token": "cookie-jar"},
+        follow_redirects=True,
+    ) as raw:
+        client = AsyncPhalaCloud(bearer_token="test-token", http_client=raw)
+        with pytest.raises(ApiError, match="API redirects are not allowed"):
+            await client.get_gpu_rental_stage_status(
+                _POLL_URL.replace("stage-token", "redirect-token")
+            )
+        outcome = await client.safe_commit_cvm_provision({"token": "payment-token"})
+        assert not outcome.ok
+        assert isinstance(outcome.error, GpuRentalPaymentRequiredError)
+        status = await client.get_gpu_rental_stage_status(outcome.error.payment.poll_url)
+        assert status.order_id == "gord_0123456789"
+        order = await client.commit_cvm_provision({"token": "paid-token"})
+        assert isinstance(order, CreatedGpuRentalOrder)
 
 
 def test_catalog_physical_node_name() -> None:

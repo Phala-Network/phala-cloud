@@ -59,6 +59,7 @@ import {
 import {
   commitCvmProvision,
   safeCommitCvmProvision,
+  getGpuRentalStageStatus,
   type CommitCvmProvisionRequest,
   type CommitCvmProvision,
 } from "./actions/cvms/commit_cvm_provision";
@@ -606,6 +607,7 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     readonly safeProvisionCvm: typeof safeProvisionCvm;
     readonly commitCvmProvision: typeof commitCvmProvision;
     readonly safeCommitCvmProvision: typeof safeCommitCvmProvision;
+    readonly getGpuRentalStageStatus: typeof getGpuRentalStageStatus;
     readonly getCvmComposeFile: typeof getCvmComposeFile;
     readonly safeGetCvmComposeFile: typeof safeGetCvmComposeFile;
     readonly provisionCvmComposeFileUpdate: typeof provisionCvmComposeFileUpdate;
@@ -723,6 +725,7 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     safeProvisionCvm,
     commitCvmProvision,
     safeCommitCvmProvision,
+    getGpuRentalStageStatus,
     getCvmComposeFile,
     safeGetCvmComposeFile,
     provisionCvmComposeFileUpdate,

@@ -148,6 +148,7 @@ import { isValidHostname } from "../../utils/hostname";
  * - **generate_launch_token**: Let Phala Cloud generate the token for a new app; it is
  *   returned once, as `launch_token` in the `commitCvmProvision` response
  * - **annotations**: Host-side key/value metadata (needs the `cvm_annotations` feature flag)
+ * - **gpu_rental**: Rental terms to use if no matching GPU is available for immediate creation
  *
  * ## Returns
  *
@@ -160,6 +161,7 @@ import { isValidHostname } from "../../utils/hostname";
  * - **fmspc**: Firmware Security Patch Configuration value
  * - **os_image_hash**: Hash of the selected OS image
  * - **instance_type**: The matched instance type identifier
+ * - **gpu_rental_quote**: Upfront charges and the balance shortfall when the server offers a rental
  *
  * ## Safe Version
  *
@@ -176,6 +178,32 @@ import { isValidHostname } from "../../utils/hostname";
  * ```
  */
 
+const GpuRentalPlanSchema = z.enum(["on_demand", "commitment"]);
+
+export const GpuRentalLaunchOptionsSchema = z.object({
+  sku_price_id: z.string().nullish(),
+  plan: GpuRentalPlanSchema.nullish(),
+  commitment_days: z.number().int().positive().nullish(),
+  auto_renew: z.boolean().optional(),
+  requested_start_time: z.string().datetime({ offset: true }).nullish(),
+});
+export type GpuRentalLaunchOptions = z.infer<typeof GpuRentalLaunchOptionsSchema>;
+
+export const GpuRentalQuoteSchema = z.object({
+  is_rental_order: z.literal(true),
+  sku_price_id: z.string(),
+  region: z.string().nullish(),
+  plan: GpuRentalPlanSchema,
+  commitment_days: z.number().int().nullish(),
+  hourly_rate: z.string(),
+  provisioning_fee: z.string(),
+  prepaid_usage: z.string(),
+  upfront_charge: z.string(),
+  available_balance: z.string(),
+  shortfall: z.string(),
+});
+export type GpuRentalQuote = z.infer<typeof GpuRentalQuoteSchema>;
+
 // Zod schema definition (align with backend, use .optional()/.nullable() for optional fields)
 export const ProvisionCvmSchema = z
   .object({
@@ -188,6 +216,7 @@ export const ProvisionCvmSchema = z
     os_image_hash: z.string().nullable().optional(),
     instance_type: z.string().nullable().optional(),
     token: z.string().min(1),
+    gpu_rental_quote: GpuRentalQuoteSchema.nullish(),
     teepod_id: z.number().nullable().optional(),
     node_id: z.number().nullable().optional(),
     /** @deprecated Identifies a KMS node, not the on-chain KMS contract. Use kms_contract_id. */
@@ -211,6 +240,7 @@ export const ProvisionCvmRequestSchema = z
       .max(63, NAME_VALIDATION_MESSAGE)
       .refine((val) => isValidHostname(val), NAME_VALIDATION_MESSAGE),
     instance_type: z.string().optional(), // optional, defaults to "tdx.small" when no resource params specified
+    gpu_rental: GpuRentalLaunchOptionsSchema.nullish(),
     image: z.string().optional(),
     vcpu: z.number().optional(), // deprecated, use instance_type instead
     memory: z.number().optional(), // deprecated, use instance_type instead

@@ -3,10 +3,120 @@ package phala
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 )
+
+func TestGPURentalProvisionWire(t *testing.T) {
+	const pollURL = "/api/v1/gpu-rental/stages/stage-token/status"
+	redirectURL := strings.Replace(pollURL, "stage-token", "redirect-token", 1)
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("followed a redirect with the stage token")
+	}))
+	defer redirectTarget.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && (r.URL.Path == pollURL || r.URL.Path == redirectURL) {
+			for _, header := range []string{"X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace"} {
+				if len(r.Header.Values(header)) != 0 {
+					t.Errorf("guest poll sent %s", header)
+				}
+			}
+			if r.URL.Path == redirectURL {
+				http.Redirect(w, r, redirectTarget.URL+pollURL, http.StatusTemporaryRedirect)
+				return
+			}
+			w.Write([]byte(`{"status":"pending","order_id":"gord_0123456789"}`))
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/cvms" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var req struct {
+			Token     string                  `json:"token"`
+			GPURental *GPURentalLaunchOptions `json:"gpu_rental"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		switch req.Token {
+		case "paid-token":
+			w.Write([]byte(`{"order_id":"gord_0123456789","status":"pending","deployment_name":"test-gpu","requested_start_time":null,"upfront_charge":"7.98","provisioning_fee":"3.99"}`))
+		case "payment-token":
+			w.WriteHeader(http.StatusPaymentRequired)
+			w.Write([]byte(`{"error_code":"ERR-04-402","message":"Prepayment required to commit GPU rental order","stage_id":"gord_0123456789","payment_url":"https://cloud.phala.com/pay/gpu-order/stage-token","poll_url":"` + pollURL + `","expires_at":"2026-12-10T08:12:00Z","amount":"7.98","currency":"USD","breakdown":{"provisioning_fee":"3.99","prepaid_usage":"3.99"}}`))
+		default:
+			if req.GPURental == nil || req.GPURental.Plan == nil || *req.GPURental.Plan != GPURentalOnDemand ||
+				req.GPURental.AutoRenew == nil || *req.GPURental.AutoRenew {
+				t.Errorf("unexpected GPU rental options: %+v", req.GPURental)
+			}
+			w.Write([]byte(`{"compose_hash":"hash","token":"paid-token","gpu_rental_quote":{"is_rental_order":true,"sku_price_id":"gprice_0123456789","region":"us-west","plan":"on_demand","commitment_days":null,"hourly_rate":"3.99","provisioning_fee":"3.99","prepaid_usage":"3.99","upfront_charge":"7.98","available_balance":"10.00","shortfall":"0.00"}}`))
+		}
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar.SetCookies(origin, []*http.Cookie{{Name: "session_token", Value: "cookie-jar"}})
+	httpClient := server.Client()
+	httpClient.Jar = jar
+	client, err := NewClient(
+		WithAPIKey("key"),
+		WithWorkspace("workspace"),
+		WithHeader("Authorization", "Bearer token"),
+		WithHeader("Cookie", "session_token=default-cookie"),
+		WithHTTPClient(httpClient),
+		WithBaseURL(server.URL+"/api/v1"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, autoRenew := GPURentalOnDemand, false
+	provision, err := client.ProvisionCVM(ctx, &ProvisionCVMRequest{
+		Name: "test-gpu", GPURental: &GPURentalLaunchOptions{Plan: &plan, AutoRenew: &autoRenew},
+	})
+	if err != nil || provision.GPURentalQuote == nil || provision.GPURentalQuote.UpfrontCharge != "7.98" {
+		t.Fatalf("provision = %+v, %v", provision, err)
+	}
+	commit, err := client.CommitCVMProvision(ctx, &CommitCVMProvisionRequest{Token: &provision.Token})
+	if err != nil || commit.GPURentalOrder == nil || commit.GPURentalOrder.OrderID != "gord_0123456789" {
+		t.Fatalf("commit = %+v, %v", commit, err)
+	}
+	paymentToken := "payment-token"
+	_, err = client.CommitCVMProvision(ctx, &CommitCVMProvisionRequest{Token: &paymentToken})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("wanted APIError, got %v", err)
+	}
+	payment, ok := apiErr.GPURentalPaymentRequired()
+	if !ok || payment.PollURL != pollURL || payment.Breakdown.ProvisioningFee != "3.99" {
+		t.Fatalf("payment = %+v, %v", payment, ok)
+	}
+	status, err := client.GetGPURentalStageStatus(ctx, payment.PollURL)
+	if err != nil || status.OrderID == nil || *status.OrderID != "gord_0123456789" {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	_, err = client.GetGPURentalStageStatus(ctx, redirectURL)
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("expected a redirect error, got %v", err)
+	}
+	if _, err := client.GetGPURentalStageStatus(ctx, "https://untrusted.example"+pollURL); err == nil {
+		t.Fatal("accepted off-origin poll URL")
+	}
+}
 
 func TestProvisionCurrentSchemaWire(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

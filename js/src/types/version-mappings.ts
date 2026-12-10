@@ -21,6 +21,7 @@ import type {
 import type {
   CommitCvmProvisionV20260121,
   CommitCvmProvisionV20260522,
+  CreatedGpuRentalOrder,
 } from "../actions/cvms/commit_cvm_provision";
 import type {
   InstanceIdRefreshResultV20260121,
@@ -150,9 +151,9 @@ export type CvmLifecycleResponse<V extends ApiVersion> = VMForVersion<V>;
 /**
  * Maps API version to the commit CVM provision response type
  */
-export type CommitCvmProvisionResponse<V extends ApiVersion> = V extends "2026-01-21"
-  ? CommitCvmProvisionV20260121
-  : CommitCvmProvisionV20260522;
+export type CommitCvmProvisionResponse<V extends ApiVersion> =
+  | CreatedGpuRentalOrder
+  | (V extends "2026-01-21" ? CommitCvmProvisionV20260121 : CommitCvmProvisionV20260522);
 
 /**
  * Maps API version to the check CVM is-allowed response type
