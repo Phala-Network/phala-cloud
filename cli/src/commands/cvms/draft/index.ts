@@ -8,6 +8,10 @@ import type {
 } from "@/src/core/types";
 import { getClient } from "@/src/lib/client";
 import {
+	assertNoConflictingSigningFlags,
+	executeAppActionViaCloudAa,
+} from "@/src/lib/cloud-aa";
+import {
 	acceptedCvmOperationFields,
 	formatAcceptedCvmOperation,
 	getCvmOperationId,
@@ -274,6 +278,24 @@ async function registerDraftHash(
 		);
 	}
 	if (onChain.composeHashAllowed) return "already-registered";
+
+	assertNoConflictingSigningFlags({
+		useCloudAa: input.useCloudAa,
+		privateKey: input.privateKey || context.env.PRIVATE_KEY,
+	});
+	if (input.useCloudAa) {
+		const client = await getClient(context);
+		context.stderr.write(
+			`Registering compose hash ${result.composeHash} on ${chain.name} via Cloud AA is irreversible.\n`,
+		);
+		const actionOutcome = await executeAppActionViaCloudAa(client, {
+			appId: address,
+			spec: { action: "add_compose_hash", compose_hash: result.composeHash },
+			maxGasUsd: input.maxGasUsd,
+			stderr: context.stderr,
+		});
+		return actionOutcome.transactionHash;
+	}
 
 	const privateKey = resolveSigningKey(
 		input.privateKey || context.env.PRIVATE_KEY,

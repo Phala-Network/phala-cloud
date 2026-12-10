@@ -160,6 +160,25 @@ export const transactionHashOption: CommandOption = {
 	group: "advanced",
 };
 
+export const useCloudAaOption: CommandOption = {
+	name: "use-cloud-aa",
+	description:
+		"Execute on-chain KMS transactions via Phala Cloud ERC-4337 Account Abstraction settled in prepaid credits",
+	type: "boolean",
+	target: "useCloudAa",
+	group: "advanced",
+};
+
+export const maxGasUsdOption: CommandOption = {
+	name: "max-gas-usd",
+	description:
+		"Maximum pre-authorized USD gas cost allowed for a Cloud AA operation",
+	type: "number",
+	target: "maxGasUsd",
+	argumentName: "usd",
+	group: "advanced",
+};
+
 export const globalCommandOptions: readonly CommandOption[] = [
 	helpOption,
 	versionOption,

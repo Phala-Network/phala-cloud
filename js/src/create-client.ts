@@ -397,6 +397,18 @@ const additionalActions = {
   safeGetAppFilterOptions: actions.safeGetAppFilterOptions,
   getAppAttestation: actions.getAppAttestation,
   safeGetAppAttestation: actions.safeGetAppAttestation,
+  getAaAccount: actions.getAaAccount,
+  safeGetAaAccount: actions.safeGetAaAccount,
+  quoteAaOperation: actions.quoteAaOperation,
+  safeQuoteAaOperation: actions.safeQuoteAaOperation,
+  deployAaApp: actions.deployAaApp,
+  safeDeployAaApp: actions.safeDeployAaApp,
+  executeAaAppAction: actions.executeAaAppAction,
+  safeExecuteAaAppAction: actions.safeExecuteAaAppAction,
+  getAaOperation: actions.getAaOperation,
+  safeGetAaOperation: actions.safeGetAaOperation,
+  waitForAaOperation: actions.waitForAaOperation,
+  safeWaitForAaOperation: actions.safeWaitForAaOperation,
 };
 
 // On-chain actions are independent of the cloud client and retain their original signatures.
@@ -444,7 +456,9 @@ type SimpleAdditionalAction =
   | "listCvmDrafts"
   | "safeListCvmDrafts"
   | "getManagedInitScripts"
-  | "safeGetManagedInitScripts";
+  | "safeGetManagedInitScripts"
+  | "getAaAccount"
+  | "safeGetAaAccount";
 type SchemaAction =
   | "getCvmDraft"
   | "safeGetCvmDraft"
@@ -497,7 +511,15 @@ type SchemaAction =
   | "createAppInstance"
   | "safeCreateAppInstance"
   | "getAppAttestation"
-  | "safeGetAppAttestation";
+  | "safeGetAppAttestation"
+  | "quoteAaOperation"
+  | "safeQuoteAaOperation"
+  | "deployAaApp"
+  | "safeDeployAaApp"
+  | "executeAaAppAction"
+  | "safeExecuteAaAppAction"
+  | "getAaOperation"
+  | "safeGetAaOperation";
 type SchemaBoundAction<F, Safe extends boolean> = F extends {
   (client: never, ...args: infer P): infer R;
   (client: never, ...args: never[]): unknown;
