@@ -110,6 +110,10 @@ import {
 	recallDevOsMode,
 	rememberDevOsMode,
 } from "./dev-os-selection";
+import {
+	assertNoConflictingSigningFlags,
+	deployAppViaCloudAa,
+} from "@/src/lib/cloud-aa";
 import { runTwoPhaseComposeUpdate } from "@/src/lib/on-chain-update";
 import {
 	type GatewayPortPolicy,
@@ -168,6 +172,8 @@ interface Options {
 	noPreLaunchScript?: boolean;
 	privateKey?: string;
 	rpcUrl?: string;
+	useCloudAa?: boolean;
+	maxGasUsd?: number;
 	json?: boolean;
 	debug?: boolean;
 	apiToken?: string;
@@ -1706,33 +1712,59 @@ const deployNewCvm = async (
 			);
 		}
 
-		// Validate private key for on-chain KMS
-		const privateKey = await validatePrivateKey(
-			validatedOptions,
-			provisionKmsInfo.chain_id,
-		);
+		assertNoConflictingSigningFlags({
+			useCloudAa: validatedOptions.useCloudAa,
+			privateKey: validatedOptions.privateKey || process.env.PRIVATE_KEY,
+		});
 
-		onProgress(
-			"Registering the app on-chain. Canceling the deployment later will not undo this transaction.",
-		);
-		const deploy_result = await safeDeployAppAuth(
-			{
-				chain,
-				rpcUrl: validatedOptions.rpcUrl,
-				kmsContractAddress: provisionKmsInfo.kms_contract_address,
-				privateKey: privateKey as `0x${string}`,
+		let aaOpId: string | undefined;
+		if (validatedOptions.useCloudAa) {
+			const kmsSlug = provisionKmsInfo.slug || provisionKmsInfo.id;
+			const cloudAaResult = await deployAppViaCloudAa(client, {
+				chainId: provisionKmsInfo.chain_id,
+				kmsSlug: String(kmsSlug),
 				deviceId: app.device_id,
 				composeHash: app.compose_hash,
-			},
-			{ schema: DeployAppAuthSchema },
-		);
+				maxGasUsd: validatedOptions.maxGasUsd,
+				onProgress,
+				stderr: context.stderr,
+			});
+			aaOpId = cloudAaResult.opId;
+			registration = {
+				appId: cloudAaResult.appId,
+				appAuthAddress: cloudAaResult.appAuthAddress,
+				deployer: cloudAaResult.deployer,
+				transactionHash: cloudAaResult.transactionHash,
+			};
+		} else {
+			// Validate private key for on-chain KMS
+			const privateKey = await validatePrivateKey(
+				validatedOptions,
+				provisionKmsInfo.chain_id,
+			);
 
-		if (!deploy_result.success) {
-			const failure = deploy_result as { error?: unknown };
-			throw failure.error ?? new Error("Deployment contract failed");
+			onProgress(
+				"Registering the app on-chain. Canceling the deployment later will not undo this transaction.",
+			);
+			const deploy_result = await safeDeployAppAuth(
+				{
+					chain,
+					rpcUrl: validatedOptions.rpcUrl,
+					kmsContractAddress: provisionKmsInfo.kms_contract_address,
+					privateKey: privateKey as `0x${string}`,
+					deviceId: app.device_id,
+					composeHash: app.compose_hash,
+				},
+				{ schema: DeployAppAuthSchema },
+			);
+
+			if (!deploy_result.success) {
+				const failure = deploy_result as { error?: unknown };
+				throw failure.error ?? new Error("Deployment contract failed");
+			}
+
+			registration = deploy_result.data;
 		}
-
-		registration = deploy_result.data;
 		const kmsRef =
 			provisionKmsInfo.slug || kmsSelection.kmsSlug || provisionKmsInfo.id;
 		let submission: "not_submitted" | "unknown" = "not_submitted";
@@ -1768,6 +1800,7 @@ const deployNewCvm = async (
 				contract_address: registration.appAuthAddress,
 				deployer_address: registration.deployer,
 				transaction_hash: registration.transactionHash,
+				aa_op_id: aaOpId,
 			});
 			if (
 				!commit_result.success &&
@@ -2165,6 +2198,10 @@ const updateCvm = async (
 		options: {
 			prepareOnly: Boolean(validatedOptions.prepareOnly),
 			privateKey: validatedOptions.privateKey,
+			useCloudAa: Boolean(validatedOptions.useCloudAa),
+			maxGasUsd: validatedOptions.maxGasUsd,
+			client,
+			stderr: context.stderr,
 			rpcUrl: validatedOptions.rpcUrl,
 			json: validatedOptions.json,
 			debug: validatedOptions.debug,
