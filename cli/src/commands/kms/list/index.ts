@@ -115,6 +115,8 @@ async function runKmsListCommand(
 			"CONTRACT_ADDRESS",
 			"FINALITY",
 			"NODES",
+			"POLICY_CHAIN",
+			"POLICY_CONTRACT_ADDRESS",
 		] as const;
 		const rows = sortForDisplay(data.items).map((c) => ({
 			SLUG: c.slug ?? "-",
@@ -123,6 +125,9 @@ async function runKmsListCommand(
 			CONTRACT_ADDRESS: c.contract_address,
 			FINALITY: finalityLabel(c),
 			NODES: String(c.node_count),
+			POLICY_CHAIN:
+				c.policy_chain_id == null ? "-" : chainName(c.policy_chain_id),
+			POLICY_CONTRACT_ADDRESS: c.policy_contract_address ?? "-",
 		}));
 
 		printTable(columns, rows);

@@ -184,13 +184,15 @@ type AppAttestationResponse struct {
 
 // AppAttestationKMSInfo holds KMS information returned with app attestations.
 type AppAttestationKMSInfo struct {
-	ContractAddress string  `json:"contract_address"`
-	ChainID         *int    `json:"chain_id"`
-	Version         string  `json:"version"`
-	URL             string  `json:"url"`
-	GatewayAppID    *string `json:"gateway_app_id"`
-	GatewayAppURL   string  `json:"gateway_app_url"`
-	KMSType         string  `json:"kms_type"`
+	ContractAddress       string  `json:"contract_address"`
+	ChainID               *int    `json:"chain_id"`
+	PolicyChainID         *int    `json:"policy_chain_id,omitempty"`
+	PolicyContractAddress *string `json:"policy_contract_address,omitempty"`
+	Version               string  `json:"version"`
+	URL                   string  `json:"url"`
+	GatewayAppID          *string `json:"gateway_app_id"`
+	GatewayAppURL         string  `json:"gateway_app_url"`
+	KMSType               string  `json:"kms_type"`
 }
 
 // AppAttestationInstance holds attestation data for one app instance.

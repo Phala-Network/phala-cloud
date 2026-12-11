@@ -145,10 +145,19 @@ describe("phala kms commands", () => {
 				.split("\n")
 				.map((line) => line.trim().split(/\s{2,}/));
 			expect(rows).toEqual([
-				["SLUG", "LABEL", "CHAIN", "CONTRACT_ADDRESS", "FINALITY", "NODES"],
-				["phala", "Phala KMS", "phala", "phala", "-", "5"],
-				["base", "-", "base", base, "-", "1"],
-				["eth", "Ethereum", "ethereum", eth, "finalized (~13m)", "3"],
+				[
+					"SLUG",
+					"LABEL",
+					"CHAIN",
+					"CONTRACT_ADDRESS",
+					"FINALITY",
+					"NODES",
+					"POLICY_CHAIN",
+					"POLICY_CONTRACT_ADDRESS",
+				],
+				["phala", "Phala KMS", "phala", "phala", "-", "5", "-", "-"],
+				["base", "-", "base", base, "-", "1", "-", "-"],
+				["eth", "Ethereum", "ethereum", eth, "finalized (~13m)", "3", "-", "-"],
 				[
 					"fast-eth",
 					"Ethereum (Fast Finality)",
@@ -156,6 +165,8 @@ describe("phala kms commands", () => {
 					eth,
 					"latest (~0s)",
 					"2",
+					"-",
+					"-",
 				],
 			]);
 		});
