@@ -33,6 +33,7 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 | `-n, --name <name>`               | directory name     | CVM name                                                                                                                                                                                                                                                          |
 | `-c, --compose <path>`            | docker-compose.yml | Docker Compose file path                                                                                                                                                                                                                                          |
 | `-t, --instance-type <type>`      | auto-selected      | Instance type (e.g., tdx.small, tdx.medium)                                                                                                                                                                                                                       |
+| `--gpu-rental` / `--no-gpu-rental` | false              | Create only: allow a GPU rental with default terms when no matching GPU is available for immediate deployment. |
 | `-r, --region <region>`           | auto-selected      | Preferred region (e.g., us-west, eu-central)                                                                                                                                                                                                                      |
 | `-e, --env <value>`               |                    | Environment variable (KEY=VALUE) or path to .env file. Repeatable                                                                                                                                                                                                 |
 | `--kms <slug>`                    | phala              | KMS contract slug (e.g., `phala`, `eth`, `fast-eth`, `base` — run `phala kms list` to see available contracts)                                                                                                                                                    |
@@ -113,7 +114,7 @@ A flag you leave out keeps the CVM's current value. In particular, an update wit
 
 `--listed` / `--no-listed` changes the Trust Center listing through its own request, sent only after the update is accepted (or, for on-chain KMS, after it is confirmed or committed with `--commit`). It is not sent with `--prepare-only`. The listing applies to the whole app, and its endpoint needs an API key or a login session: GitHub Actions OIDC tokens are not accepted for it.
 
-These flags set how a CVM is created and cannot be changed afterwards: `--name`, `--region`, `--node`, `--custom-app-id`, `--nonce`, `--key-provider-mode`, `--ssh-pubkey`, `--fs`, `--skip-gateway`, `--kms`, `--kms-contract`, `--kms-contract-id`, `--experimental-key-provider-type`, `--runner`, `--app-compose`, `--launch-token` and `--generate-launch-token`. An update that passes any of them fails before any request is sent.
+These flags set how a CVM is created and cannot be changed afterwards: `--name`, `--region`, `--node`, `--custom-app-id`, `--nonce`, `--key-provider-mode`, `--ssh-pubkey`, `--fs`, `--skip-gateway`, `--kms`, `--kms-contract`, `--kms-contract-id`, `--experimental-key-provider-type`, `--runner`, `--app-compose`, `--launch-token`, `--generate-launch-token` and `--gpu-rental` / `--no-gpu-rental`. An update that passes any of them fails before any request is sent.
 
 `--dev` is not in that list: it also applies to an update, because on dstack 0.6+ the dev box is part of the compose a deployment sends. The CLI records how `--dev-os` was satisfied for a CVM (dstack 0.6+ dev box, or a pre-0.6 dev image) in `~/.phala-cloud/state.json`, keyed by the CVM's `vm_uuid` — the one id a create and an update agree on, however you spell the `--cvm-id`. An update without the flag repeats that choice; the record is written only after the API accepts the change, so a failed deploy leaves it untouched. Pass `--dev` to set it explicitly on an update or `--no-dev-os` to drop it, which removes the record once the update is applied.
 
@@ -199,6 +200,14 @@ URL: https://app_abc123.phala.cloud
 ```bash
 $ phala deploy -t tdx.medium -r us-west
 ```
+
+### Allow a GPU rental when deploying a new CVM
+
+```bash
+$ phala deploy --instance-type h200.small --gpu-rental
+```
+
+Phala Cloud first tries to create the CVM immediately. If the API requires payment for a rental, the CLI shows a payment link and waits for payment. Without `--gpu-rental`, the CLI does not request a rental.
 
 ### Deploy with environment variables
 

@@ -258,6 +258,13 @@ export function createRecoveryError(
 	]);
 }
 
+export function createGpuRentalPaymentRecoveryError(
+	error: unknown,
+	registration: DeployAppAuth,
+): Error {
+	return addCreateErrorContext(error, registrationProof(registration));
+}
+
 function registrationProof(registration: DeployAppAuth): string[] {
 	return [
 		`App contract: ${registration.appAuthAddress}`,

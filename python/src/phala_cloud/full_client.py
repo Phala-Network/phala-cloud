@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import ssl
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any, Literal, TypedDict, cast
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import ValidationError as PydanticValidationError
 
 from .action_responses import (
     AppAttestationResponse,
@@ -24,6 +26,7 @@ from .action_responses import (
     CommitCvmProvisionResponseV20260522,
     ComposeFileResponse,
     ComposeHashPreconditionResponse,
+    CreatedGpuRentalOrder,
     CvmActionResponseV20260121,
     CvmActionResponseV20260522,
     CvmAnnotationsResponse,
@@ -36,6 +39,9 @@ from .action_responses import (
     CvmStatsResponse,
     CvmUserConfigResponse,
     GenericObject,
+    GpuRentalLaunchOptions,
+    GpuRentalPaymentRequired,
+    GpuRentalStageStatus,
     ImportGithubProfileResponse,
     InProgressResponse,
     InstanceTypesAllResponse,
@@ -59,7 +65,7 @@ from .action_responses import (
 )
 from .client import AsyncPhalaCloud as _AsyncBase
 from .client import PhalaCloud as _SyncBase
-from .errors import ApiError, RequestError
+from .errors import ApiError, GpuRentalPaymentRequiredError, RequestError, ResourceError
 from .finality_wait import (
     DEFAULT_FINALITY_POLL_INTERVAL,
     DEFAULT_FINALITY_TIMEOUT,
@@ -234,6 +240,7 @@ class CvmCreationRequest(NodeSelectionRequest):
     # A whole app-compose JSON file, sent instead of compose_file. Needs the
     # compose_advanced feature flag.
     compose_file_raw: str | None = None
+    gpu_rental: GpuRentalLaunchOptions | None = None
     # Init scripts provided by Phala Cloud to run on every boot, by name. The
     # server validates the names and fixes the order. The {"env_merge": bool}
     # object form is deprecated; send names.
@@ -258,6 +265,110 @@ class CvmCreationRequest(NodeSelectionRequest):
 
 def _cvm_creation_body(request: CvmCreationRequest | Mapping[str, Any]) -> dict[str, Any]:
     return CvmCreationRequest.model_validate(request).model_dump(exclude_unset=True)
+
+
+CommitCvmProvisionResult = (
+    CreatedGpuRentalOrder
+    | CommitCvmProvisionResponseV20260121
+    | CommitCvmProvisionResponseV20260522
+)
+
+
+def _gpu_rental_payment_error(error: ApiError) -> GpuRentalPaymentRequiredError | None:
+    if (
+        not isinstance(error, ResourceError)
+        or error.status_code != 402
+        or error.error_code != "ERR-04-402"
+    ):
+        return None
+    try:
+        payment = GpuRentalPaymentRequired.model_validate(error.detail)
+    except PydanticValidationError:
+        return None
+    return GpuRentalPaymentRequiredError(
+        payment=payment,
+        status_code=error.status_code,
+        message=str(error),
+        code=error.code,
+        detail=error.detail,
+        request_id=error.request_id,
+        retry_after=error.retry_after,
+        error_code=error.error_code,
+        structured_details=error.structured_details,
+        suggestions=error.suggestions,
+        links=error.links,
+    )
+
+
+_GPU_RENTAL_POLL_PATH = re.compile(r"/api/v1/gpu-rental/stages/([A-Za-z0-9_-]+)/status")
+_GPU_RENTAL_STAGE_PATH = re.compile(
+    r"(/(?:gpu-rental/stages|(?:pay|token-grant)/gpu-order)/)[A-Za-z0-9_-]+"
+)
+
+
+def _redact_gpu_rental_stage_text(value: str, token: str) -> str:
+    return _GPU_RENTAL_STAGE_PATH.sub(r"\g<1>REDACTED", value.replace(token, "REDACTED"))
+
+
+def _redact_gpu_rental_stage_value(value: object, token: str) -> object:
+    if isinstance(value, str):
+        return _redact_gpu_rental_stage_text(value, token)
+    if isinstance(value, list):
+        return [_redact_gpu_rental_stage_value(item, token) for item in value]
+    if isinstance(value, dict):
+        return {
+            _redact_gpu_rental_stage_value(key, token): _redact_gpu_rental_stage_value(item, token)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _redact_gpu_rental_stage_error(error: ApiError, token: str) -> None:
+    # Preserve the original error type and metadata while removing tokens from
+    # both its rendered message and any structured fields from the response.
+    error.args = tuple(_redact_gpu_rental_stage_value(arg, token) for arg in error.args)
+    for key, value in vars(error).items():
+        setattr(error, key, _redact_gpu_rental_stage_value(value, token))
+
+
+class _RedactGpuRentalPollUrl(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # httpx logs the URL object as a positional argument for sync and async
+        # requests. Redact only that argument, leaving the status and other logs intact.
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                arg.copy_with(path="/api/v1/gpu-rental/stages/REDACTED/status")
+                if isinstance(arg, httpx.URL) and _GPU_RENTAL_POLL_PATH.fullmatch(arg.path)
+                else arg
+                for arg in record.args
+            )
+        return True
+
+
+logging.getLogger("httpx").addFilter(_RedactGpuRentalPollUrl())
+
+
+def _gpu_rental_poll_request(
+    base_url: httpx.URL, poll_url: str, version: str
+) -> tuple[httpx.Request, str]:
+    match = _GPU_RENTAL_POLL_PATH.fullmatch(poll_url)
+    if match is None:
+        raise ValueError("Invalid GPU rental payment status URL.")
+    url = httpx.URL(urljoin(str(base_url), poll_url)).copy_with(username=None, password=None)
+    # Build separately from the authenticated client so no default headers or
+    # session cookies are merged into this token-authenticated request.
+    return httpx.Request("GET", url, headers={"X-Phala-Version": version}), match[1]
+
+
+def _decode_gpu_rental_stage_status(
+    decode_or_raise: Callable[[httpx.Response], object], response: httpx.Response, token: str
+) -> GpuRentalStageStatus:
+    try:
+        data = decode_or_raise(response)
+    except ApiError as error:
+        _redact_gpu_rental_stage_error(error, token)
+        raise
+    return GpuRentalStageStatus.model_validate(data)
 
 
 def _replica_body(req: ReplicateCvmRequest) -> dict[str, Any]:
@@ -732,7 +843,7 @@ class _ExtMixin:
         if m == "POST" and path == "/cvms/provision":
             return ProvisionCvmResponse
         if m == "POST" and path == "/cvms":
-            return self._v20260121_model(
+            return CreatedGpuRentalOrder | self._v20260121_model(
                 CommitCvmProvisionResponseV20260121,
                 CommitCvmProvisionResponseV20260522,
             )
@@ -1031,7 +1142,9 @@ class PhalaCloud(_SyncBase, _ExtMixin):
     ) -> SafeResult[CvmGpuStatus]:
         return self.safe(self.get_cvm_gpu_status, request)
 
-    def provision_cvm(self, request: CvmCreationRequest | Mapping[str, Any]) -> Any:
+    def provision_cvm(
+        self, request: CvmCreationRequest | Mapping[str, Any]
+    ) -> ProvisionCvmResponse:
         """Prepare a CVM creation (phase 1 of the two-phase create).
 
         POSTs the provision payload to /cvms and returns app_id, compose_hash,
@@ -1046,14 +1159,16 @@ class PhalaCloud(_SyncBase, _ExtMixin):
         # Bypass path-based response dispatch: POST /cvms maps to the commit
         # response model, but this call returns a provision response.
         data = _SyncBase.request(self, "POST", "/cvms", json=body)
-        return self._validate_by_model(ProvisionCvmResponse, data)
+        return ProvisionCvmResponse.model_validate(data)
 
     def safe_provision_cvm(
         self, request: CvmCreationRequest | Mapping[str, Any]
-    ) -> SafeResult[Any]:
+    ) -> SafeResult[ProvisionCvmResponse]:
         return self.safe(self.provision_cvm, request)
 
-    def commit_cvm_provision(self, request: CvmCreationRequest | Mapping[str, Any]) -> Any:
+    def commit_cvm_provision(
+        self, request: CvmCreationRequest | Mapping[str, Any]
+    ) -> CommitCvmProvisionResult:
         """Commit a provisioned CVM, creating the actual instance.
 
         Pass the token from provision_cvm (preferred), or app_id + compose_hash
@@ -1062,12 +1177,33 @@ class PhalaCloud(_SyncBase, _ExtMixin):
         compose_hash for the same app_id raises ResourceError with error_code
         CVM_APP_ID_CONFLICT (409).
         """
-        return self._loose_validate(self.post("/cvms", json=_cvm_creation_body(request)))
+        try:
+            return cast(
+                CommitCvmProvisionResult, self.post("/cvms", json=_cvm_creation_body(request))
+            )
+        except ApiError as error:
+            if payment_error := _gpu_rental_payment_error(error):
+                raise payment_error from error
+            raise
 
     def safe_commit_cvm_provision(
         self, request: CvmCreationRequest | Mapping[str, Any]
-    ) -> SafeResult[Any]:
+    ) -> SafeResult[CommitCvmProvisionResult]:
         return self.safe(self.commit_cvm_provision, request)
+
+    def get_gpu_rental_stage_status(self, poll_url: str) -> GpuRentalStageStatus:
+        """Read the status at the payment challenge's relative poll URL."""
+        request, token = _gpu_rental_poll_request(
+            self._client.base_url, poll_url, self.config.version
+        )
+        try:
+            response = self._client.send(request, auth=None, follow_redirects=False)
+        except httpx.HTTPError as exc:
+            transport_error = RequestError(_redact_gpu_rental_stage_text(str(exc), token))
+        else:
+            return _decode_gpu_rental_stage_status(self._decode_or_raise, response, token)
+        # The original transport error includes the token-bearing request.
+        raise transport_error
 
     def get_cvm_compose_file(self, request: CvmIdRequest | Mapping[str, Any]) -> Any:
         cvm_id = CvmIdRequest.model_validate(request).resolved
@@ -2220,7 +2356,9 @@ class AsyncPhalaCloud(_AsyncBase, _ExtMixin):
     ) -> SafeResult[CvmGpuStatus]:
         return await self.safe(self.get_cvm_gpu_status, request)
 
-    async def provision_cvm(self, request: CvmCreationRequest | Mapping[str, Any]) -> Any:
+    async def provision_cvm(
+        self, request: CvmCreationRequest | Mapping[str, Any]
+    ) -> ProvisionCvmResponse:
         """Prepare a CVM creation (phase 1 of the two-phase create).
 
         POSTs the provision payload to /cvms and returns app_id, compose_hash,
@@ -2235,14 +2373,16 @@ class AsyncPhalaCloud(_AsyncBase, _ExtMixin):
         # Bypass path-based response dispatch: POST /cvms maps to the commit
         # response model, but this call returns a provision response.
         data = await _AsyncBase.request(self, "POST", "/cvms", json=body)
-        return self._validate_by_model(ProvisionCvmResponse, data)
+        return ProvisionCvmResponse.model_validate(data)
 
     async def safe_provision_cvm(
         self, request: CvmCreationRequest | Mapping[str, Any]
-    ) -> SafeResult[Any]:
+    ) -> SafeResult[ProvisionCvmResponse]:
         return await self.safe(self.provision_cvm, request)
 
-    async def commit_cvm_provision(self, request: CvmCreationRequest | Mapping[str, Any]) -> Any:
+    async def commit_cvm_provision(
+        self, request: CvmCreationRequest | Mapping[str, Any]
+    ) -> CommitCvmProvisionResult:
         """Commit a provisioned CVM, creating the actual instance.
 
         Pass the token from provision_cvm (preferred), or app_id + compose_hash
@@ -2251,12 +2391,33 @@ class AsyncPhalaCloud(_AsyncBase, _ExtMixin):
         compose_hash for the same app_id raises ResourceError with error_code
         CVM_APP_ID_CONFLICT (409).
         """
-        return self._loose_validate(await self.post("/cvms", json=_cvm_creation_body(request)))
+        try:
+            return cast(
+                CommitCvmProvisionResult, await self.post("/cvms", json=_cvm_creation_body(request))
+            )
+        except ApiError as error:
+            if payment_error := _gpu_rental_payment_error(error):
+                raise payment_error from error
+            raise
 
     async def safe_commit_cvm_provision(
         self, request: CvmCreationRequest | Mapping[str, Any]
-    ) -> SafeResult[Any]:
+    ) -> SafeResult[CommitCvmProvisionResult]:
         return await self.safe(self.commit_cvm_provision, request)
+
+    async def get_gpu_rental_stage_status(self, poll_url: str) -> GpuRentalStageStatus:
+        """Read the status at the payment challenge's relative poll URL."""
+        request, token = _gpu_rental_poll_request(
+            self._client.base_url, poll_url, self.config.version
+        )
+        try:
+            response = await self._client.send(request, auth=None, follow_redirects=False)
+        except httpx.HTTPError as exc:
+            transport_error = RequestError(_redact_gpu_rental_stage_text(str(exc), token))
+        else:
+            return _decode_gpu_rental_stage_status(self._decode_or_raise, response, token)
+        # The original transport error includes the token-bearing request.
+        raise transport_error
 
     async def get_cvm_compose_file(self, request: CvmIdRequest | Mapping[str, Any]) -> Any:
         cvm_id = CvmIdRequest.model_validate(request).resolved

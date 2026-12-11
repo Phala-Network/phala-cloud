@@ -45,6 +45,10 @@ export {
 export {
   provisionCvm,
   safeProvisionCvm,
+  GpuRentalLaunchOptionsSchema,
+  type GpuRentalLaunchOptions,
+  GpuRentalQuoteSchema,
+  type GpuRentalQuote,
   ProvisionCvmSchema,
   type ProvisionCvm,
   ProvisionCvmRequestSchema,
@@ -54,6 +58,11 @@ export {
 export {
   commitCvmProvision,
   safeCommitCvmProvision,
+  CreatedGpuRentalOrderSchema,
+  type CreatedGpuRentalOrder,
+  getGpuRentalStageStatus,
+  GpuRentalStageStatusSchema,
+  type GpuRentalStageStatus,
   CommitCvmProvisionSchema,
   type CommitCvmProvision,
   CommitCvmProvisionRequestSchema,

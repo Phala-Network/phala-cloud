@@ -523,7 +523,47 @@ function extractPrimaryMessage(status: number, detail: unknown, defaultMessage: 
  * }
  * ```
  */
+export const GpuRentalPaymentRequiredSchema = z.object({
+  error_code: z.literal("ERR-04-402"),
+  message: z.string(),
+  stage_id: z.string(),
+  payment_url: z.string().url(),
+  poll_url: z.string(),
+  expires_at: z.string().datetime({ offset: true }),
+  amount: z.string(),
+  currency: z.literal("USD"),
+  breakdown: z.object({
+    provisioning_fee: z.string(),
+    prepaid_usage: z.string(),
+  }),
+});
+export type GpuRentalPaymentRequired = z.infer<typeof GpuRentalPaymentRequiredSchema>;
+
+export class GpuRentalPaymentRequiredError extends BusinessError {
+  constructor(
+    public readonly payment: GpuRentalPaymentRequired,
+    requestError: RequestError,
+  ) {
+    super(payment.message, {
+      status: requestError.status,
+      statusText: requestError.statusText,
+      detail: requestError.detail,
+      requestId: requestError.requestId,
+      request: requestError.request,
+      requestMethod: requestError.requestMethod,
+      response: requestError.response,
+      data: requestError.data,
+      code: payment.error_code,
+    });
+  }
+}
+
 export function parseApiError(requestError: RequestError): PhalaCloudError {
+  if (requestError.status === 402) {
+    const payment = GpuRentalPaymentRequiredSchema.safeParse(requestError.data);
+    if (payment.success) return new GpuRentalPaymentRequiredError(payment.data, requestError);
+  }
+
   const status = requestError.status ?? 0;
   const statusText = requestError.statusText ?? "Unknown Error";
   const detail = requestError.detail;

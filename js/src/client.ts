@@ -1,4 +1,11 @@
-import { ofetch, type FetchOptions, type FetchRequest, FetchError } from "ofetch";
+import {
+  ofetch,
+  type FetchContext,
+  type FetchOptions,
+  type FetchRequest,
+  type FetchResponse,
+  FetchError,
+} from "ofetch";
 import debug from "debug";
 import mitt, { type Emitter, type Handler } from "mitt";
 import {
@@ -72,6 +79,67 @@ type ClientEvents = {
   error: PhalaCloudError;
 };
 
+const gpuRentalStagePath =
+  /\/(?:gpu-rental\/stages|(?:pay|token-grant)\/gpu-order)\/([A-Za-z0-9_-]+)/g;
+
+function stageTokenRedactor(...diagnostics: unknown[]): (text: string) => string {
+  const tokens = new Set<string>();
+  function collect(value: unknown): void {
+    if (typeof value === "string") {
+      for (const [, token] of value.matchAll(gpuRentalStagePath)) {
+        if (token) tokens.add(token);
+      }
+    } else if (Array.isArray(value)) {
+      value.forEach(collect);
+    } else if (value && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) {
+        collect(key);
+        collect(item);
+      }
+    }
+  }
+  diagnostics.forEach(collect);
+  if (!tokens.size) return (text) => text;
+
+  // Token characters are URL-safe. Match longer tokens first so one token
+  // cannot be partially redacted when it starts with another token.
+  const occurrences = new RegExp([...tokens].sort((a, b) => b.length - a.length).join("|"), "g");
+  return (text) => text.replace(occurrences, "[REDACTED]");
+}
+
+function redactStageErrorValue(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactStageErrorValue(item, redact));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        redact(key),
+        redactStageErrorValue(item, redact),
+      ]),
+    );
+  }
+  return value;
+}
+
+function redactStageRequestError(error: RequestError, url: string): RequestError {
+  if (stageTokenRedactor(url)(url) === url) return error;
+  // Discover tokens in nested links before redacting their standalone echoes.
+  const redact = stageTokenRedactor(url, error.message, error.detail, error.data);
+
+  // Do not retain the raw Response: its URL and headers may contain credentials.
+  return new RequestError(redact(error.message), {
+    status: error.status,
+    statusText: redact(error.statusText),
+    request: redact(url),
+    requestMethod: error.requestMethod ?? "GET",
+    requestId: error.requestId && redact(error.requestId),
+    code: error.code && redact(error.code),
+    type: error.type && redact(error.type),
+    detail: redactStageErrorValue(error.detail, redact) as RequestError["detail"],
+    data: redactStageErrorValue(error.data, redact),
+  });
+}
+
 /**
  * Format headers for cURL-like output
  */
@@ -116,6 +184,38 @@ function formatResponse(
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function responseDiagnostic(request: FetchRequest, response: FetchResponse<unknown>) {
+  const url = typeof request === "string" ? request : request.url;
+  const body = formatResponse(
+    response.status,
+    response.statusText,
+    response.headers,
+    response._data,
+  );
+  const redact = stageTokenRedactor(url, response.url, body);
+  return {
+    url: redact(url),
+    responseUrl: redact(response.url),
+    elapsed: redact(response.headers.get("x-response-time") || "?"),
+    body: redact(body),
+  };
+}
+
+type ResponseContext = FetchContext<unknown> & { response: FetchResponse<unknown> };
+
+function logResponse({ request, response, options }: ResponseContext) {
+  if (!logger.enabled) return;
+  const { url, elapsed, body } = responseDiagnostic(request, response);
+  logger("\n=== RESPONSE [%s %s] (%dms) ===\n%s\n", options.method || "GET", url, elapsed, body);
+}
+
+function logResponseError({ request, response, options }: ResponseContext) {
+  if (!logger.enabled) return;
+  const { url, responseUrl, body } = responseDiagnostic(request, response);
+  console.warn(`HTTP ${response.status}: ${responseUrl}`);
+  logger("\n=== ERROR RESPONSE [%s %s] ===\n%s\n", options.method || "GET", url, body);
 }
 
 /**
@@ -238,45 +338,15 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
             .filter(Boolean)
             .join("\n");
 
-          logger("\n=== REQUEST ===\n%s\n", curlCommand);
+          logger("\n=== REQUEST ===\n%s\n", stageTokenRedactor(curlCommand)(curlCommand));
         }
       },
 
-      // Log response in cURL format
-      onResponse({ request, response, options }) {
-        if (logger.enabled) {
-          const method = options.method || "GET";
-          const url = typeof request === "string" ? request : request.url;
-
-          logger(
-            "\n=== RESPONSE [%s %s] (%dms) ===\n%s\n",
-            method,
-            url,
-            response.headers.get("x-response-time") || "?",
-            formatResponse(response.status, response.statusText, response.headers, response._data),
-          );
-        }
-      },
-
-      // Generic handlers for response error (similar to request.ts)
-      onResponseError: ({ request, response, options }) => {
-        if (logger.enabled) {
-          console.warn(`HTTP ${response.status}: ${response.url}`);
-          const method = options.method || "GET";
-          const url = typeof request === "string" ? request : request.url;
-
-          logger(
-            "\n=== ERROR RESPONSE [%s %s] ===\n%s\n",
-            method,
-            url,
-            formatResponse(response.status, response.statusText, response.headers, response._data),
-          );
-        }
-
-        // Call custom error handler if provided
-        if (onResponseError) {
-          onResponseError({ request, response, options });
-        }
+      onResponse: logResponse,
+      onResponseError(context) {
+        logResponseError(context);
+        const { request, response, options } = context;
+        onResponseError?.({ request, response, options });
       },
     };
     this.fetchInstance = ofetch.create(defaultOptions, {
@@ -369,10 +439,11 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
   private async fetchData<T>(
     request: FetchRequest,
     options?: Parameters<typeof this.fetchInstance<T>>[1],
+    transport = this.fetchInstance,
   ): Promise<T> {
-    const response = await this.fetchInstance.raw<T>(
+    const response = await transport.raw<T>(
       request,
-      options as Parameters<typeof this.fetchInstance.raw<T>>[1],
+      options as Parameters<typeof transport.raw<T>>[1],
     );
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       if (!response.bodyUsed) await response.body?.cancel();
@@ -448,8 +519,31 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
       } as Parameters<typeof this.fetchInstance<T>>[1]);
     } catch (error) {
       const requestError = this.convertToRequestError(error);
-      const phalaCloudError = this.emitError(requestError);
-      throw phalaCloudError;
+      const url = typeof request === "string" ? request : request.url;
+      throw this.emitError(redactStageRequestError(requestError, url));
+    }
+  }
+
+  /** @internal Read a validated GPU rental stage URL without workspace credentials or hooks. */
+  async getAnonymous(url: string, signal?: AbortSignal): Promise<unknown> {
+    const transport = ofetch.create(
+      {
+        method: "GET",
+        credentials: "omit",
+        redirect: "manual",
+        retry: false,
+        timeout: this.config.timeout || 60000,
+        headers: { "X-Phala-Version": this.config.version },
+        onResponse: logResponse,
+        onResponseError: logResponseError,
+      },
+      { fetch: this.raw.native },
+    );
+    try {
+      signal?.throwIfAborted();
+      return await this.fetchData(url, { signal }, transport);
+    } catch (error) {
+      throw this.emitError(redactStageRequestError(this.convertToRequestError(error), url));
     }
   }
 

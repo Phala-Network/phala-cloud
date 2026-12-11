@@ -1,7 +1,9 @@
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { CommandContext } from "@/src/core/types";
 import {
+	DEFAULT_TIMEOUT_SECONDS,
 	type CliApiClient,
 	getClient,
 	getClientWithKey,
@@ -45,10 +47,15 @@ import {
 	type ComposePatch,
 	type CvmFinalityWait,
 	CvmIdSchema,
+	type CreatedGpuRentalOrder,
 	type DeployAppAuth,
 	DeployAppAuthSchema,
 	type EnvVar,
+	type GpuRentalPaymentRequired,
+	GpuRentalPaymentRequiredError,
+	type GpuRentalStageStatus,
 	MAX_COMPOSE_PAYLOAD_BYTES,
+	PhalaCloudError,
 	type MrConfigV3Input,
 	type PatchCvmRequest,
 	type ProvisionCvmRequest,
@@ -58,7 +65,9 @@ import {
 	canonicalizeMrConfigV3Document,
 	convertToHostname,
 	encryptEnvVars,
+	getGpuRentalStageStatus,
 	getMrConfigIdV3,
+	isCreatedGpuRentalOrder,
 	isValidHostname,
 	parseEnvVars,
 	safeCommitCvmProvision,
@@ -119,6 +128,7 @@ import {
 import { splitPlatformFlag } from "@/src/lib/attestation-platforms";
 import type { DeployCommandInput } from "./command";
 import {
+	createGpuRentalPaymentRecoveryError,
 	createRecoveryError,
 	getNewContractEnvPubkey,
 	isDefinitiveCreateRejection,
@@ -133,6 +143,7 @@ interface Options {
 	name?: string;
 	compose?: string;
 	instanceType?: string;
+	gpuRental?: boolean;
 	vcpu?: string;
 	memory?: string;
 	diskSize?: string;
@@ -230,6 +241,7 @@ const CREATE_ONLY_FLAGS: ReadonlyArray<readonly [keyof Options, string]> = [
 	["name", "--name"],
 	["region", "--region"],
 	["node", "--node"],
+	["gpuRental", "--gpu-rental"],
 	["customAppId", "--custom-app-id"],
 	["nonce", "--nonce"],
 	["keyProviderMode", "--key-provider-mode"],
@@ -258,7 +270,11 @@ function readScriptFile(filePath: string, missingMessage: string): string {
 export function assertUpdatableOptions(options: Options): void {
 	const flags = CREATE_ONLY_FLAGS.filter(
 		([key]) => options[key] !== undefined,
-	).map(([, flag]) => flag);
+	).map(([key, flag]) =>
+		key === "gpuRental" && options.gpuRental === false
+			? "--no-gpu-rental"
+			: flag,
+	);
 	if (flags.length > 0) {
 		throw new Error(
 			`${flags.join(", ")} cannot be changed on an existing CVM. Remove ${flags.length === 1 ? "it" : "them"} to update the CVM, or deploy a new CVM.`,
@@ -1309,6 +1325,9 @@ export const buildProvisionPayload = (
 	if (options.instanceType) {
 		payload.instance_type = options.instanceType;
 	}
+	if (options.gpuRental === true) {
+		payload.gpu_rental = {};
+	}
 
 	if (options.vcpu) {
 		payload.vcpu = Number(options.vcpu);
@@ -1475,6 +1494,120 @@ function deployProgress(stderr: NodeJS.WriteStream) {
 	};
 }
 
+const GPU_RENTAL_POLL_INTERVAL_MS = 5000;
+const GPU_RENTAL_PAYMENT_STATUS_GUIDANCE =
+	"GPU rental payment is not yet confirmed. Use the original payment link to check the order status before deploying or paying again.";
+
+async function waitForGpuRentalPayment(
+	client: CliApiClient,
+	payment: GpuRentalPaymentRequired,
+	onProgress: (message: string) => void,
+): Promise<GpuRentalStageStatus & { order_id: string }> {
+	onProgress(`Complete payment for this GPU rental: ${payment.payment_url}`);
+	const deadline = Date.parse(payment.expires_at);
+	const requestTimeout = Math.min(
+		GPU_RENTAL_POLL_INTERVAL_MS,
+		Math.max(
+			1,
+			Math.floor(client.config.timeout ?? DEFAULT_TIMEOUT_SECONDS * 1000),
+		),
+	);
+
+	async function poll(timeout: number) {
+		const signal = AbortSignal.timeout(timeout);
+		let result: GpuRentalStageStatus;
+		try {
+			result = await getGpuRentalStageStatus(client, payment.poll_url, {
+				signal,
+			});
+		} catch (error) {
+			if (
+				signal.aborted ||
+				(error instanceof PhalaCloudError &&
+					(error.status === 0 ||
+						error.status === 408 ||
+						error.status === 429 ||
+						error.status >= 500))
+			)
+				return;
+			onProgress(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
+			throw error;
+		}
+		switch (result.status) {
+			case "staged":
+				return;
+			case "expired":
+				throw new Error("The GPU rental payment stage expired.");
+			case "cancelled":
+				throw new Error("The GPU rental order was cancelled.");
+			default:
+				if (!result.order_id) {
+					throw new Error(
+						"The payment status did not include a GPU rental order ID.",
+					);
+				}
+				return { ...result, order_id: result.order_id };
+		}
+	}
+
+	for (
+		let remaining = deadline - Date.now();
+		remaining > 0;
+		remaining = deadline - Date.now()
+	) {
+		const order = await poll(Math.min(requestTimeout, remaining));
+		if (order) return order;
+		const delay = Math.min(GPU_RENTAL_POLL_INTERVAL_MS, deadline - Date.now());
+		if (delay > 0) await sleep(delay);
+	}
+
+	// Payment may have cleared between the last poll and checkout expiry.
+	const order = await poll(requestTimeout);
+	if (order) return order;
+	throw new Error(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
+}
+
+function printGpuRentalOrder(
+	stdout: NodeJS.WriteStream,
+	options: Options,
+	name: string,
+	order: CreatedGpuRentalOrder | (GpuRentalStageStatus & { order_id: string }),
+	registration?: DeployAppAuth,
+): void {
+	if (options.json !== false) {
+		stdout.write(
+			`${JSON.stringify(
+				{
+					success: true,
+					deployment_name: name,
+					...order,
+					...(registration
+						? {
+								transaction_hash: registration.transactionHash,
+								app_contract_address: registration.appAuthAddress,
+							}
+						: {}),
+					...composeFileUpdatedField(options),
+				},
+				null,
+				2,
+			)}\n`,
+		);
+		return;
+	}
+	stdout.write(
+		`GPU rental order submitted.\n\nOrder ID: ${order.order_id}\nName: ${name}\nStatus: ${order.status}\n`,
+	);
+	if ("requested_start_time" in order && order.requested_start_time) {
+		stdout.write(`Requested start time: ${order.requested_start_time}\n`);
+	}
+	if ("launch_token" in order && order.launch_token) {
+		stdout.write(
+			`Launch token: ${order.launch_token}\nThis is the only time the launch token is shown. Store it.\n`,
+		);
+	}
+}
+
 const deployNewCvm = async (
 	validatedOptions: Options,
 	docker_compose_yml: string,
@@ -1636,7 +1769,10 @@ const deployNewCvm = async (
 				deployer_address: registration.deployer,
 				transaction_hash: registration.transactionHash,
 			});
-			if (!commit_result.success) {
+			if (
+				!commit_result.success &&
+				!(commit_result.error instanceof GpuRentalPaymentRequiredError)
+			) {
 				if (isDefinitiveCreateRejection(commit_result.error)) {
 					submission = "not_submitted";
 				}
@@ -1681,7 +1817,34 @@ const deployNewCvm = async (
 	}
 
 	if (!commit_result.success) {
-		throw commit_result.error;
+		if (!(commit_result.error instanceof GpuRentalPaymentRequiredError)) {
+			throw commit_result.error;
+		}
+		let order: Awaited<ReturnType<typeof waitForGpuRentalPayment>>;
+		try {
+			order = await waitForGpuRentalPayment(
+				client,
+				commit_result.error.payment,
+				onProgress,
+			);
+		} catch (error) {
+			throw registration
+				? createGpuRentalPaymentRecoveryError(error, registration)
+				: error;
+		}
+		printGpuRentalOrder(stdout, validatedOptions, name, order, registration);
+		return { vmUuid: undefined };
+	}
+	if (isCreatedGpuRentalOrder(commit_result.data)) {
+		const order = commit_result.data;
+		printGpuRentalOrder(
+			stdout,
+			validatedOptions,
+			order.deployment_name,
+			order,
+			registration,
+		);
+		return { vmUuid: undefined };
 	}
 	const cvm = commit_result.data;
 	const cvmId = cvm.vm_uuid ?? cvm.id;

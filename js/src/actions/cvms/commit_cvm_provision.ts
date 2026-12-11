@@ -69,9 +69,10 @@ import type { CommitCvmProvisionResponse } from "../../types/version-mappings";
  *
  * ## Returns
  *
- * `CommitCvmProvision | unknown`
- *
- * The created CVM details including id, name, status, and other metadata. Return type depends on schema parameter.
+ * A CVM or a `CreatedGpuRentalOrder` when the provision returned a rental quote.
+ * Use `isCreatedGpuRentalOrder` before accessing CVM-specific fields.
+ * If payment is required, this throws `GpuRentalPaymentRequiredError`. Show its
+ * `payment.payment_url` and use `getGpuRentalStageStatus` to check the order status.
  *
  * ## Required Parameters
  *
@@ -199,11 +200,63 @@ export const CommitCvmProvisionV20260522Schema = CommitCvmProvisionBaseSchema.ex
 });
 export type CommitCvmProvisionV20260522 = z.infer<typeof CommitCvmProvisionV20260522Schema>;
 
+export const CreatedGpuRentalOrderSchema = z.object({
+  order_id: z.string().min(1),
+  status: z.literal("pending"),
+  deployment_name: z.string(),
+  requested_start_time: z.string().nullish(),
+  upfront_charge: z.string(),
+  provisioning_fee: z.string(),
+  launch_token: z.string().nullish(),
+});
+export type CreatedGpuRentalOrder = z.infer<typeof CreatedGpuRentalOrderSchema>;
+
+export function isCreatedGpuRentalOrder(
+  result: CommitCvmProvisionResponse<ApiVersion>,
+): result is CreatedGpuRentalOrder {
+  return "order_id" in result && typeof result.order_id === "string";
+}
+
+export const GpuRentalStageStatusSchema = z.object({
+  status: z.enum([
+    "staged",
+    "pending",
+    "provisioning",
+    "active",
+    "teardown",
+    "completed",
+    "expired",
+    "cancelled",
+  ]),
+  order_id: z.string().min(1).nullish(),
+});
+export type GpuRentalStageStatus = z.infer<typeof GpuRentalStageStatusSchema>;
+
+/** Read the payment status once. The poll URL is a same-origin, token-bearing API path. */
+export async function getGpuRentalStageStatus(
+  client: Client<ApiVersion>,
+  pollUrl: string,
+  options?: { signal?: AbortSignal },
+): Promise<GpuRentalStageStatus> {
+  if (!/^\/api\/v1\/gpu-rental\/stages\/[A-Za-z0-9_-]+\/status$/.test(pollUrl)) {
+    throw new Error("Invalid GPU rental payment status URL.");
+  }
+  const { baseURL } = client.config;
+  if (!baseURL) throw new Error("Missing API base URL.");
+  const { origin } = new URL(baseURL, globalThis.location?.href);
+  const url = new URL(pollUrl, origin).href;
+  return GpuRentalStageStatusSchema.parse(await client.getAnonymous(url, options?.signal));
+}
+
 export const CommitCvmProvisionAnySchema = z.union([
+  CreatedGpuRentalOrderSchema,
   CommitCvmProvisionV20260121Schema,
   CommitCvmProvisionV20260522Schema,
 ]);
-export const CommitCvmProvisionSchema = CommitCvmProvisionV20260522Schema;
+export const CommitCvmProvisionSchema = z.union([
+  CreatedGpuRentalOrderSchema,
+  CommitCvmProvisionV20260522Schema,
+]);
 export type CommitCvmProvision = z.infer<typeof CommitCvmProvisionSchema>;
 
 // Request schema
@@ -231,8 +284,9 @@ export const CommitCvmProvisionRequestSchema = z
 export type CommitCvmProvisionRequest = z.infer<typeof CommitCvmProvisionRequestSchema>;
 
 function getSchemaForVersion(version: ApiVersion) {
-  if (version === "2026-01-21") return CommitCvmProvisionV20260121Schema;
-  return CommitCvmProvisionV20260522Schema;
+  return version === "2026-01-21"
+    ? z.union([CreatedGpuRentalOrderSchema, CommitCvmProvisionV20260121Schema])
+    : CommitCvmProvisionSchema;
 }
 
 export function commitCvmProvision<V extends ApiVersion>(

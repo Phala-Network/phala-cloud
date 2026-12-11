@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import {
 	createClient,
 	safeRevokeCurrentApiToken,
@@ -19,13 +20,17 @@ class RequestStartPacer {
 
 	constructor(private readonly intervalMs: number) {}
 
-	async wait(): Promise<void> {
-		const now = Date.now();
-		const startAt = Math.max(now, this.nextStartAt);
-		this.nextStartAt = startAt + this.intervalMs;
-		const delayMs = startAt - now;
-		if (delayMs > 0) {
-			await new Promise((resolve) => setTimeout(resolve, delayMs));
+	async wait(signal?: AbortSignal): Promise<void> {
+		for (;;) {
+			signal?.throwIfAborted();
+			const now = performance.now();
+			const delayMs = this.nextStartAt - now;
+			if (delayMs <= 0) {
+				// Claim the start without yielding so only one waiter can take it.
+				this.nextStartAt = now + this.intervalMs;
+				return;
+			}
+			await delay(Math.ceil(delayMs), undefined, { signal });
 		}
 	}
 }
@@ -143,9 +148,7 @@ export async function getClient(
 		headers: {
 			"User-Agent": CLI_USER_AGENT,
 		},
-		onRequest: async () => {
-			await pacer.wait();
-		},
+		onRequest: ({ options }) => pacer.wait(options.signal ?? undefined),
 	}) as CliApiClient;
 }
 

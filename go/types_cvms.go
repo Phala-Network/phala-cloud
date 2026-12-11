@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 )
 
 // CVMHourlyRate contains split hourly pricing for a CVM.
@@ -303,9 +304,10 @@ type GetCVMListOptions struct {
 
 // ProvisionCVMRequest is the request body for provisioning a CVM.
 type ProvisionCVMRequest struct {
-	Name         string       `json:"name"`
-	InstanceType string       `json:"instance_type,omitempty"`
-	ComposeFile  *ComposeFile `json:"compose_file,omitempty"`
+	Name         string                  `json:"name"`
+	InstanceType string                  `json:"instance_type,omitempty"`
+	ComposeFile  *ComposeFile            `json:"compose_file,omitempty"`
+	GPURental    *GPURentalLaunchOptions `json:"gpu_rental,omitempty"`
 
 	// Optional fields.
 	VCPU            *int                `json:"vcpu,omitempty"`
@@ -537,6 +539,73 @@ type VerityVolume struct {
 	VerityRoot string `json:"verity_root"`
 }
 
+// GPURentalPlan selects the pricing plan for a rental.
+type GPURentalPlan string
+
+const (
+	GPURentalOnDemand   GPURentalPlan = "on_demand"
+	GPURentalCommitment GPURentalPlan = "commitment"
+)
+
+// GPURentalLaunchOptions select the rental terms when a GPU is not available immediately.
+type GPURentalLaunchOptions struct {
+	SKUPriceID         *string        `json:"sku_price_id,omitempty"`
+	Plan               *GPURentalPlan `json:"plan,omitempty"`
+	CommitmentDays     *int           `json:"commitment_days,omitempty"`
+	AutoRenew          *bool          `json:"auto_renew,omitempty"`
+	RequestedStartTime *time.Time     `json:"requested_start_time,omitempty"`
+}
+
+// GPURentalQuote contains the proposed rental terms and upfront charges.
+type GPURentalQuote struct {
+	IsRentalOrder    bool          `json:"is_rental_order"`
+	SKUPriceID       string        `json:"sku_price_id"`
+	Region           *string       `json:"region"`
+	Plan             GPURentalPlan `json:"plan"`
+	CommitmentDays   *int          `json:"commitment_days"`
+	HourlyRate       string        `json:"hourly_rate"`
+	ProvisioningFee  string        `json:"provisioning_fee"`
+	IncludedDiskGB   *uint64       `json:"included_disk_gb,omitempty"`
+	PrepaidUsage     string        `json:"prepaid_usage"`
+	UpfrontCharge    string        `json:"upfront_charge"`
+	AvailableBalance string        `json:"available_balance"`
+	Shortfall        string        `json:"shortfall"`
+}
+
+// CreatedGPURentalOrder is returned by commit when a rental is ordered instead of a CVM created.
+type CreatedGPURentalOrder struct {
+	OrderID            string     `json:"order_id"`
+	Status             string     `json:"status"`
+	DeploymentName     string     `json:"deployment_name"`
+	RequestedStartTime *time.Time `json:"requested_start_time"`
+	UpfrontCharge      string     `json:"upfront_charge"`
+	ProvisioningFee    string     `json:"provisioning_fee"`
+	LaunchToken        string     `json:"launch_token,omitempty"`
+}
+
+// GPURentalPaymentBreakdown describes what the payment covers.
+type GPURentalPaymentBreakdown struct {
+	ProvisioningFee string `json:"provisioning_fee"`
+	PrepaidUsage    string `json:"prepaid_usage"`
+}
+
+// GPURentalPaymentRequired points to checkout and a token-protected status endpoint.
+type GPURentalPaymentRequired struct {
+	StageID    string                    `json:"stage_id"`
+	PaymentURL string                    `json:"payment_url"`
+	PollURL    string                    `json:"poll_url"`
+	ExpiresAt  time.Time                 `json:"expires_at"`
+	Amount     string                    `json:"amount"`
+	Currency   string                    `json:"currency"`
+	Breakdown  GPURentalPaymentBreakdown `json:"breakdown"`
+}
+
+// GPURentalStageStatus describes the state of the rental order after payment handoff.
+type GPURentalStageStatus struct {
+	Status  string  `json:"status"`
+	OrderID *string `json:"order_id"`
+}
+
 // ProvisionCVMResponse is the response from provisioning a CVM.
 type ProvisionCVMResponse struct {
 	AppID               string      `json:"app_id"`
@@ -556,7 +625,8 @@ type ProvisionCVMResponse struct {
 	// Token is the one-time commit token for the same-path two-phase create.
 	// Present when the backend supports token commit on POST /cvms; empty
 	// against older backends.
-	Token string `json:"token,omitempty"`
+	Token          string          `json:"token,omitempty"`
+	GPURentalQuote *GPURentalQuote `json:"gpu_rental_quote,omitempty"`
 	// ComposeUnchanged is set only by ProvisionCVMComposeFileUpdate: true means
 	// the submitted compose matched the deployed one, so the commit step is a
 	// no-op and can be skipped. Always false for a fresh provision.
@@ -587,6 +657,8 @@ type CommitCVMProvisionResponseFields struct {
 	// (LaunchToken or GenerateLaunchToken). Returned only here, once.
 	LaunchToken  string                 `json:"launch_token,omitempty"`
 	FinalityWait *CVMFinalityWaitStatus `json:"finality_wait,omitempty"`
+	// GPURentalOrder is set instead of the CVM fields when a GPU rental is ordered.
+	GPURentalOrder *CreatedGPURentalOrder `json:"-"`
 }
 
 // CommitCVMProvisionResponseV20260121 is the commit response before hashed CVM IDs.

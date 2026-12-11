@@ -1,9 +1,13 @@
+import debug from "debug";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createClient } from "../../client";
+import { createClient as createActionClient, type Client } from "../../create-client";
 import { provisionCvm } from "./provision_cvm";
 import {
   commitCvmProvision,
   safeCommitCvmProvision,
+  getGpuRentalStageStatus,
+  isCreatedGpuRentalOrder,
   CommitCvmProvision,
   CommitCvmProvisionRequest,
 } from "./commit_cvm_provision";
@@ -73,6 +77,202 @@ describe("commitCvmProvision", () => {
     expect(prepared.app_env_encrypt_pubkey).toBe("pubkey");
     await commitCvmProvision(client, { token: prepared.token, encrypted_env: "encrypted" });
     expect(mockPost).toHaveBeenNthCalledWith(2, "/cvms", { token: "actual-token", encrypted_env: "encrypted" });
+  });
+
+  it("sends GPU rental options and parses the quoted order", async () => {
+    const quote = {
+      is_rental_order: true,
+      sku_price_id: "gprice_0123456789",
+      region: "us-west",
+      plan: "on_demand",
+      commitment_days: null,
+      hourly_rate: "3.99",
+      provisioning_fee: "3.99",
+      included_disk_gb: 100,
+      prepaid_usage: "3.99",
+      upfront_charge: "7.98",
+      available_balance: "10.00",
+      shortfall: "0.00",
+    };
+    const order = {
+      order_id: "gord_0123456789",
+      status: "pending",
+      deployment_name: "test-cvm",
+      requested_start_time: null,
+      upfront_charge: "7.98",
+      provisioning_fee: "3.99",
+    };
+    mockPost.mockResolvedValueOnce({ compose_hash: "hash", token: "token", gpu_rental_quote: quote });
+    mockPost.mockResolvedValueOnce(order);
+
+    const options = { plan: "on_demand", auto_renew: false } as const;
+    const prepared = await provisionCvm(client, { name: "test-cvm", compose_file: {}, gpu_rental: options });
+    expect(mockPost).toHaveBeenNthCalledWith(1, "/cvms", expect.objectContaining({ gpu_rental: options }));
+    expect(prepared.gpu_rental_quote).toEqual(quote);
+    const result = await commitCvmProvision(client, { token: prepared.token });
+    expect(isCreatedGpuRentalOrder(result)).toBe(true);
+    expect(result).toEqual(order);
+  });
+
+  it("polls without workspace credentials or client hooks and rejects redirects", async () => {
+    const status = { status: "pending", order_id: "gord_0123456789" };
+    const poll = "/api/v1/gpu-rental/stages/stage-token/status";
+    const onRequest = vi.fn();
+    const onResponseError = vi.fn();
+    const config = {
+      apiKey: "api-key",
+      baseURL: "https://api.test.com/api/v1",
+      workspace: "workspace",
+      headers: {
+        Authorization: "Bearer token",
+        Cookie: "session_token=session",
+        "X-Private": "private",
+      },
+      credentials: "include" as const,
+      query: { client: "discarded" },
+      onRequest,
+      onResponseError,
+    };
+    const signal = new AbortController().signal;
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(status))
+      .mockResolvedValueOnce(Response.redirect(`https://untrusted.test${poll}`, 307))
+      .mockResolvedValueOnce(Response.json({ detail: "Forbidden" }, { status: 403 }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const actionClient: Client = createActionClient(config);
+      expect(await actionClient.getGpuRentalStageStatus(poll, { signal })).toEqual(status);
+      const [url, init] = fetch.mock.calls[0];
+      expect(url).toBe(`https://api.test.com${poll}`);
+      const headers = new Headers(init?.headers);
+      for (const header of ["X-API-Key", "Authorization", "Cookie", "X-Phala-Workspace", "X-Private"]) {
+        expect(headers.has(header)).toBe(false);
+      }
+      expect(init?.method).toBe("GET");
+      expect(init?.credentials).toBe("omit");
+      expect(init?.redirect).toBe("manual");
+      expect(init?.signal).toBe(signal);
+
+      const authenticated = createClient(config);
+      await expect(getGpuRentalStageStatus(authenticated, poll)).rejects.toMatchObject({
+        status: 307,
+      });
+      await expect(getGpuRentalStageStatus(authenticated, poll)).rejects.toMatchObject({
+        status: 403,
+      });
+      for (const invalid of [
+        `https://untrusted.test${poll}`,
+        `/${poll}`,
+        `${poll}?extra=1`,
+        `${poll}#extra`,
+        `${poll}\n`,
+      ]) {
+        await expect(getGpuRentalStageStatus(authenticated, invalid)).rejects.toThrow(
+          "Invalid GPU rental payment status URL",
+        );
+      }
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(onRequest).not.toHaveBeenCalled();
+      expect(onResponseError).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("redacts stage tokens from request, response and warning diagnostics", async () => {
+    const token = "private-stage-bearer-token";
+    const poll = `/api/v1/gpu-rental/stages/${token}/status`;
+    const paymentUrl = `https://cloud.phala.com/pay/gpu-order/${token}`;
+    const challenge = {
+      error_code: "ERR-04-402",
+      message: "Prepayment required to commit GPU rental order",
+      stage_id: "gord_0123456789",
+      payment_url: paymentUrl,
+      poll_url: poll,
+      expires_at: "2026-12-10T08:12:00Z",
+      amount: "7.98",
+      currency: "USD",
+      breakdown: { provisioning_fee: "3.99", prepaid_usage: "3.99" },
+    };
+    const failure = Response.json({ detail: `Rejected stage ${token}` }, { status: 403 });
+    Object.defineProperty(failure, "url", { value: `https://api.test.com${poll}` });
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(challenge, { status: 402 }))
+      .mockResolvedValueOnce(Response.json({ status: "staged", order_id: null }))
+      .mockResolvedValueOnce(failure);
+    const logs = vi.spyOn(debug, "log").mockImplementation(() => {});
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const namespaces = debug.disable();
+    debug.enable("phala::api-client");
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await expect(commitCvmProvision(client, { token: "prepare-token" })).rejects.toMatchObject({
+        payment: { payment_url: paymentUrl, poll_url: poll },
+      });
+      await client.get(poll);
+      await expect(getGpuRentalStageStatus(client, poll)).rejects.toMatchObject({ status: 403 });
+      const diagnostics = [...logs.mock.calls, ...warnings.mock.calls].flat().join("\n");
+      expect(diagnostics).toContain("=== REQUEST ===");
+      expect(diagnostics).toContain("=== RESPONSE");
+      expect(diagnostics).toContain("=== ERROR RESPONSE");
+      expect(diagnostics).toContain("HTTP 403:");
+      expect(diagnostics).toContain("/pay/gpu-order/[REDACTED]");
+      expect(diagnostics).toContain("/gpu-rental/stages/[REDACTED]/status");
+      expect(diagnostics).not.toContain(token);
+    } finally {
+      debug.enable(namespaces);
+      logs.mockRestore();
+      warnings.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("scrubs other stage tokens from structured poll errors before emitting them", async () => {
+    const token = "private-stage-token";
+    const otherToken = "private-stage-token-other";
+    const linkedToken = "linked-stage-token";
+    const poll = `/api/v1/gpu-rental/stages/${token}/status`;
+    const onError = vi.fn();
+    client.on("error", onError);
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      Response.json({
+        error_code: "ERR-04-403",
+        message: `Cannot check stage ${otherToken}`,
+        details: [{
+          field: "stage",
+          value: { nested: [{ [linkedToken]: `/api/v1/gpu-rental/stages/${otherToken}/status` }] },
+        }],
+        links: [{
+          label: linkedToken,
+          url: `https://cloud.phala.com/token-grant/gpu-order/${linkedToken}`,
+        }],
+        request_id: "stage-status-request",
+      }, { status: 403 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await expect(getGpuRentalStageStatus(client, poll)).rejects.toMatchObject({
+        status: 403,
+        requestId: "stage-status-request",
+        message: "Cannot check stage [REDACTED]",
+        structuredDetails: [{
+          field: "stage",
+          value: { nested: [{ "[REDACTED]": "/api/v1/gpu-rental/stages/[REDACTED]/status" }] },
+        }],
+        links: [{
+          label: "[REDACTED]",
+          url: "https://cloud.phala.com/token-grant/gpu-order/[REDACTED]",
+        }],
+      });
+      expect(onError).toHaveBeenCalledTimes(1);
+      const emitted = JSON.stringify(onError.mock.calls[0][0]);
+      for (const secret of [token, otherToken, linkedToken]) {
+        expect(emitted).not.toContain(secret);
+      }
+    } finally {
+      client.off("error", onError);
+      vi.unstubAllGlobals();
+    }
   });
 
   it("passes through the signing transaction and preserves future create finality stages", async () => {

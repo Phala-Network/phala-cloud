@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
 )
 
 // cvmPath returns the API path for a CVM, resolving the ID format.
@@ -33,10 +36,11 @@ func (c *Client) ProvisionCVM(ctx context.Context, req *ProvisionCVMRequest) (*P
 	return &result, nil
 }
 
-// CommitCVMProvision commits a provisioned CVM.
+// CommitCVMProvision commits a provision to create a CVM or order a GPU rental.
+// For a staged rental, the API error's GPURentalPaymentRequired method exposes checkout.
 func (c *Client) CommitCVMProvision(ctx context.Context, req *CommitCVMProvisionRequest) (*CommitCVMProvisionResponse, error) {
 	var result CommitCVMProvisionResponse
-	if err := c.doJSON(ctx, "POST", "/cvms", req, &result); err != nil {
+	if err := c.commitCVMProvision(ctx, req, &result, &result.GPURentalOrder); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -46,7 +50,151 @@ func (c *Client) CommitCVMProvision(ctx context.Context, req *CommitCVMProvision
 func (c *Client) CommitCVMProvisionV20260121(ctx context.Context, req *CommitCVMProvisionRequest) (*CommitCVMProvisionResponseV20260121, error) {
 	c = c.withVersion("2026-01-21")
 	var result CommitCVMProvisionResponseV20260121
-	if err := c.doJSON(ctx, "POST", "/cvms", req, &result); err != nil {
+	if err := c.commitCVMProvision(ctx, req, &result, &result.GPURentalOrder); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func (c *Client) commitCVMProvision(ctx context.Context, req *CommitCVMProvisionRequest, result any, rentalOrder **CreatedGPURentalOrder) error {
+	var body json.RawMessage
+	if err := c.doJSON(ctx, "POST", "/cvms", req, &body); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, result); err != nil {
+		return err
+	}
+	var order CreatedGPURentalOrder
+	if err := json.Unmarshal(body, &order); err != nil {
+		return err
+	}
+	if order.OrderID != "" {
+		*rentalOrder = &order
+	}
+	return nil
+}
+
+var gpuRentalPollPath = regexp.MustCompile(`^/api/v1/gpu-rental/stages/([A-Za-z0-9_-]+)/status$`)
+var gpuRentalStagePath = regexp.MustCompile(`(/(?:gpu-rental/stages|(?:pay|token-grant)/gpu-order)/)[A-Za-z0-9_-]+`)
+
+func redactGPURentalStageValue(value any, redact func(string) string) any {
+	switch v := value.(type) {
+	case string:
+		return redact(v)
+	case []any:
+		for i, item := range v {
+			v[i] = redactGPURentalStageValue(item, redact)
+		}
+	case map[string]any:
+		result := make(map[string]any, len(v))
+		for key, item := range v {
+			result[redact(key)] = redactGPURentalStageValue(item, redact)
+		}
+		return result
+	}
+	return value
+}
+
+// Only poll errors are sanitized; commit errors carry the caller's checkout handoff.
+func redactGPURentalStageAPIError(err *APIError, redact func(string) string) {
+	err.Message = redact(err.Message)
+	err.RequestID = redact(err.RequestID)
+	err.ErrorCode = redact(err.ErrorCode)
+	err.Detail = redactGPURentalStageValue(err.Detail, redact)
+	for i, detail := range err.Details {
+		err.Details[i] = ErrorDetail{
+			Field: redact(detail.Field), Message: redact(detail.Message),
+			Value: redactGPURentalStageValue(detail.Value, redact),
+		}
+	}
+	for i, suggestion := range err.Suggestions {
+		err.Suggestions[i] = redact(suggestion)
+	}
+	for i, link := range err.Links {
+		err.Links[i] = ErrorLink{URL: redact(link.URL), Label: redact(link.Label)}
+	}
+	headers := make(http.Header, len(err.Headers))
+	for key, values := range err.Headers {
+		for _, value := range values {
+			headers.Add(redact(key), redact(value))
+		}
+	}
+	err.Headers = headers
+
+	// Redact decoded JSON strings too, so escaping a token does not hide it
+	// from redaction in the raw body.
+	var body any
+	decoder := json.NewDecoder(strings.NewReader(err.Body))
+	decoder.UseNumber()
+	if json.Valid([]byte(err.Body)) && decoder.Decode(&body) == nil {
+		if encoded, marshalErr := json.Marshal(redactGPURentalStageValue(body, redact)); marshalErr == nil {
+			err.Body = string(encoded)
+			return
+		}
+	}
+	err.Body = redact(err.Body)
+}
+
+type redactedGPURentalTransportError struct {
+	message string
+	cause   error
+}
+
+func (e redactedGPURentalTransportError) Error() string { return e.message }
+
+// Preserve errors.Is without exposing the raw transport error via errors.Unwrap.
+func (e redactedGPURentalTransportError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+// GetGPURentalStageStatus reads the status once at the relative poll URL from a payment challenge.
+func (c *Client) GetGPURentalStageStatus(ctx context.Context, pollURL string) (*GPURentalStageStatus, error) {
+	match := gpuRentalPollPath.FindStringSubmatch(pollURL)
+	if match == nil {
+		return nil, fmt.Errorf("phala: invalid GPU rental payment status URL")
+	}
+	base, err := url.Parse(c.baseURL)
+	if err != nil {
+		return nil, err
+	}
+	// The stage token is the only credential. Keep the transport and redirect
+	// policy, but isolate this request from the API credentials and cookie jar.
+	pollClient := *c
+	pollClient.baseURL = (&url.URL{Scheme: base.Scheme, Host: base.Host}).String()
+	pollClient.apiKey, pollClient.bearerToken, pollClient.workspace = "", "", ""
+	pollClient.headers = make(map[string]string, len(c.headers))
+	for key, value := range c.headers {
+		switch http.CanonicalHeaderKey(key) {
+		case "X-Api-Key", "Authorization", "Cookie", "X-Phala-Workspace":
+		default:
+			pollClient.headers[key] = value
+		}
+	}
+	httpClient := *c.httpClient
+	httpClient.Jar = nil
+	pollClient.httpClient = &httpClient
+	redact := func(value string) string {
+		return gpuRentalStagePath.ReplaceAllString(strings.ReplaceAll(value, match[1], "REDACTED"), "${1}REDACTED")
+	}
+	var result GPURentalStageStatus
+	// Redact each attempt before the retry loop can format its error.
+	err = pollClient.doReadWithRetry(ctx, func() error {
+		err := pollClient.doJSON(ctx, http.MethodGet, pollURL, nil, &result)
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			sanitized := *urlErr
+			sanitized.URL = redact(urlErr.URL)
+			message := urlErr.Err.Error()
+			if redacted := redact(message); redacted != message {
+				sanitized.Err = redactedGPURentalTransportError{message: redacted, cause: urlErr.Err}
+			}
+			return &sanitized
+		}
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			redactGPURentalStageAPIError(apiErr, redact)
+		}
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &result, nil

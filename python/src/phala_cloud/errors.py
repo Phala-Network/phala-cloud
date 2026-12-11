@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from .action_responses import GpuRentalPaymentRequired
     from .models.cvms import CvmOperation
 
 
@@ -86,6 +87,14 @@ class ResourceError(BusinessError):
             request_id=request_id,
             retry_after=retry_after,
         )
+
+
+class GpuRentalPaymentRequiredError(ResourceError):
+    """The GPU rental has been staged and needs payment before it can be ordered."""
+
+    def __init__(self, *, payment: GpuRentalPaymentRequired, **kwargs: Any) -> None:
+        self.payment = payment
+        super().__init__(**kwargs)
 
 
 class CvmFinalityReplacementRequiredError(ResourceError):

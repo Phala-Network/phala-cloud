@@ -59,8 +59,10 @@ import {
 import {
   commitCvmProvision,
   safeCommitCvmProvision,
+  getGpuRentalStageStatus,
   type CommitCvmProvisionRequest,
   type CommitCvmProvision,
+  type GpuRentalStageStatus,
 } from "./actions/cvms/commit_cvm_provision";
 import {
   getCvmComposeFile,
@@ -606,6 +608,7 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     readonly safeProvisionCvm: typeof safeProvisionCvm;
     readonly commitCvmProvision: typeof commitCvmProvision;
     readonly safeCommitCvmProvision: typeof safeCommitCvmProvision;
+    readonly getGpuRentalStageStatus: typeof getGpuRentalStageStatus;
     readonly getCvmComposeFile: typeof getCvmComposeFile;
     readonly safeGetCvmComposeFile: typeof safeGetCvmComposeFile;
     readonly provisionCvmComposeFileUpdate: typeof provisionCvmComposeFileUpdate;
@@ -723,6 +726,7 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     safeProvisionCvm,
     commitCvmProvision,
     safeCommitCvmProvision,
+    getGpuRentalStageStatus,
     getCvmComposeFile,
     safeGetCvmComposeFile,
     provisionCvmComposeFileUpdate,
@@ -1164,6 +1168,11 @@ export interface Client<V extends ApiVersion = DefaultApiVersion>
     request: CommitCvmProvisionRequest,
     parameters: { schema: false },
   ): Promise<SafeResult<unknown>>;
+
+  getGpuRentalStageStatus(
+    pollUrl: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<GpuRentalStageStatus>;
 
   provisionCvmComposeFileUpdate(
     request: ProvisionCvmComposeFileUpdateRequest,

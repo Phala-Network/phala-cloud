@@ -57,6 +57,73 @@ class InstanceTypesFamilyResponse(CloudModel):
     family: str | None = None
 
 
+GpuRentalPlan = Literal["on_demand", "commitment"]
+
+
+class GpuRentalLaunchOptions(CloudModel):
+    sku_price_id: str | None = None
+    plan: GpuRentalPlan | None = None
+    commitment_days: int | None = Field(default=None, gt=0)
+    auto_renew: bool = True
+    requested_start_time: str | None = None
+
+
+class GpuRentalQuote(CloudModel):
+    is_rental_order: Literal[True]
+    sku_price_id: str
+    region: str | None = None
+    plan: GpuRentalPlan
+    commitment_days: int | None = None
+    hourly_rate: str
+    provisioning_fee: str
+    included_disk_gb: int | None = Field(default=None, ge=0)
+    prepaid_usage: str
+    upfront_charge: str
+    available_balance: str
+    shortfall: str
+
+
+class CreatedGpuRentalOrder(CloudModel):
+    order_id: str
+    status: Literal["pending"]
+    deployment_name: str
+    requested_start_time: str | None = None
+    upfront_charge: str
+    provisioning_fee: str
+    launch_token: str | None = None
+
+
+class GpuRentalPaymentBreakdown(CloudModel):
+    provisioning_fee: str
+    prepaid_usage: str
+
+
+class GpuRentalPaymentRequired(CloudModel):
+    error_code: Literal["ERR-04-402"]
+    message: str
+    stage_id: str
+    payment_url: str
+    poll_url: str
+    expires_at: str
+    amount: str
+    currency: Literal["USD"]
+    breakdown: GpuRentalPaymentBreakdown
+
+
+class GpuRentalStageStatus(CloudModel):
+    status: Literal[
+        "staged",
+        "pending",
+        "provisioning",
+        "active",
+        "teardown",
+        "completed",
+        "expired",
+        "cancelled",
+    ]
+    order_id: str | None = None
+
+
 class ProvisionCvmResponse(CloudModel):
     app_id: str | None = None
     app_env_encrypt_pubkey: str | None = None
@@ -64,6 +131,7 @@ class ProvisionCvmResponse(CloudModel):
     # One-time commit token for the same-path two-phase create. Present when the
     # backend supports token commit on POST /cvms; absent against older backends.
     token: str | None = None
+    gpu_rental_quote: GpuRentalQuote | None = None
     kms_info: GenericObject | None = None
     fmspc: str | None = None
     device_id: str | None = None
