@@ -6,9 +6,9 @@ Complete reference for all `phala` CLI commands, grouped by category.
 
 ### phala login
 
-    phala login [api-key] [options]
+    phala login [options]
 
-Authenticate with Phala Cloud. Without an API key, opens browser for device flow.
+Authenticate with the browser device flow. For automation, supply `PHALA_CLOUD_API_KEY` through a secret manager.
 
 | Flag | Description |
 |------|-------------|
@@ -61,6 +61,8 @@ Switch active auth profile. Shows interactive picker if profile-name is omitted.
 
     phala deploy [options]
 
+For on-chain KMS, supply the signing key via the `PRIVATE_KEY` environment variable.
+
 Deploy new CVM or update existing one.
 
 **Basic options:**
@@ -94,7 +96,6 @@ Deploy new CVM or update existing one.
 | `--custom-app-id <id>` | Custom App ID |
 | `--nonce <nonce>` | Nonce for deterministic app_id |
 | `--pre-launch-script <path>` | Pre-launch script path |
-| `--private-key <key>` | Private key for on-chain KMS |
 | `--rpc-url <url>` | RPC URL for blockchain |
 | `--debug` | Debug logging |
 

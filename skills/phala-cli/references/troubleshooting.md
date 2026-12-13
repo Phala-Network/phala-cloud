@@ -55,8 +55,7 @@ API token is required. Please run 'phala login' or set PHALA_CLOUD_API_KEY envir
 ```bash
 phala status          # check current auth state
 phala login           # re-authenticate
-# or
-export PHALA_CLOUD_API_KEY="phak_..."
+# For automation, inject PHALA_CLOUD_API_KEY from a secret manager.
 ```
 
 ### "Could not open browser"
@@ -68,8 +67,6 @@ Device flow login can't open browser (headless/SSH environment).
 phala login --no-open    # prints URL to copy manually
 # or
 phala login --manual     # enter API key directly
-# or
-phala login phak_xxx     # provide API key as argument
 ```
 
 ### Wrong workspace
