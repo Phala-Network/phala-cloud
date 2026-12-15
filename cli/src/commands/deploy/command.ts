@@ -351,10 +351,9 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "wait",
 			description:
-				"Wait for the deployment to finish, including on-chain finality when required. New CVM: wait until it is running. Update (--cvm-id): wait until the CVM is running again, or stays stopped if it was not running before the update. With --commit, requires an API key that can read the CVM. A GPU rental order is followed until its CVM is running unless --no-wait is passed",
+				"Wait for the deployment to finish, including on-chain finality when required. New CVM: wait until it is running. Update (--cvm-id): wait until the CVM is running again, or stays stopped if it was not running before the update. With --commit, requires an API key that can read the CVM. GPU rental order: wait until an operator has created its CVM and it is running",
 			type: "boolean",
 			target: "wait",
-			negatedName: "no-wait",
 			group: "basic",
 		},
 		{

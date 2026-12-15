@@ -12,12 +12,10 @@ import {
 } from "@phala/cloud";
 
 /**
- * How `phala deploy` follows a placed GPU rental order to its CVM. An operator
- * allocates the GPUs of a paid order, so the wait can be long. `--no-wait`
- * skips it.
+ * How `phala deploy --wait` follows a placed GPU rental order to its CVM. An
+ * operator allocates the GPUs of a paid order, so the wait can be long.
  */
 export const GPU_RENTAL_ORDER_WAIT = {
-	byDefault: true,
 	pollIntervalMs: 15_000,
 	timeoutMs: 60 * 60_000,
 };
@@ -36,20 +34,22 @@ export function gpuRentalOrderCheckCommand(orderId: string): string {
 /**
  * Whether a new CVM may become a GPU rental order. An explicit
  * `--gpu-rental` / `--no-gpu-rental` wins; otherwise a GPU instance type from
- * the catalog opts in. Instance types the catalog does not list deploy as
- * before, without rental terms.
+ * the catalog opts in. Instance types the catalog does not list, or an
+ * unreadable catalog, deploy as before, without rental terms.
  */
 export async function resolveGpuRental(
 	client: CliApiClient,
 	options: { gpuRental?: boolean; instanceType?: string },
+	onProgress: (message: string) => void,
 ): Promise<boolean> {
 	if (options.gpuRental !== undefined) return options.gpuRental;
 	if (!options.instanceType) return false;
 	const catalog = await safeListAllInstanceTypeFamilies(client);
 	if (!catalog.success) {
-		throw new Error(
-			`Could not check whether instance type ${options.instanceType} uses a GPU: ${catalog.error.message}\nPass --gpu-rental or --no-gpu-rental to deploy without this check.`,
+		onProgress(
+			`Could not check whether instance type ${options.instanceType} uses a GPU (${catalog.error.message}); deploying without a GPU rental order. Pass --gpu-rental to place one.`,
 		);
+		return false;
 	}
 	return catalog.data.result.some((family) =>
 		family.items.some(
@@ -88,18 +88,37 @@ export type GpuRentalOrderWait =
 	/** The order cannot be read with this credential; it stays placed. */
 	| { kind: "unreadable"; error: PhalaCloudError };
 
-function currentCvmRef(order: GpuRentalOrder): string | undefined {
-	if (order.status !== "provisioning" && order.status !== "active") return;
-	// Allocations released by a rolled-back attempt stay in the list.
-	const latest = order.cvm_allocations.reduce<
-		GpuRentalOrder["cvm_allocations"][number] | undefined
-	>(
-		(current, allocation) =>
-			!current || allocation.allocated_at > current.allocated_at
-				? allocation
-				: current,
-		undefined,
-	);
+type Allocation = GpuRentalOrder["cvm_allocations"][number];
+
+function allocationKey(allocation: Allocation): string {
+	return `${allocation.allocated_at}|${allocation.cvm_id ?? ""}`;
+}
+
+/**
+ * The CVM of the order's current allocation. Allocations released by a
+ * rolled-back attempt stay listed, and an order turns `provisioning` before
+ * its new allocation exists, so an allocation seen while the order held none
+ * is never the current one.
+ */
+function currentCvmRef(
+	order: GpuRentalOrder,
+	released: Set<string>,
+): string | undefined {
+	if (order.status !== "provisioning" && order.status !== "active") {
+		for (const allocation of order.cvm_allocations) {
+			released.add(allocationKey(allocation));
+		}
+		return;
+	}
+	const latest = order.cvm_allocations
+		.filter((allocation) => !released.has(allocationKey(allocation)))
+		.reduce<Allocation | undefined>(
+			(current, allocation) =>
+				!current || allocation.allocated_at > current.allocated_at
+					? allocation
+					: current,
+			undefined,
+		);
 	if (latest?.cvm_app_id) return latest.cvm_app_id;
 	if (latest?.cvm_id !== null && latest?.cvm_id !== undefined) {
 		return String(latest.cvm_id);
@@ -121,6 +140,7 @@ export async function waitForGpuRentalOrderCvm(
 	const deadline = startedAt + timeoutMs;
 	let lastStatus: string | undefined;
 	let rateLimitAttempt = 0;
+	const released = new Set<string>();
 	do {
 		let delayMs = pollIntervalMs;
 		const result = await safeGetGpuRentalOrder(client, { order_id: orderId });
@@ -137,7 +157,7 @@ export async function waitForGpuRentalOrderCvm(
 					`GPU rental order ${orderId} ended with status ${order.status} before its CVM started.`,
 				);
 			}
-			const cvmRef = currentCvmRef(order);
+			const cvmRef = currentCvmRef(order, released);
 			if (cvmRef) return { kind: "cvm", result: { order, cvmRef } };
 		} else {
 			const { error } = result;

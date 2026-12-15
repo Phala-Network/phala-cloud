@@ -134,7 +134,6 @@ import {
 	isDefinitiveCreateRejection,
 } from "./create-finality";
 import {
-	GPU_RENTAL_ORDER_WAIT,
 	addGpuRentalPermissionHint,
 	describeGpuRentalQuote,
 	gpuRentalOrderCheckCommand,
@@ -1634,8 +1633,8 @@ function printGpuRentalOrder(
 }
 
 /**
- * Report a placed GPU rental order, then, unless `--no-wait`, follow it until
- * an operator has created its CVM and the CVM is running.
+ * Report a placed GPU rental order. With `--wait`, follow it until an
+ * operator has created its CVM and the CVM is running.
  */
 async function followGpuRentalOrder(
 	client: CliApiClient,
@@ -1649,14 +1648,48 @@ async function followGpuRentalOrder(
 	const onProgress = deployProgress(context.stderr);
 	const orderId = order.order_id;
 	const checkLater = gpuRentalOrderCheckCommand(orderId);
-	if (!(options.wait ?? GPU_RENTAL_ORDER_WAIT.byDefault)) {
+	onProgress(
+		`GPU rental order ${orderId} submitted. An operator will provision its GPUs and create the CVM, which can take a while. Check it later with: ${checkLater}`,
+	);
+	if (!options.wait) {
 		printGpuRentalOrder(stdout, options, name, order, registration);
-		onProgress(`Check the GPU rental order with: ${checkLater}`);
 		return { vmUuid: undefined };
 	}
 	onProgress(
-		`GPU rental order ${orderId} is placed. An operator provisions its GPUs, which can take a while. Waiting for its CVM to start; stopping the wait does not cancel the order. Check it later with: ${checkLater}`,
+		"Waiting for the CVM to start; stopping the wait does not cancel the order.",
 	);
+	if (registration) {
+		onProgress(
+			`App contract: ${registration.appAuthAddress}\nRegistration transaction hash: ${registration.transactionHash}`,
+		);
+	}
+	try {
+		return await waitForGpuRentalOrderRun(
+			client,
+			context,
+			options,
+			name,
+			order,
+			registration,
+		);
+	} catch (error) {
+		throw registration
+			? createGpuRentalPaymentRecoveryError(error, registration)
+			: error;
+	}
+}
+
+async function waitForGpuRentalOrderRun(
+	client: CliApiClient,
+	context: CommandContext,
+	options: Options,
+	name: string,
+	order: PlacedGpuRentalOrder,
+	registration: DeployAppAuth | undefined,
+): Promise<{ vmUuid: string | undefined }> {
+	const { stdout } = context;
+	const onProgress = deployProgress(context.stderr);
+	const orderId = order.order_id;
 	const waited = await waitForGpuRentalOrderCvm(client, orderId, onProgress);
 	if (waited.kind === "unreadable") {
 		onProgress(
@@ -1742,7 +1775,11 @@ const deployNewCvm = async (
 		projectConfig,
 	);
 
-	const gpuRental = await resolveGpuRental(client, validatedOptions);
+	const gpuRental = await resolveGpuRental(
+		client,
+		validatedOptions,
+		onProgress,
+	);
 	const payload = buildProvisionPayload(
 		{ ...validatedOptions, gpuRental },
 		name,

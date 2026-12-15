@@ -562,6 +562,41 @@ describe("phala deploy on-chain create finality", () => {
 		return message;
 	};
 
+	test("keeps registration recovery details when following the order times out", async () => {
+		const previousWait = { ...GPU_RENTAL_ORDER_WAIT };
+		Object.assign(GPU_RENTAL_ORDER_WAIT, { pollIntervalMs: 10, timeoutMs: 50 });
+		try {
+			configureProvision();
+			respondCommit = () =>
+				Response.json({
+					order_id: "gord_0123456789",
+					status: "pending",
+					deployment_name: "my-app",
+					upfront_charge: "7.98",
+					provisioning_fee: "3.99",
+				});
+			respondGet = () =>
+				Response.json({
+					id: "gord_0123456789",
+					status: "pending",
+					deployment_name: "my-app",
+					cvm_allocations: [],
+				});
+			const { exitCode, failure } = await deploy({ ...input(), wait: true });
+
+			expect(exitCode).toBe(1);
+			const human = renderHumanCliError(normalizeCliError(failure), {
+				debug: true,
+			});
+			expect(human).toContain("Stopped waiting for GPU rental order");
+			expect(human).toContain(`App contract: ${APP_ID}`);
+			expect(human).toContain(`Registration transaction hash: ${TX_HASH}`);
+			expect(stderr).toContain(`Registration transaction hash: ${TX_HASH}`);
+		} finally {
+			Object.assign(GPU_RENTAL_ORDER_WAIT, previousWait);
+		}
+	});
+
 	test.each(["staged", "expired", "cancelled", "poll-error"])(
 		"keeps registration recovery details when GPU rental payment polling ends with %s",
 		async (outcome) => {
@@ -1485,15 +1520,46 @@ describe("phala deploy (create)", () => {
 		},
 	);
 
-	test("names the rental flags when the instance type catalog is unavailable", async () => {
+	test("deploys without rental terms when the instance type catalog is unavailable", async () => {
 		instanceTypesResponse = () =>
 			Response.json({ detail: "unavailable" }, { status: 400 });
 
 		const { exitCode, failure } = await deployGpuFromFlags([]);
 
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(prepareRequest().body).not.toHaveProperty("gpu_rental");
+		expect(stderr).toContain(
+			"deploying without a GPU rental order. Pass --gpu-rental to place one.",
+		);
+	});
+
+	test("prints the placed order and exits without following it by default", async () => {
+		respondCommit = () => Response.json(PLACED_ORDER);
+
+		const { exitCode, failure } = await deployGpuFromFlags([]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({ success: true, ...PLACED_ORDER });
+		expect(stderr).toContain(
+			`GPU rental order ${PLACED_ORDER.order_id} submitted. An operator will provision its GPUs`,
+		);
+		expect(stderr).toContain(CHECK_ORDER);
+		expect(requests.some(({ path }) => path === ORDER_PATH)).toBe(false);
+	});
+
+	test("follows a placed order with --wait from the command line", async () => {
+		respondCommit = () => Response.json(PLACED_ORDER);
+		respondGet = () => rentalOrder("cancelled");
+
+		const { exitCode, failure } = await deployGpuFromFlags(["--wait"]);
+
 		expect(exitCode).toBe(1);
-		expect(String(failure)).toContain("Pass --gpu-rental or --no-gpu-rental");
-		expect(requests.some(({ method }) => method === "POST")).toBe(false);
+		expect(String(failure)).toContain(
+			`GPU rental order ${PLACED_ORDER.order_id} ended with status cancelled`,
+		);
+		expect(requests.some(({ path }) => path === ORDER_PATH)).toBe(true);
 	});
 
 	test("points a rental permission failure at --no-gpu-rental", async () => {
@@ -1540,7 +1606,7 @@ describe("phala deploy (create)", () => {
 		};
 		respondCommit = () => Response.json(PLACED_ORDER);
 
-		const { exitCode } = await deployGpuFromFlags(["--no-wait"]);
+		const { exitCode } = await deployGpuFromFlags([]);
 
 		expect(exitCode).toBe(0);
 		expect(stderr).toContain(
@@ -1611,7 +1677,7 @@ describe("phala deploy (create)", () => {
 
 			try {
 				const { exitCode, failure } = await deploy(
-					{ compose: composePath, wait: false },
+					{ compose: composePath },
 					[],
 					0.2,
 				);
@@ -1630,16 +1696,13 @@ describe("phala deploy (create)", () => {
 		},
 	);
 
-	test("with --no-wait prints the GPU rental order and how to check it", async () => {
+	test("prints the GPU rental order and how to check it", async () => {
 		const order = {
 			...PLACED_ORDER,
 			requested_start_time: "2026-12-12T08:12:00Z",
 		};
 		respondCommit = () => Response.json(order);
-		const { exitCode, failure } = await deploy({
-			compose: composePath,
-			wait: false,
-		});
+		const { exitCode, failure } = await deploy({ compose: composePath });
 		expect(failure).toBeUndefined();
 		expect(exitCode).toBe(0);
 		expect(JSON.parse(stdout)).toEqual({ success: true, ...order });
@@ -1669,6 +1732,8 @@ describe("phala deploy (create)", () => {
 				};
 				const orderStates: Array<[string, Array<Record<string, unknown>>]> = [
 					["pending", [released]],
+					// Provisioning starts before the new allocation exists.
+					["provisioning", [released]],
 					[
 						"provisioning",
 						[
@@ -1701,13 +1766,14 @@ describe("phala deploy (create)", () => {
 				const { exitCode, failure } = await deploy({
 					compose: composePath,
 					json,
+					wait: true,
 				});
 
 				expect(failure).toBeUndefined();
 				expect(exitCode).toBe(0);
-				expect(orderReads).toBe(2);
+				expect(orderReads).toBe(3);
 				expect(stderr).toContain(
-					`GPU rental order ${PLACED_ORDER.order_id} is placed.`,
+					`GPU rental order ${PLACED_ORDER.order_id} submitted.`,
 				);
 				expect(stderr).toContain(CHECK_ORDER);
 				expect(stderr).toContain(`order ${PLACED_ORDER.order_id}: pending`);
@@ -1738,7 +1804,10 @@ describe("phala deploy (create)", () => {
 			respondCommit = () => Response.json(PLACED_ORDER);
 			respondGet = () => rentalOrder("cancelled");
 
-			const { exitCode, failure } = await deploy({ compose: composePath });
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				wait: true,
+			});
 
 			expect(exitCode).toBe(1);
 			expect(String(failure)).toContain(
@@ -1752,7 +1821,10 @@ describe("phala deploy (create)", () => {
 			respondCommit = () => Response.json(PLACED_ORDER);
 			respondGet = () => rentalOrder("pending");
 
-			const { exitCode, failure } = await deploy({ compose: composePath });
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				wait: true,
+			});
 
 			expect(exitCode).toBe(1);
 			const envelope = buildJsonCliError(normalizeCliError(failure));
@@ -1770,7 +1842,10 @@ describe("phala deploy (create)", () => {
 			respondGet = () =>
 				Response.json({ detail: "Missing gpu_rental:read" }, { status: 403 });
 
-			const { exitCode, failure } = await deploy({ compose: composePath });
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				wait: true,
+			});
 
 			expect(failure).toBeUndefined();
 			expect(exitCode).toBe(0);
@@ -1807,7 +1882,10 @@ describe("phala deploy (create)", () => {
 				return Response.json({ detail: "unexpected" }, { status: 404 });
 			};
 
-			const { exitCode, failure } = await deploy({ compose: composePath });
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				wait: true,
+			});
 
 			expect(failure).toBeUndefined();
 			expect(exitCode).toBe(0);
@@ -1855,10 +1933,7 @@ describe("phala deploy (create)", () => {
 				});
 			};
 
-			const { exitCode, failure } = await deployGpuFromFlags([
-				"--gpu-rental",
-				"--no-wait",
-			]);
+			const { exitCode, failure } = await deployGpuFromFlags(["--gpu-rental"]);
 			expect(exitCode).toBe(outcome.exitCode);
 			expect(requests.map((r) => [r.method, r.path])).toEqual([
 				["POST", "/api/v1/cvms"],

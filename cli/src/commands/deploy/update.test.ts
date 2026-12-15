@@ -1355,13 +1355,8 @@ describe("phala deploy --help", () => {
 		const { code, stdout } = await runCli(["deploy", "--help"]);
 
 		expect(code).toBe(0);
-		const wait = stdout
-			.split("\n")
-			.find((line) => line.trimStart().startsWith("--wait, --no-wait "));
+		const wait = stdout.split("\n").find((line) => line.includes("--wait "));
 		expect(wait).toContain("New CVM: wait until it is running");
-		expect(wait).toContain(
-			"A GPU rental order is followed until its CVM is running unless --no-wait is passed",
-		);
 		expect(wait).toContain(
 			"stays stopped if it was not running before the update",
 		);
