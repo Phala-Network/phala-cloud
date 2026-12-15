@@ -234,7 +234,7 @@ Before the order is placed, the CLI prints the hourly rate, the upfront charge (
 }
 ```
 
-`stage_status_url` uses the same token as `payment_url` and needs no credentials; it returns `status` (`staged` until paid, then `pending`) and, once paid, the `order_id`. After payment the order also shows in `phala api /gpu-rental/orders`. A deployment that registered an app on-chain also carries `transaction_hash` and `app_contract_address`.
+`stage_status_url` uses the same token as `payment_url` and needs no credentials. It returns `status` and `order_id`: `staged` while the link is unpaid; once paid, the order status (`pending`, then `provisioning` and `active` as an operator provisions it) with its `order_id`; `expired` or `cancelled` if the link was never paid, with no `order_id`. The field is left out if Phala Cloud returned an unexpected status path. After payment the order also shows in `phala api /gpu-rental/orders`. A deployment that registered an app on-chain also carries `transaction_hash` and `app_contract_address`.
 
 Once the order is placed, the CLI prints the order ID and how to check it, and exits. An operator then provisions the GPUs and creates the CVM, which can take a while. `--wait` does not apply to a rental order: the CLI says so and exits the same way. Check the order with:
 
