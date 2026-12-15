@@ -19,16 +19,21 @@ export function gpuRentalOrderCheckCommand(orderId: string): string {
 /**
  * Whether a new CVM may become a GPU rental order. An explicit
  * `--gpu-rental` / `--no-gpu-rental` wins; otherwise a GPU instance type from
- * the catalog opts in. Instance types the catalog does not list, or an
- * unreadable catalog, deploy as before, without rental terms.
+ * the catalog opts in. Instance types the catalog does not list, an
+ * unreadable catalog, or --generate-launch-token (a rental launch takes only
+ * a supplied launch token) deploy as before, without rental terms.
  */
 export async function resolveGpuRental(
 	client: CliApiClient,
-	options: { gpuRental?: boolean; instanceType?: string },
+	options: {
+		gpuRental?: boolean;
+		instanceType?: string;
+		generateLaunchToken?: boolean;
+	},
 	onProgress: (message: string) => void,
 ): Promise<boolean> {
 	if (options.gpuRental !== undefined) return options.gpuRental;
-	if (!options.instanceType) return false;
+	if (!options.instanceType || options.generateLaunchToken) return false;
 	const catalog = await safeListAllInstanceTypeFamilies(client);
 	if (!catalog.success) {
 		onProgress(

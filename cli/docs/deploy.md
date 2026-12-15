@@ -242,7 +242,7 @@ Once the order is placed, the CLI prints the order ID and how to check it, and e
 $ phala api /gpu-rental/orders/<order-id>
 ```
 
-Pass `--no-gpu-rental` to deploy without a rental order; without reserved or free GPUs that deployment fails. Placing an order needs a verified account and, for an API key with scopes, the `gpu_rental:write` scope.
+`--generate-launch-token` also deploys without a rental order, because a rental launch accepts only a launch token you supply (`--launch-token`); passing `--gpu-rental` with it is refused by Phala Cloud. Pass `--no-gpu-rental` to deploy without a rental order; without reserved or free GPUs that deployment fails. Placing an order needs a verified account and, for an API key with scopes, the `gpu_rental:write` scope.
 
 ### Deploy with environment variables
 

@@ -1671,6 +1671,30 @@ describe("phala deploy (create)", () => {
 		expect(JSON.stringify(envelope)).not.toContain("--no-gpu-rental");
 	});
 
+	test("does not default to a GPU rental with --generate-launch-token", async () => {
+		const { exitCode, failure } = await deployGpuFromFlags([
+			"--generate-launch-token",
+		]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const { body } = prepareRequest();
+		expect(body).toMatchObject({
+			instance_type: "h200.small",
+			generate_launch_token: true,
+		});
+		expect(body).not.toHaveProperty("gpu_rental");
+	});
+
+	test("keeps an explicit --gpu-rental with --generate-launch-token", async () => {
+		await deployGpuFromFlags(["--gpu-rental", "--generate-launch-token"]);
+
+		expect(prepareRequest().body).toMatchObject({
+			gpu_rental: {},
+			generate_launch_token: true,
+		});
+	});
+
 	const RENTAL_QUOTE = {
 		is_rental_order: true,
 		sku_price_id: "price_1",
