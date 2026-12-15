@@ -1575,17 +1575,9 @@ async function waitForGpuRentalPayment(
 	throw new Error(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
 }
 
-type PaidGpuRentalOrder = GpuRentalStageStatus & {
-	order_id: string;
-	payment_url: string;
-	expires_at: string;
-	upfront_charge: string;
-	provisioning_fee: string;
-	prepaid_usage: string;
-	currency: string;
-};
-
-type PlacedGpuRentalOrder = CreatedGpuRentalOrder | PaidGpuRentalOrder;
+type PlacedGpuRentalOrder =
+	| CreatedGpuRentalOrder
+	| (GpuRentalStageStatus & { order_id: string });
 
 function printGpuRentalOrder(
 	stdout: NodeJS.WriteStream,
@@ -1626,6 +1618,61 @@ function printGpuRentalOrder(
 			`Launch token: ${order.launch_token}\nThis is the only time the launch token is shown. Store it.\n`,
 		);
 	}
+}
+
+/** Exit code of `phala deploy --json` when a GPU rental order awaits payment. */
+const GPU_RENTAL_PAYMENT_REQUIRED_EXIT_CODE = 3;
+
+/**
+ * JSON output for a GPU rental order that needs payment first. The stage
+ * status URL carries the same token as the payment link and needs no
+ * credentials; the order list shows the order once it is paid.
+ */
+function printGpuRentalPaymentRequired(
+	stdout: NodeJS.WriteStream,
+	client: CliApiClient,
+	options: Options,
+	name: string,
+	payment: GpuRentalPaymentRequired,
+	registration: DeployAppAuth | undefined,
+): void {
+	const { baseURL } = client.config;
+	stdout.write(
+		`${JSON.stringify(
+			{
+				success: false,
+				error_code: payment.error_code,
+				message:
+					"Pay with payment_url to place the GPU rental order. Nothing is ordered until it is paid.",
+				deployment_name: name,
+				status: "staged",
+				stage_id: payment.stage_id,
+				payment_url: payment.payment_url,
+				expires_at: payment.expires_at,
+				amount: payment.amount,
+				currency: payment.currency,
+				breakdown: payment.breakdown,
+				...(baseURL
+					? {
+							stage_status_url: new URL(
+								payment.poll_url,
+								new URL(baseURL).origin,
+							).href,
+						}
+					: {}),
+				check_orders_command: "phala api /gpu-rental/orders",
+				...(registration
+					? {
+							transaction_hash: registration.transactionHash,
+							app_contract_address: registration.appAuthAddress,
+						}
+					: {}),
+				...composeFileUpdatedField(options),
+			},
+			null,
+			2,
+		)}\n`,
+	);
 }
 
 /**
@@ -1730,7 +1777,7 @@ const deployNewCvm = async (
 		onProgress(describeGpuRentalQuote(app.gpu_rental_quote));
 		if (!(await confirmGpuRentalOrder(context, validatedOptions))) {
 			stderr.write("GPU rental order cancelled; nothing was charged.\n");
-			return { vmUuid: undefined, cancelled: true };
+			return { vmUuid: undefined, exitCode: 1 };
 		}
 	}
 	let commit_result;
@@ -1881,18 +1928,24 @@ const deployNewCvm = async (
 			throw commit_result.error;
 		}
 		const { payment } = commit_result.error;
-		let order: PaidGpuRentalOrder;
-		try {
-			order = {
-				...(await waitForGpuRentalPayment(client, payment, onProgress)),
-				// The payment link the user was given, and what it charged.
-				payment_url: payment.payment_url,
-				expires_at: payment.expires_at,
-				upfront_charge: payment.amount,
-				provisioning_fee: payment.breakdown.provisioning_fee,
-				prepaid_usage: payment.breakdown.prepaid_usage,
-				currency: payment.currency,
+		if (validatedOptions.json !== false) {
+			// A script cannot wait for a person to pay: hand over the link and stop.
+			printGpuRentalPaymentRequired(
+				stdout,
+				client,
+				validatedOptions,
+				name,
+				payment,
+				registration,
+			);
+			return {
+				vmUuid: undefined,
+				exitCode: GPU_RENTAL_PAYMENT_REQUIRED_EXIT_CODE,
 			};
+		}
+		let order: Awaited<ReturnType<typeof waitForGpuRentalPayment>>;
+		try {
+			order = await waitForGpuRentalPayment(client, payment, onProgress);
 		} catch (error) {
 			throw registration
 				? createGpuRentalPaymentRecoveryError(error, registration)
@@ -2971,7 +3024,7 @@ export async function runDeploy(
 				sshKeyChannel,
 				context,
 			);
-			if ("cancelled" in created) return 1;
+			if ("exitCode" in created) return created.exitCode;
 			commitDevOsState(created.vmUuid, createDevOsState);
 		}
 		return 0;

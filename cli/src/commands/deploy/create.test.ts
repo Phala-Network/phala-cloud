@@ -456,6 +456,7 @@ async function deploy(
 function deployGpuFromFlags(
 	flags: readonly string[],
 	instanceTypeId = "h200.small",
+	json = true,
 ) {
 	const argv = [
 		"--compose",
@@ -466,7 +467,7 @@ function deployGpuFromFlags(
 	];
 	const parsed = parseCommandArguments(argv, deployCommandMeta.options);
 	const { options } = buildCommandSchemaInput(deployCommandMeta, parsed);
-	return deploy(deployCommandSchema.parse({ ...options, json: true }), argv);
+	return deploy(deployCommandSchema.parse({ ...options, json }), argv);
 }
 
 function prepareRequest(): Recorded {
@@ -609,6 +610,24 @@ describe("phala deploy on-chain create finality", () => {
 		);
 	});
 
+	test("with --json hands over the payment link with the registration and stops", async () => {
+		configureProvision();
+		respondCommit = () => requireGpuRentalPayment(Date.now() + 60_000);
+
+		const { exitCode, failure } = await deploy(input());
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(3);
+		expect(requests.some((r) => r.path === pollUrl)).toBe(false);
+		expect(JSON.parse(stdout)).toMatchObject({
+			success: false,
+			error_code: "ERR-04-402",
+			payment_url: paymentUrl,
+			transaction_hash: TX_HASH,
+			app_contract_address: APP_ID,
+		});
+	});
+
 	test.each(["staged", "expired", "cancelled", "poll-error"])(
 		"keeps registration recovery details when GPU rental payment polling ends with %s",
 		async (outcome) => {
@@ -621,7 +640,7 @@ describe("phala deploy on-chain create finality", () => {
 							{ status: 403 },
 						)
 					: Response.json({ status: outcome, order_id: null });
-			const { exitCode, failure } = await deploy(input());
+			const { exitCode, failure } = await deploy({ ...input(), json: false });
 
 			expect(exitCode).toBe(1);
 			const envelope = normalizeCliError(failure);
@@ -1780,7 +1799,10 @@ describe("phala deploy (create)", () => {
 				{ status: 403, headers: { "X-Request-ID": "stage-request-id" } },
 			);
 
-		const { exitCode, failure } = await deploy({ compose: composePath });
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			json: false,
+		});
 		expect(exitCode).toBe(1);
 		const envelope = normalizeCliError(failure);
 		const json = buildJsonCliError(envelope, { debug: true });
@@ -1825,7 +1847,7 @@ describe("phala deploy (create)", () => {
 
 			try {
 				const { exitCode, failure } = await deploy(
-					{ compose: composePath },
+					{ compose: composePath, json: false },
 					[],
 					0.2,
 				);
@@ -1833,16 +1855,40 @@ describe("phala deploy (create)", () => {
 				expect(exitCode).toBe(0);
 				expect(polls).toBe(2);
 				expect(timeout.mock.calls).toEqual([[200], [200]]);
-				expect(JSON.parse(stdout)).toMatchObject({
-					status: "pending",
-					order_id: "gord_0123456789",
-					payment_url: paymentUrl,
-				});
+				expect(stdout).toContain("Order ID: gord_0123456789");
+				expect(stdout).toContain("Status: pending");
 			} finally {
 				timeout.mockRestore();
 			}
 		},
 	);
+
+	test("with --json hands over the payment link and stops without polling", async () => {
+		const expiresAt = Date.now() + 60_000;
+		respondCommit = () => requireGpuRentalPayment(expiresAt);
+
+		const { exitCode, failure } = await deployGpuFromFlags(["--gpu-rental"]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(3);
+		expect(requests.some((r) => r.path === pollUrl)).toBe(false);
+		expect(JSON.parse(stdout)).toEqual({
+			success: false,
+			error_code: "ERR-04-402",
+			message:
+				"Pay with payment_url to place the GPU rental order. Nothing is ordered until it is paid.",
+			deployment_name: "my-app",
+			status: "staged",
+			stage_id: "gord_0123456789",
+			payment_url: paymentUrl,
+			expires_at: new Date(expiresAt).toISOString(),
+			amount: "7.98",
+			currency: "USD",
+			breakdown: { provisioning_fee: "3.99", prepaid_usage: "3.99" },
+			stage_status_url: `http://127.0.0.1:${server.port}${pollUrl}`,
+			check_orders_command: "phala api /gpu-rental/orders",
+		});
+	});
 
 	test("prints the GPU rental order and how to check it", async () => {
 		const order = {
@@ -1891,7 +1937,11 @@ describe("phala deploy (create)", () => {
 				});
 			};
 
-			const { exitCode, failure } = await deployGpuFromFlags(["--gpu-rental"]);
+			const { exitCode, failure } = await deployGpuFromFlags(
+				["--gpu-rental"],
+				"h200.small",
+				false,
+			);
 			expect(exitCode).toBe(outcome.exitCode);
 			expect(requests.map((r) => [r.method, r.path])).toEqual([
 				["POST", "/api/v1/cvms"],
@@ -1906,18 +1956,8 @@ describe("phala deploy (create)", () => {
 			expect(requests[1]?.body).not.toHaveProperty("gpu_rental");
 			if (outcome.exitCode === 0) {
 				expect(failure).toBeUndefined();
-				expect(JSON.parse(stdout)).toEqual({
-					success: true,
-					deployment_name: "my-app",
-					order_id: outcome.order_id,
-					status: outcome.status,
-					payment_url: challenge.payment_url,
-					expires_at: challenge.expires_at,
-					upfront_charge: "7.98",
-					provisioning_fee: "3.99",
-					prepaid_usage: "3.99",
-					currency: "USD",
-				});
+				expect(stdout).toContain(`Order ID: ${outcome.order_id}`);
+				expect(stdout).toContain(`Status: ${outcome.status}`);
 				expect(stderr).toContain(
 					`GPU rental order ${outcome.order_id} submitted. An operator will provision it. Check it later with: phala api /gpu-rental/orders/${outcome.order_id}`,
 				);

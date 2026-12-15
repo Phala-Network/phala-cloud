@@ -213,7 +213,28 @@ A new CVM on a GPU instance type is placed as a GPU rental order with default te
 Before the order is placed, the CLI prints the hourly rate, the upfront charge (provisioning fee and prepaid usage) and your available balance; when the balance falls short, it says how much goes to a payment link. In an interactive terminal it then asks `Place this GPU rental order? [y/N]`; any answer but yes stops the deployment before anything is charged. `--yes` skips the question. With `--json`, or when the CLI does not run in a terminal (for example in a script), it does not ask.
 
 - If your balance covers the upfront charge, the order is placed at once.
-- If it does not, the CLI prints a payment link. Open it in a browser and pay; the CLI waits until the payment is confirmed or the link expires. The printed order, including `--json` output, then carries `payment_url`, `expires_at` and the charge (`upfront_charge`, `provisioning_fee`, `prepaid_usage`, `currency`).
+- If it does not, the CLI prints a payment link. Open it in a browser and pay; the CLI waits until the payment is confirmed or the link expires.
+- With `--json`, the CLI does not wait. It prints the payment details and exits with code 3 (see [Exit codes](#exit-codes)). Nothing is ordered until the link is paid.
+
+```json
+{
+	"success": false,
+	"error_code": "ERR-04-402",
+	"message": "Pay with payment_url to place the GPU rental order. Nothing is ordered until it is paid.",
+	"deployment_name": "my-app",
+	"status": "staged",
+	"stage_id": "gord_...",
+	"payment_url": "https://cloud.phala.com/pay/gpu-order/<token>",
+	"expires_at": "2026-12-16T12:00:00Z",
+	"amount": "7.98",
+	"currency": "USD",
+	"breakdown": { "provisioning_fee": "3.99", "prepaid_usage": "3.99" },
+	"stage_status_url": "https://cloud-api.phala.com/api/v1/gpu-rental/stages/<token>/status",
+	"check_orders_command": "phala api /gpu-rental/orders"
+}
+```
+
+`stage_status_url` uses the same token as `payment_url` and needs no credentials; it returns `status` (`staged` until paid, then `pending`) and, once paid, the `order_id`. After payment the order also shows in `phala api /gpu-rental/orders`. A deployment that registered an app on-chain also carries `transaction_hash` and `app_contract_address`.
 
 Once the order is placed, the CLI prints the order ID and how to check it, and exits. An operator then provisions the GPUs and creates the CVM, which can take a while. `--wait` does not apply to a rental order: the CLI says so and exits the same way. Check the order with:
 
@@ -411,6 +432,12 @@ $ phala deploy --no-pre-launch-script
 ```bash
 $ phala deploy --no-listed --no-public-logs --no-public-sysinfo
 ```
+
+## Exit codes
+
+- `0`: the CVM was deployed or updated, or a GPU rental order was submitted.
+- `1`: the deployment failed, or a GPU rental order was declined at the confirmation.
+- `3`: with `--json`, a GPU rental order needs payment first. stdout carries `payment_url`; see [Deploy a GPU instance type](#deploy-a-gpu-instance-type).
 
 ## Error Codes
 
