@@ -1518,10 +1518,64 @@ describe("phala deploy (create)", () => {
 		).toEqual(["/api/v1/instance-types"]);
 	});
 
-	test("points a rental permission failure at --no-gpu-rental", async () => {
-		prepareError = Response.json(
+	test.each([
+		[
+			"an unverified account",
 			{
 				detail: "Account verification is required to create GPU rental orders",
+			},
+		],
+		[
+			"a workspace role without the rental permission",
+			{
+				detail: {
+					error_code: "ERR-06-008",
+					message: "Your workspace role does not grant this permission",
+					details: [
+						{ field: "permission", value: "GpuRentalPermission.CREATE" },
+					],
+				},
+			},
+		],
+		[
+			"an API key without the rental scope",
+			{
+				detail: {
+					error_code: "ERR-06-016",
+					message: "This API key does not have the scope this request needs",
+					details: [
+						{ field: "permission", value: "GpuRentalPermission.CREATE" },
+						{ field: "required_scopes", value: ["gpu_rental:write"] },
+					],
+				},
+			},
+		],
+	] as const)(
+		"points a rental denial for %s at --no-gpu-rental",
+		async (_scenario, body) => {
+			prepareError = Response.json(body, { status: 403 });
+
+			const { exitCode, failure } = await deployGpuFromFlags([]);
+
+			expect(exitCode).toBe(1);
+			const envelope = buildJsonCliError(normalizeCliError(failure));
+			expect(JSON.stringify(envelope)).toContain(
+				"Pass --no-gpu-rental to deploy without a rental order.",
+			);
+		},
+	);
+
+	test("does not add the rental hint to a 403 about something else", async () => {
+		prepareError = Response.json(
+			{
+				detail: {
+					error_code: "ERR-06-016",
+					message: "This API key does not have the scope this request needs",
+					details: [
+						{ field: "permission", value: "CvmPermission.CREATE" },
+						{ field: "required_scopes", value: ["cvms:write"] },
+					],
+				},
 			},
 			{ status: 403 },
 		);
@@ -1529,12 +1583,9 @@ describe("phala deploy (create)", () => {
 		const { exitCode, failure } = await deployGpuFromFlags([]);
 
 		expect(exitCode).toBe(1);
-		expect(String(failure)).toContain(
-			"Account verification is required to create GPU rental orders",
-		);
-		expect(String(failure)).toContain(
-			"Pass --no-gpu-rental to deploy without a rental order.",
-		);
+		expect(
+			JSON.stringify(buildJsonCliError(normalizeCliError(failure))),
+		).not.toContain("--no-gpu-rental");
 	});
 
 	test("does not add the rental hint when --gpu-rental was passed", async () => {

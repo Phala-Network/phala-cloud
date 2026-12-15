@@ -1,5 +1,6 @@
 import type { CommandContext } from "@/src/core/types";
 import type { CliApiClient } from "@/src/lib/client";
+import { normalizeCliError } from "@/src/utils/logger";
 import {
 	askPortPolicyQuestion,
 	canConfirmInteractively,
@@ -66,13 +67,48 @@ export async function confirmGpuRentalOrder(
 	return await askPortPolicyQuestion(context, "Place this GPU rental order?");
 }
 
+const GPU_RENTAL_PERMISSION = "GpuRentalPermission.CREATE";
+const GPU_RENTAL_SCOPE = "gpu_rental:write";
+const GPU_RENTAL_VERIFICATION =
+	"Account verification is required to create GPU rental orders";
+
+/**
+ * Whether prepare refused the rental itself: the workspace role or API key
+ * lacks the rental permission or scope, or the account is not verified.
+ */
+function isGpuRentalPermissionDenial(error: PhalaCloudError): boolean {
+	if (error.status !== 403) return false;
+	if (error.message.includes(GPU_RENTAL_VERIFICATION)) return true;
+	const { structuredDetails } = error as {
+		structuredDetails?: Array<{ field?: string; value?: unknown }>;
+	};
+	return (structuredDetails ?? []).some(
+		({ field, value }) =>
+			(field === "permission" && value === GPU_RENTAL_PERMISSION) ||
+			(field === "required_scopes" &&
+				Array.isArray(value) &&
+				value.includes(GPU_RENTAL_SCOPE)),
+	);
+}
+
 /** Point a rental permission failure at the flag that avoids the order. */
 export function addGpuRentalPermissionHint(error: unknown): unknown {
-	if (!(error instanceof PhalaCloudError) || error.status !== 403) return error;
-	Object.defineProperty(error, "message", {
-		value: `${error.message}\nGPU instance types deploy as GPU rental orders by default. Pass --no-gpu-rental to deploy without a rental order.`,
-		configurable: true,
-		writable: true,
-	});
-	return error;
+	if (
+		!(error instanceof PhalaCloudError) ||
+		!isGpuRentalPermissionDenial(error)
+	) {
+		return error;
+	}
+	// The renderer prefers the API body over Error.message; carry the hint in
+	// a new error that keeps the status, code and request ID.
+	const { message, errorCode, requestId } = normalizeCliError(error);
+	return new PhalaCloudError(
+		`${message}\nGPU instance types deploy as GPU rental orders by default. Pass --no-gpu-rental to deploy without a rental order.`,
+		{
+			status: error.status,
+			statusText: error.statusText,
+			requestId,
+			code: errorCode,
+		},
+	);
 }
