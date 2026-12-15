@@ -1836,8 +1836,8 @@ describe("phala deploy (create)", () => {
 				expect(JSON.parse(stdout)).toMatchObject({
 					status: "pending",
 					order_id: "gord_0123456789",
+					payment_url: paymentUrl,
 				});
-				expect(stdout).not.toContain(stageToken);
 			} finally {
 				timeout.mockRestore();
 			}
@@ -1911,6 +1911,12 @@ describe("phala deploy (create)", () => {
 					deployment_name: "my-app",
 					order_id: outcome.order_id,
 					status: outcome.status,
+					payment_url: challenge.payment_url,
+					expires_at: challenge.expires_at,
+					upfront_charge: "7.98",
+					provisioning_fee: "3.99",
+					prepaid_usage: "3.99",
+					currency: "USD",
 				});
 				expect(stderr).toContain(
 					`GPU rental order ${outcome.order_id} submitted. An operator will provision it. Check it later with: phala api /gpu-rental/orders/${outcome.order_id}`,

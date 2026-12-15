@@ -213,7 +213,7 @@ A new CVM on a GPU instance type is placed as a GPU rental order with default te
 Before the order is placed, the CLI prints the hourly rate, the upfront charge (provisioning fee and prepaid usage) and your available balance; when the balance falls short, it says how much goes to a payment link. In an interactive terminal it then asks `Place this GPU rental order? [y/N]`; any answer but yes stops the deployment before anything is charged. `--yes` skips the question. With `--json`, or when the CLI does not run in a terminal (for example in a script), it does not ask.
 
 - If your balance covers the upfront charge, the order is placed at once.
-- If it does not, the CLI prints a payment link. Open it in a browser and pay; the CLI waits until the payment is confirmed or the link expires.
+- If it does not, the CLI prints a payment link. Open it in a browser and pay; the CLI waits until the payment is confirmed or the link expires. The printed order, including `--json` output, then carries `payment_url`, `expires_at` and the charge (`upfront_charge`, `provisioning_fee`, `prepaid_usage`, `currency`).
 
 Once the order is placed, the CLI prints the order ID and how to check it, and exits. An operator then provisions the GPUs and creates the CVM, which can take a while. `--wait` does not apply to a rental order: the CLI says so and exits the same way. Check the order with:
 

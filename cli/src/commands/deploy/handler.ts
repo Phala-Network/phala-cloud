@@ -1575,9 +1575,17 @@ async function waitForGpuRentalPayment(
 	throw new Error(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
 }
 
-type PlacedGpuRentalOrder =
-	| CreatedGpuRentalOrder
-	| (GpuRentalStageStatus & { order_id: string });
+type PaidGpuRentalOrder = GpuRentalStageStatus & {
+	order_id: string;
+	payment_url: string;
+	expires_at: string;
+	upfront_charge: string;
+	provisioning_fee: string;
+	prepaid_usage: string;
+	currency: string;
+};
+
+type PlacedGpuRentalOrder = CreatedGpuRentalOrder | PaidGpuRentalOrder;
 
 function printGpuRentalOrder(
 	stdout: NodeJS.WriteStream,
@@ -1872,13 +1880,19 @@ const deployNewCvm = async (
 		if (!(commit_result.error instanceof GpuRentalPaymentRequiredError)) {
 			throw commit_result.error;
 		}
-		let order: Awaited<ReturnType<typeof waitForGpuRentalPayment>>;
+		const { payment } = commit_result.error;
+		let order: PaidGpuRentalOrder;
 		try {
-			order = await waitForGpuRentalPayment(
-				client,
-				commit_result.error.payment,
-				onProgress,
-			);
+			order = {
+				...(await waitForGpuRentalPayment(client, payment, onProgress)),
+				// The payment link the user was given, and what it charged.
+				payment_url: payment.payment_url,
+				expires_at: payment.expires_at,
+				upfront_charge: payment.amount,
+				provisioning_fee: payment.breakdown.provisioning_fee,
+				prepaid_usage: payment.breakdown.prepaid_usage,
+				currency: payment.currency,
+			};
 		} catch (error) {
 			throw registration
 				? createGpuRentalPaymentRecoveryError(error, registration)
