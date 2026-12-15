@@ -1713,6 +1713,31 @@ describe("phala deploy (create)", () => {
 		},
 	);
 
+	test("says before confirming that a shortfall goes to a payment link", async () => {
+		provisionOverride = {
+			gpu_rental_quote: {
+				...RENTAL_QUOTE,
+				available_balance: "2.00",
+				shortfall: "5.98",
+			},
+		};
+		respondCommit = () => Response.json(PLACED_ORDER);
+		terminalAnswer = "n";
+
+		await deploy({
+			compose: composePath,
+			instanceType: "h200.small",
+			json: false,
+		});
+
+		const notice =
+			"Your available balance is $2.00; the remaining $5.98 is paid through a payment link.";
+		expect(stderr).toContain(notice);
+		expect(stderr.indexOf(notice)).toBeLessThan(
+			stderr.indexOf("Place this GPU rental order?"),
+		);
+	});
+
 	test("shows the rental charge before placing the order", async () => {
 		provisionOverride = {
 			gpu_rental_quote: {
@@ -1733,7 +1758,7 @@ describe("phala deploy (create)", () => {
 
 		expect(exitCode).toBe(0);
 		expect(stderr).toContain(
-			"This deployment places a GPU rental order (on demand, $3.99/hour). Upfront charge: $7.98 (provisioning fee $3.99, prepaid usage $3.99).",
+			"This deployment places a GPU rental order (on demand, $3.99/hour). Upfront charge: $7.98 (provisioning fee $3.99, prepaid usage $3.99). It is paid from your balance (available: $100).",
 		);
 	});
 

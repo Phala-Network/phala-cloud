@@ -48,7 +48,11 @@ export function describeGpuRentalQuote(quote: GpuRentalQuote): string {
 		quote.plan === "commitment" && quote.commitment_days
 			? `a ${quote.commitment_days}-day commitment`
 			: "on demand";
-	return `This deployment places a GPU rental order (${term}, $${quote.hourly_rate}/hour). Upfront charge: $${quote.upfront_charge} (provisioning fee $${quote.provisioning_fee}, prepaid usage $${quote.prepaid_usage}).`;
+	const funding =
+		Number(quote.shortfall) > 0
+			? `Your available balance is $${quote.available_balance}; the remaining $${quote.shortfall} is paid through a payment link.`
+			: `It is paid from your balance (available: $${quote.available_balance}).`;
+	return `This deployment places a GPU rental order (${term}, $${quote.hourly_rate}/hour). Upfront charge: $${quote.upfront_charge} (provisioning fee $${quote.provisioning_fee}, prepaid usage $${quote.prepaid_usage}). ${funding}`;
 }
 
 /**
