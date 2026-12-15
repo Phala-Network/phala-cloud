@@ -1721,7 +1721,8 @@ const deployNewCvm = async (
 	if (app.gpu_rental_quote) {
 		onProgress(describeGpuRentalQuote(app.gpu_rental_quote));
 		if (!(await confirmGpuRentalOrder(context, validatedOptions))) {
-			throw new Error("GPU rental order not placed. Nothing was charged.");
+			stderr.write("GPU rental order cancelled; nothing was charged.\n");
+			return { vmUuid: undefined, cancelled: true };
 		}
 	}
 	let commit_result;
@@ -2956,6 +2957,7 @@ export async function runDeploy(
 				sshKeyChannel,
 				context,
 			);
+			if ("cancelled" in created) return 1;
 			commitDevOsState(created.vmUuid, createDevOsState);
 		}
 		return 0;

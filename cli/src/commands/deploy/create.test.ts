@@ -580,6 +580,35 @@ describe("phala deploy on-chain create finality", () => {
 		return message;
 	};
 
+	test("declining the GPU rental order registers nothing on-chain and commits nothing", async () => {
+		configureProvision();
+		provisionOverride = {
+			...provisionOverride,
+			gpu_rental_quote: {
+				is_rental_order: true,
+				sku_price_id: "price_1",
+				plan: "on_demand",
+				hourly_rate: "3.99",
+				provisioning_fee: "3.99",
+				prepaid_usage: "3.99",
+				upfront_charge: "7.98",
+				available_balance: "100",
+				shortfall: "0",
+			},
+		};
+		terminalAnswer = "n";
+
+		const { exitCode, failure } = await deploy({ ...input(), json: false });
+
+		expect(exitCode).toBe(1);
+		expect(failure).toBeUndefined();
+		expect(rpcCalls).toEqual([]);
+		expect(requests.filter((r) => r.body?.token)).toEqual([]);
+		expect(stderr).toContain(
+			"GPU rental order cancelled; nothing was charged.",
+		);
+	});
+
 	test.each(["staged", "expired", "cancelled", "poll-error"])(
 		"keeps registration recovery details when GPU rental payment polling ends with %s",
 		async (outcome) => {
@@ -1648,9 +1677,12 @@ describe("phala deploy (create)", () => {
 			expect(stderr).toContain("Place this GPU rental order? [y/N]");
 			expect(commits()).toHaveLength(expectedCommits);
 			if (expectedCommits === 0) {
-				expect(String(failure)).toContain(
-					"GPU rental order not placed. Nothing was charged.",
+				// A decline is not a failed deployment.
+				expect(failure).toBeUndefined();
+				expect(stderr).toContain(
+					"GPU rental order cancelled; nothing was charged.",
 				);
+				expect(stdout).toBe("");
 			} else {
 				expect(stdout).toContain(`Order ID: ${PLACED_ORDER.order_id}`);
 			}
