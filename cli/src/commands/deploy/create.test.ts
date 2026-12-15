@@ -1654,12 +1654,21 @@ describe("phala deploy (create)", () => {
 	});
 
 	test("does not add the rental hint when --gpu-rental was passed", async () => {
-		prepareError = Response.json({ detail: "Forbidden" }, { status: 403 });
+		prepareError = Response.json(
+			{
+				detail: "Account verification is required to create GPU rental orders",
+			},
+			{ status: 403 },
+		);
 
 		const { exitCode, failure } = await deployGpuFromFlags(["--gpu-rental"]);
 
 		expect(exitCode).toBe(1);
-		expect(String(failure)).not.toContain("--no-gpu-rental");
+		const envelope = buildJsonCliError(normalizeCliError(failure));
+		expect(envelope.error).toBe(
+			"Account verification is required to create GPU rental orders",
+		);
+		expect(JSON.stringify(envelope)).not.toContain("--no-gpu-rental");
 	});
 
 	const RENTAL_QUOTE = {
