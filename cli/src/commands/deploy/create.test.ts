@@ -1923,6 +1923,31 @@ describe("phala deploy (create)", () => {
 		});
 	});
 
+	test.each([
+		"https://elsewhere.example/api/v1/gpu-rental/stages/token/status",
+		"/api/v1/gpu-rental/stages/token/status?next=//elsewhere.example",
+		"/api/v1/gpu-rental/stages/../../admin/status",
+	])(
+		"with --json leaves out a stage status URL it cannot check (%s)",
+		async (unexpectedPollUrl) => {
+			respondCommit = async () => {
+				const response = requireGpuRentalPayment(Date.now() + 60_000);
+				const body = (await response.json()) as Record<string, unknown>;
+				return Response.json(
+					{ ...body, poll_url: unexpectedPollUrl },
+					{ status: 402 },
+				);
+			};
+
+			const { exitCode } = await deployGpuFromFlags(["--gpu-rental"]);
+
+			expect(exitCode).toBe(3);
+			const output = JSON.parse(stdout);
+			expect(output.payment_url).toBe(paymentUrl);
+			expect(output).not.toHaveProperty("stage_status_url");
+		},
+	);
+
 	test("prints the GPU rental order and how to check it", async () => {
 		const order = {
 			...PLACED_ORDER,

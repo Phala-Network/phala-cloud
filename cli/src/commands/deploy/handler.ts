@@ -1623,6 +1623,10 @@ function printGpuRentalOrder(
 /** Exit code of `phala deploy --json` when a GPU rental order awaits payment. */
 const GPU_RENTAL_PAYMENT_REQUIRED_EXIT_CODE = 3;
 
+/** The only stage status path the CLI hands out, as the SDK poller accepts it. */
+const GPU_RENTAL_STAGE_STATUS_PATH =
+	/^\/api\/v1\/gpu-rental\/stages\/[A-Za-z0-9_-]+\/status$/;
+
 /**
  * JSON output for a GPU rental order that needs payment first. The stage
  * status URL carries the same token as the payment link and needs no
@@ -1652,7 +1656,7 @@ function printGpuRentalPaymentRequired(
 				amount: payment.amount,
 				currency: payment.currency,
 				breakdown: payment.breakdown,
-				...(baseURL
+				...(baseURL && GPU_RENTAL_STAGE_STATUS_PATH.test(payment.poll_url)
 					? {
 							stage_status_url: new URL(
 								payment.poll_url,
