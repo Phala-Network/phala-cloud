@@ -75,6 +75,15 @@ export const deployCommandMeta: CommandMeta = {
 			group: "basic",
 		},
 		{
+			name: "yes",
+			shorthand: "y",
+			description:
+				"Place a GPU rental order without asking for confirmation. Only an interactive terminal asks.",
+			type: "boolean",
+			target: "yes",
+			group: "basic",
+		},
+		{
 			name: "vcpu",
 			description: "Use --instance-type instead",
 			type: "string",
@@ -596,6 +605,7 @@ export const deployCommandSchema = z
 		privateKey: z.string().optional(),
 		rpcUrl: z.string().optional(),
 		wait: z.boolean().default(false),
+		yes: z.boolean().optional(),
 		forceStop: z.boolean().default(false),
 		sshPubkey: z.string().optional(),
 		devOs: z.boolean().optional(),

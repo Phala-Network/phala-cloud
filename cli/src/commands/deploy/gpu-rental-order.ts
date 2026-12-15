@@ -1,4 +1,9 @@
+import type { CommandContext } from "@/src/core/types";
 import type { CliApiClient } from "@/src/lib/client";
+import {
+	askPortPolicyQuestion,
+	canConfirmInteractively,
+} from "@/src/lib/port-policy-confirmation";
 import {
 	type GpuRentalQuote,
 	PhalaCloudError,
@@ -42,6 +47,23 @@ export function describeGpuRentalQuote(quote: GpuRentalQuote): string {
 			? `a ${quote.commitment_days}-day commitment`
 			: "on demand";
 	return `This deployment places a GPU rental order (${term}, $${quote.hourly_rate}/hour). Upfront charge: $${quote.upfront_charge} (provisioning fee $${quote.provisioning_fee}, prepaid usage $${quote.prepaid_usage}).`;
+}
+
+/**
+ * Ask before a launch becomes a GPU rental order. Only an interactive
+ * terminal asks; `--yes`, JSON output and scripts place the order as before.
+ */
+export async function confirmGpuRentalOrder(
+	context: CommandContext,
+	options: { yes?: boolean; json?: boolean },
+): Promise<boolean> {
+	if (
+		options.yes ||
+		!canConfirmInteractively(context, options.json !== false)
+	) {
+		return true;
+	}
+	return await askPortPolicyQuestion(context, "Place this GPU rental order?");
 }
 
 /** Point a rental permission failure at the flag that avoids the order. */

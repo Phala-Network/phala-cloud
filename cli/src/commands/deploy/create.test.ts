@@ -17,6 +17,7 @@ import {
 	test,
 } from "bun:test";
 import os from "node:os";
+import { PassThrough, Writable } from "node:stream";
 import path from "node:path";
 import fs from "fs-extra";
 import {
@@ -270,6 +271,8 @@ let prepareError: Response | undefined;
 let commitOverride: Record<string, unknown> | undefined;
 let respondCommit: (() => Response | Promise<Response>) | undefined;
 let rpcCalls: string[] = [];
+// Set to run deploy in an interactive terminal that answers prompts with it.
+let terminalAnswer: string | undefined;
 
 beforeAll(async () => {
 	server = Bun.serve({
@@ -387,6 +390,7 @@ afterEach(() => {
 	commitOverride = undefined;
 	respondCommit = undefined;
 	rpcCalls = [];
+	terminalAnswer = undefined;
 });
 
 async function deploy(
@@ -408,6 +412,7 @@ async function deploy(
 		projectConfig,
 		globalOptions: { timeout: timeoutSeconds },
 		cvmId: cvmId ? { id: cvmId } : undefined,
+		stdin: { isTTY: false },
 		stdout: {
 			write: (chunk: string) => {
 				stdout += chunk;
@@ -424,6 +429,20 @@ async function deploy(
 			failure = error;
 		},
 	} as unknown as CommandContext;
+	if (terminalAnswer !== undefined) {
+		const stdin = Object.assign(new PassThrough(), { isTTY: true });
+		stdin.end(`${terminalAnswer}\n`);
+		const terminal = new Writable({
+			write(chunk, _encoding, done) {
+				stderr += String(chunk);
+				done();
+			},
+		});
+		Object.assign(context, {
+			stdin,
+			stderr: Object.assign(terminal, { isTTY: true }),
+		});
+	}
 	const exitCode = await runDeploy(
 		// --no-dev-os keeps a local ~/.ssh key out of the request.
 		{ name: "my-app", json: true, devOs: false, ...input } as Parameters<
@@ -1526,6 +1545,73 @@ describe("phala deploy (create)", () => {
 		expect(exitCode).toBe(1);
 		expect(String(failure)).not.toContain("--no-gpu-rental");
 	});
+
+	const RENTAL_QUOTE = {
+		is_rental_order: true,
+		sku_price_id: "price_1",
+		plan: "on_demand",
+		hourly_rate: "3.99",
+		provisioning_fee: "3.99",
+		prepaid_usage: "3.99",
+		upfront_charge: "7.98",
+		available_balance: "100",
+		shortfall: "0",
+	};
+	const commits = () => requests.filter((r) => r.body?.token);
+
+	test.each([
+		["y", 0, 1],
+		["n", 1, 0],
+		["", 1, 0],
+	] as const)(
+		"asks before placing a GPU rental order in a terminal (answer %p)",
+		async (answer, expectedExit, expectedCommits) => {
+			provisionOverride = { gpu_rental_quote: RENTAL_QUOTE };
+			respondCommit = () => Response.json(PLACED_ORDER);
+			terminalAnswer = answer;
+
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				instanceType: "h200.small",
+				json: false,
+			});
+
+			expect(exitCode).toBe(expectedExit);
+			expect(stderr).toContain("Place this GPU rental order? [y/N]");
+			expect(commits()).toHaveLength(expectedCommits);
+			if (expectedCommits === 0) {
+				expect(String(failure)).toContain(
+					"GPU rental order not placed. Nothing was charged.",
+				);
+			} else {
+				expect(stdout).toContain(`Order ID: ${PLACED_ORDER.order_id}`);
+			}
+		},
+	);
+
+	test.each([
+		["--yes in a terminal", { yes: true, json: false }, "n"],
+		["JSON output in a terminal", { json: true }, "n"],
+		["a script", { json: false }, undefined],
+	] as const)(
+		"places a GPU rental order without asking with %s",
+		async (_scenario, options, answer) => {
+			provisionOverride = { gpu_rental_quote: RENTAL_QUOTE };
+			respondCommit = () => Response.json(PLACED_ORDER);
+			terminalAnswer = answer;
+
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				instanceType: "h200.small",
+				...options,
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(stderr).not.toContain("Place this GPU rental order?");
+			expect(commits()).toHaveLength(1);
+		},
+	);
 
 	test("shows the rental charge before placing the order", async () => {
 		provisionOverride = {

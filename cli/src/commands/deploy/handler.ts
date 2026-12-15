@@ -135,6 +135,7 @@ import {
 } from "./create-finality";
 import {
 	addGpuRentalPermissionHint,
+	confirmGpuRentalOrder,
 	describeGpuRentalQuote,
 	gpuRentalOrderCheckCommand,
 	resolveGpuRental,
@@ -150,6 +151,7 @@ interface Options {
 	compose?: string;
 	instanceType?: string;
 	gpuRental?: boolean;
+	yes?: boolean;
 	vcpu?: string;
 	memory?: string;
 	diskSize?: string;
@@ -1718,6 +1720,9 @@ const deployNewCvm = async (
 	const app = provision_result.data;
 	if (app.gpu_rental_quote) {
 		onProgress(describeGpuRentalQuote(app.gpu_rental_quote));
+		if (!(await confirmGpuRentalOrder(context, validatedOptions))) {
+			throw new Error("GPU rental order not placed. Nothing was charged.");
+		}
 	}
 	let commit_result;
 	let registration: DeployAppAuth | undefined;
