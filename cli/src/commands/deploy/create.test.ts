@@ -58,7 +58,6 @@ afterAll(() => {
 	mock.module("@/src/lib/client", () => previousClient);
 });
 const { runDeploy } = await import("./handler");
-const { GPU_RENTAL_ORDER_WAIT } = await import("./gpu-rental-order");
 const { recallDevOsMode } = await import("./dev-os-selection");
 
 type Recorded = {
@@ -561,41 +560,6 @@ describe("phala deploy on-chain create finality", () => {
 		expect(message).toContain(`--custom-app-id ${APP_ID}`);
 		return message;
 	};
-
-	test("keeps registration recovery details when following the order times out", async () => {
-		const previousWait = { ...GPU_RENTAL_ORDER_WAIT };
-		Object.assign(GPU_RENTAL_ORDER_WAIT, { pollIntervalMs: 10, timeoutMs: 50 });
-		try {
-			configureProvision();
-			respondCommit = () =>
-				Response.json({
-					order_id: "gord_0123456789",
-					status: "pending",
-					deployment_name: "my-app",
-					upfront_charge: "7.98",
-					provisioning_fee: "3.99",
-				});
-			respondGet = () =>
-				Response.json({
-					id: "gord_0123456789",
-					status: "pending",
-					deployment_name: "my-app",
-					cvm_allocations: [],
-				});
-			const { exitCode, failure } = await deploy({ ...input(), wait: true });
-
-			expect(exitCode).toBe(1);
-			const human = renderHumanCliError(normalizeCliError(failure), {
-				debug: true,
-			});
-			expect(human).toContain("Stopped waiting for GPU rental order");
-			expect(human).toContain(`App contract: ${APP_ID}`);
-			expect(human).toContain(`Registration transaction hash: ${TX_HASH}`);
-			expect(stderr).toContain(`Registration transaction hash: ${TX_HASH}`);
-		} finally {
-			Object.assign(GPU_RENTAL_ORDER_WAIT, previousWait);
-		}
-	});
 
 	test.each(["staged", "expired", "cancelled", "poll-error"])(
 		"keeps registration recovery details when GPU rental payment polling ends with %s",
@@ -1448,38 +1412,7 @@ const PLACED_ORDER = {
 	upfront_charge: "7.98",
 	provisioning_fee: "3.99",
 };
-const ORDER_PATH = `/api/v1/gpu-rental/orders/${PLACED_ORDER.order_id}`;
-const RENTAL_APP_ID = "ab".repeat(20);
-const RENTAL_VM_UUID = "fedcba9876543210fedcba9876543210";
-const RENTAL_CVM_PATH = `/api/v1/cvms/app_${RENTAL_APP_ID}`;
 const CHECK_ORDER = `phala api /gpu-rental/orders/${PLACED_ORDER.order_id}`;
-
-function rentalOrder(
-	status: string,
-	allocations: Array<Record<string, unknown>> = [],
-) {
-	return Response.json({
-		id: PLACED_ORDER.order_id,
-		status,
-		deployment_name: "my-app",
-		app_id: RENTAL_APP_ID,
-		cvm_allocations: allocations,
-	});
-}
-
-function rentalCvmInfo(status: string) {
-	return Response.json({
-		id: "cvm_rental",
-		vm_uuid: RENTAL_VM_UUID,
-		name: "my-app",
-		app_id: RENTAL_APP_ID,
-		status,
-		in_progress: status !== "running",
-		progress: null,
-		resource: { memory_in_mb: 4096 },
-		gateway: {},
-	});
-}
 
 describe("phala deploy (create)", () => {
 	test("deploys a GPU instance type as a GPU rental order by default", async () => {
@@ -1534,7 +1467,7 @@ describe("phala deploy (create)", () => {
 		);
 	});
 
-	test("prints the placed order and exits without following it by default", async () => {
+	test("prints the placed order with how to check it and exits", async () => {
 		respondCommit = () => Response.json(PLACED_ORDER);
 
 		const { exitCode, failure } = await deployGpuFromFlags([]);
@@ -1543,23 +1476,27 @@ describe("phala deploy (create)", () => {
 		expect(exitCode).toBe(0);
 		expect(JSON.parse(stdout)).toEqual({ success: true, ...PLACED_ORDER });
 		expect(stderr).toContain(
-			`GPU rental order ${PLACED_ORDER.order_id} submitted. An operator will provision its GPUs`,
+			`GPU rental order ${PLACED_ORDER.order_id} submitted. An operator will provision it.`,
 		);
 		expect(stderr).toContain(CHECK_ORDER);
-		expect(requests.some(({ path }) => path === ORDER_PATH)).toBe(false);
+		expect(
+			requests.filter((r) => r.method === "GET").map((r) => r.path),
+		).toEqual(["/api/v1/instance-types"]);
 	});
 
-	test("follows a placed order with --wait from the command line", async () => {
+	test("says --wait is not supported for a GPU rental order and exits 0", async () => {
 		respondCommit = () => Response.json(PLACED_ORDER);
-		respondGet = () => rentalOrder("cancelled");
 
 		const { exitCode, failure } = await deployGpuFromFlags(["--wait"]);
 
-		expect(exitCode).toBe(1);
-		expect(String(failure)).toContain(
-			`GPU rental order ${PLACED_ORDER.order_id} ended with status cancelled`,
-		);
-		expect(requests.some(({ path }) => path === ORDER_PATH)).toBe(true);
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({ success: true, ...PLACED_ORDER });
+		expect(stderr).toContain("--wait is not supported for GPU rental orders");
+		expect(stderr).toContain(CHECK_ORDER);
+		expect(
+			requests.filter((r) => r.method === "GET").map((r) => r.path),
+		).toEqual(["/api/v1/instance-types"]);
 	});
 
 	test("points a rental permission failure at --no-gpu-rental", async () => {
@@ -1710,196 +1647,6 @@ describe("phala deploy (create)", () => {
 		expect(requests.filter((r) => r.method === "GET")).toEqual([]);
 	});
 
-	describe("following a GPU rental order", () => {
-		const previousWait = { ...GPU_RENTAL_ORDER_WAIT };
-		beforeEach(() => {
-			GPU_RENTAL_ORDER_WAIT.pollIntervalMs = 10;
-		});
-		afterEach(() => {
-			Object.assign(GPU_RENTAL_ORDER_WAIT, previousWait);
-		});
-
-		test.each([true, false])(
-			"waits until the operator-created CVM runs (json: %p)",
-			async (json) => {
-				respondCommit = () => Response.json(PLACED_ORDER);
-				// A rolled-back attempt leaves its released allocation listed.
-				const released = {
-					cvm_id: 7,
-					cvm_app_id: "cd".repeat(20),
-					cvm_status: "deleted",
-					allocated_at: "2026-12-16T00:00:00+00:00",
-				};
-				const orderStates: Array<[string, Array<Record<string, unknown>>]> = [
-					["pending", [released]],
-					// Provisioning starts before the new allocation exists.
-					["provisioning", [released]],
-					[
-						"provisioning",
-						[
-							released,
-							{
-								cvm_id: "cvm_rental",
-								cvm_app_id: RENTAL_APP_ID,
-								cvm_status: "starting",
-								allocated_at: "2026-12-16T01:00:00+00:00",
-							},
-						],
-					],
-				];
-				let orderReads = 0;
-				let cvmReads = 0;
-				respondGet = (path) => {
-					if (path === ORDER_PATH) {
-						const [status, allocations] = orderStates[orderReads++] ?? [
-							"active",
-							[],
-						];
-						return rentalOrder(status, allocations);
-					}
-					if (path === RENTAL_CVM_PATH) {
-						return rentalCvmInfo(cvmReads++ === 0 ? "starting" : "running");
-					}
-					return Response.json({ detail: "unexpected" }, { status: 404 });
-				};
-
-				const { exitCode, failure } = await deploy({
-					compose: composePath,
-					json,
-					wait: true,
-				});
-
-				expect(failure).toBeUndefined();
-				expect(exitCode).toBe(0);
-				expect(orderReads).toBe(3);
-				expect(stderr).toContain(
-					`GPU rental order ${PLACED_ORDER.order_id} submitted.`,
-				);
-				expect(stderr).toContain(CHECK_ORDER);
-				expect(stderr).toContain(`order ${PLACED_ORDER.order_id}: pending`);
-				expect(stderr).toContain(
-					`order ${PLACED_ORDER.order_id}: provisioning`,
-				);
-				const dashboardUrl = `https://cloud.phala.com/dashboard/cvms/${RENTAL_VM_UUID}`;
-				if (json) {
-					expect(JSON.parse(stdout)).toEqual({
-						success: true,
-						...PLACED_ORDER,
-						status: "provisioning",
-						vm_uuid: RENTAL_VM_UUID,
-						app_id: RENTAL_APP_ID,
-						dashboard_url: dashboardUrl,
-					});
-				} else {
-					expect(stdout).toContain(`Order ID: ${PLACED_ORDER.order_id}`);
-					expect(stdout).toContain(`CVM ID:    ${RENTAL_VM_UUID}`);
-					expect(stdout).toContain(`App ID:    ${RENTAL_APP_ID}`);
-					expect(stdout).toContain(`Dashboard URL:  ${dashboardUrl}`);
-				}
-			},
-			15_000,
-		);
-
-		test("fails with the order ID when the order ends before its CVM starts", async () => {
-			respondCommit = () => Response.json(PLACED_ORDER);
-			respondGet = () => rentalOrder("cancelled");
-
-			const { exitCode, failure } = await deploy({
-				compose: composePath,
-				wait: true,
-			});
-
-			expect(exitCode).toBe(1);
-			expect(String(failure)).toContain(
-				`GPU rental order ${PLACED_ORDER.order_id} ended with status cancelled before its CVM started.`,
-			);
-			expect(stdout).toBe("");
-		});
-
-		test("stops waiting with the order ID and how to check it later", async () => {
-			GPU_RENTAL_ORDER_WAIT.timeoutMs = 50;
-			respondCommit = () => Response.json(PLACED_ORDER);
-			respondGet = () => rentalOrder("pending");
-
-			const { exitCode, failure } = await deploy({
-				compose: composePath,
-				wait: true,
-			});
-
-			expect(exitCode).toBe(1);
-			const envelope = buildJsonCliError(normalizeCliError(failure));
-			expect(envelope.error).toContain(
-				`Stopped waiting for GPU rental order ${PLACED_ORDER.order_id}`,
-			);
-			expect(envelope.error).toContain(CHECK_ORDER);
-			// The order and the check command are on stderr before the wait starts,
-			// so an interrupted wait leaves them too.
-			expect(stderr).toContain(CHECK_ORDER);
-		});
-
-		test("keeps the placed order when this key cannot read it", async () => {
-			respondCommit = () => Response.json(PLACED_ORDER);
-			respondGet = () =>
-				Response.json({ detail: "Missing gpu_rental:read" }, { status: 403 });
-
-			const { exitCode, failure } = await deploy({
-				compose: composePath,
-				wait: true,
-			});
-
-			expect(failure).toBeUndefined();
-			expect(exitCode).toBe(0);
-			expect(JSON.parse(stdout)).toEqual({ success: true, ...PLACED_ORDER });
-			expect(stderr).toContain(
-				`Cannot follow GPU rental order ${PLACED_ORDER.order_id}`,
-			);
-		});
-
-		test("follows the order created by a completed payment", async () => {
-			respondCommit = () => requireGpuRentalPayment(Date.now() + 60_000);
-			let cvmReads = 0;
-			respondGet = (path) => {
-				if (path === pollUrl) {
-					return Response.json({
-						status: "pending",
-						order_id: PLACED_ORDER.order_id,
-					});
-				}
-				if (path === ORDER_PATH) {
-					return rentalOrder("active", [
-						{
-							cvm_id: "cvm_rental",
-							cvm_app_id: RENTAL_APP_ID,
-							cvm_status: "running",
-							allocated_at: "2026-12-16T01:00:00+00:00",
-						},
-					]);
-				}
-				if (path === RENTAL_CVM_PATH) {
-					cvmReads += 1;
-					return rentalCvmInfo("running");
-				}
-				return Response.json({ detail: "unexpected" }, { status: 404 });
-			};
-
-			const { exitCode, failure } = await deploy({
-				compose: composePath,
-				wait: true,
-			});
-
-			expect(failure).toBeUndefined();
-			expect(exitCode).toBe(0);
-			expect(stderr).toContain(paymentUrl);
-			expect(cvmReads).toBeGreaterThanOrEqual(1);
-			expect(JSON.parse(stdout)).toMatchObject({
-				order_id: PLACED_ORDER.order_id,
-				status: "active",
-				vm_uuid: RENTAL_VM_UUID,
-			});
-			expect(stdout).not.toContain(stageToken);
-		}, 15_000);
-	});
-
 	test.each([
 		{ status: "pending", order_id: "gord_0123456789", exitCode: 0 },
 		{ status: "expired", order_id: null, exitCode: 1 },
@@ -1954,6 +1701,9 @@ describe("phala deploy (create)", () => {
 					order_id: outcome.order_id,
 					status: outcome.status,
 				});
+				expect(stderr).toContain(
+					`GPU rental order ${outcome.order_id} submitted. An operator will provision it. Check it later with: phala api /gpu-rental/orders/${outcome.order_id}`,
+				);
 			} else {
 				expect(String(failure)).toContain(outcome.status);
 				expect(stdout).toBe("");

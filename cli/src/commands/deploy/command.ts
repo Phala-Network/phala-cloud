@@ -351,7 +351,7 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "wait",
 			description:
-				"Wait for the deployment to finish, including on-chain finality when required. New CVM: wait until it is running. Update (--cvm-id): wait until the CVM is running again, or stays stopped if it was not running before the update. With --commit, requires an API key that can read the CVM. GPU rental order: wait until an operator has created its CVM and it is running",
+				"Wait for the deployment to finish, including on-chain finality when required. New CVM: wait until it is running. Update (--cvm-id): wait until the CVM is running again, or stays stopped if it was not running before the update. With --commit, requires an API key that can read the CVM. Not supported for GPU rental orders",
 			type: "boolean",
 			target: "wait",
 			group: "basic",
@@ -470,7 +470,7 @@ export const deployCommandMeta: CommandMeta = {
 			value: "phala deploy --instance-type tdx.medium",
 		},
 		{
-			name: "Deploy a GPU CVM as a GPU rental order and wait until it runs",
+			name: "Deploy a GPU CVM as a GPU rental order",
 			value: "phala deploy --instance-type h200.small",
 		},
 		{

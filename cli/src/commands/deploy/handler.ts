@@ -138,7 +138,6 @@ import {
 	describeGpuRentalQuote,
 	gpuRentalOrderCheckCommand,
 	resolveGpuRental,
-	waitForGpuRentalOrderCvm,
 } from "./gpu-rental-order";
 
 type PrivacyConfig = Pick<
@@ -1578,19 +1577,12 @@ type PlacedGpuRentalOrder =
 	| CreatedGpuRentalOrder
 	| (GpuRentalStageStatus & { order_id: string });
 
-type GpuRentalOrderCvmOutput = {
-	vm_uuid?: string;
-	app_id?: string;
-	dashboard_url: string;
-};
-
 function printGpuRentalOrder(
 	stdout: NodeJS.WriteStream,
 	options: Options,
 	name: string,
 	order: PlacedGpuRentalOrder,
 	registration?: DeployAppAuth,
-	cvm?: GpuRentalOrderCvmOutput,
 ): void {
 	if (options.json !== false) {
 		stdout.write(
@@ -1599,7 +1591,6 @@ function printGpuRentalOrder(
 					success: true,
 					deployment_name: name,
 					...order,
-					...cvm,
 					...(registration
 						? {
 								transaction_hash: registration.transactionHash,
@@ -1625,109 +1616,30 @@ function printGpuRentalOrder(
 			`Launch token: ${order.launch_token}\nThis is the only time the launch token is shown. Store it.\n`,
 		);
 	}
-	if (cvm) {
-		stdout.write(
-			`\nCVM started.\n\nCVM ID:    ${cvm.vm_uuid ?? cvm.app_id}\nApp ID:    ${cvm.app_id}\nDashboard URL:  ${cvm.dashboard_url}\n`,
-		);
-	}
 }
 
 /**
- * Report a placed GPU rental order. With `--wait`, follow it until an
- * operator has created its CVM and the CVM is running.
+ * Report a placed GPU rental order and return. An operator provisions it, so
+ * the CLI does not wait for its CVM.
  */
-async function followGpuRentalOrder(
-	client: CliApiClient,
+function reportGpuRentalOrder(
 	context: CommandContext,
 	options: Options,
 	name: string,
 	order: PlacedGpuRentalOrder,
 	registration: DeployAppAuth | undefined,
-): Promise<{ vmUuid: string | undefined }> {
-	const { stdout } = context;
+): { vmUuid: undefined } {
 	const onProgress = deployProgress(context.stderr);
-	const orderId = order.order_id;
-	const checkLater = gpuRentalOrderCheckCommand(orderId);
-	onProgress(
-		`GPU rental order ${orderId} submitted. An operator will provision its GPUs and create the CVM, which can take a while. Check it later with: ${checkLater}`,
-	);
-	if (!options.wait) {
-		printGpuRentalOrder(stdout, options, name, order, registration);
-		return { vmUuid: undefined };
+	if (options.wait) {
+		onProgress(
+			"--wait is not supported for GPU rental orders: the CVM is created when an operator provisions the order.",
+		);
 	}
 	onProgress(
-		"Waiting for the CVM to start; stopping the wait does not cancel the order.",
+		`GPU rental order ${order.order_id} submitted. An operator will provision it. Check it later with: ${gpuRentalOrderCheckCommand(order.order_id)}`,
 	);
-	if (registration) {
-		onProgress(
-			`App contract: ${registration.appAuthAddress}\nRegistration transaction hash: ${registration.transactionHash}`,
-		);
-	}
-	try {
-		return await waitForGpuRentalOrderRun(
-			client,
-			context,
-			options,
-			name,
-			order,
-			registration,
-		);
-	} catch (error) {
-		throw registration
-			? createGpuRentalPaymentRecoveryError(error, registration)
-			: error;
-	}
-}
-
-async function waitForGpuRentalOrderRun(
-	client: CliApiClient,
-	context: CommandContext,
-	options: Options,
-	name: string,
-	order: PlacedGpuRentalOrder,
-	registration: DeployAppAuth | undefined,
-): Promise<{ vmUuid: string | undefined }> {
-	const { stdout } = context;
-	const onProgress = deployProgress(context.stderr);
-	const orderId = order.order_id;
-	const waited = await waitForGpuRentalOrderCvm(client, orderId, onProgress);
-	if (waited.kind === "unreadable") {
-		onProgress(
-			`Cannot follow GPU rental order ${orderId} with this API key (${waited.error.message}). The order stays placed; see it under GPU TEE > Rental Orders in the Phala Cloud dashboard.`,
-		);
-		printGpuRentalOrder(stdout, options, name, order, registration);
-		return { vmUuid: undefined };
-	}
-	const { order: current, cvmRef } = waited.result;
-	try {
-		await waitForCvmCreated(client, cvmRef, context, 300_000);
-	} catch (error: unknown) {
-		throw new Error(
-			`GPU rental order ${orderId} created the CVM ${cvmRef}, but it did not start: ${error instanceof Error ? error.message : String(error)}`,
-		);
-	}
-	const info = await safeGetCvmInfo(client, { id: cvmRef });
-	const cvm = info.success
-		? (info.data as { vm_uuid?: unknown; app_id?: unknown })
-		: undefined;
-	const vmUuid = typeof cvm?.vm_uuid === "string" ? cvm.vm_uuid : undefined;
-	const appId =
-		typeof cvm?.app_id === "string"
-			? cvm.app_id
-			: (current.app_id ?? undefined);
-	printGpuRentalOrder(
-		stdout,
-		options,
-		name,
-		{ ...order, status: current.status } as PlacedGpuRentalOrder,
-		registration,
-		{
-			...(vmUuid ? { vm_uuid: vmUuid } : {}),
-			...(appId ? { app_id: appId } : {}),
-			dashboard_url: `${CLOUD_URL}/dashboard/cvms/${vmUuid ?? cvmRef}`,
-		},
-	);
-	return { vmUuid };
+	printGpuRentalOrder(context.stdout, options, name, order, registration);
+	return { vmUuid: undefined };
 }
 
 const deployNewCvm = async (
@@ -1966,8 +1878,7 @@ const deployNewCvm = async (
 				? createGpuRentalPaymentRecoveryError(error, registration)
 				: error;
 		}
-		return await followGpuRentalOrder(
-			client,
+		return reportGpuRentalOrder(
 			context,
 			validatedOptions,
 			name,
@@ -1977,8 +1888,7 @@ const deployNewCvm = async (
 	}
 	if (isCreatedGpuRentalOrder(commit_result.data)) {
 		const order = commit_result.data;
-		return await followGpuRentalOrder(
-			client,
+		return reportGpuRentalOrder(
 			context,
 			validatedOptions,
 			order.deployment_name,
