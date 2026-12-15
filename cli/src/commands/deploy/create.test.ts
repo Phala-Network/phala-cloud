@@ -1547,6 +1547,7 @@ describe("phala deploy (create)", () => {
 						{ field: "permission", value: "GpuRentalPermission.CREATE" },
 						{ field: "required_scopes", value: ["gpu_rental:write"] },
 					],
+					suggestions: ["Give the API key these scopes: gpu_rental:write"],
 				},
 			},
 		],
@@ -1559,9 +1560,25 @@ describe("phala deploy (create)", () => {
 
 			expect(exitCode).toBe(1);
 			const envelope = buildJsonCliError(normalizeCliError(failure));
-			expect(JSON.stringify(envelope)).toContain(
-				"Pass --no-gpu-rental to deploy without a rental order.",
+			expect(envelope.suggestions).toContain(
+				"GPU instance types deploy as GPU rental orders by default. Pass --no-gpu-rental to deploy without a rental order.",
 			);
+			// The API's own message, code, details and suggestions survive.
+			const detail = body.detail;
+			if (typeof detail === "string") {
+				expect(envelope.error).toBe(detail);
+			} else {
+				expect(envelope).toMatchObject({
+					error: detail.message,
+					error_code: detail.error_code,
+					details: detail.details,
+				});
+				for (const suggestion of "suggestions" in detail
+					? detail.suggestions
+					: []) {
+					expect(envelope.suggestions).toContain(suggestion);
+				}
+			}
 		},
 	);
 

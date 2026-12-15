@@ -8,6 +8,7 @@ import {
 import {
 	type GpuRentalQuote,
 	PhalaCloudError,
+	ResourceError,
 	safeListAllInstanceTypeFamilies,
 } from "@phala/cloud";
 
@@ -91,7 +92,14 @@ function isGpuRentalPermissionDenial(error: PhalaCloudError): boolean {
 	);
 }
 
-/** Point a rental permission failure at the flag that avoids the order. */
+const NO_GPU_RENTAL_HINT =
+	"GPU instance types deploy as GPU rental orders by default. Pass --no-gpu-rental to deploy without a rental order.";
+
+/**
+ * Point a rental permission failure at the flag that avoids the order. The
+ * error keeps its class, message, code, details and suggestions; the hint is
+ * one more suggestion.
+ */
 export function addGpuRentalPermissionHint(error: unknown): unknown {
 	if (
 		!(error instanceof PhalaCloudError) ||
@@ -99,16 +107,20 @@ export function addGpuRentalPermissionHint(error: unknown): unknown {
 	) {
 		return error;
 	}
-	// The renderer prefers the API body over Error.message; carry the hint in
-	// a new error that keeps the status, code and request ID.
-	const { message, errorCode, requestId } = normalizeCliError(error);
-	return new PhalaCloudError(
-		`${message}\nGPU instance types deploy as GPU rental orders by default. Pass --no-gpu-rental to deploy without a rental order.`,
-		{
-			status: error.status,
-			statusText: error.statusText,
-			requestId,
-			code: errorCode,
-		},
-	);
+	if (error instanceof ResourceError) {
+		Object.defineProperty(error, "suggestions", {
+			value: [...(error.suggestions ?? []), NO_GPU_RENTAL_HINT],
+			configurable: true,
+			writable: true,
+		});
+		return error;
+	}
+	// An unstructured denial has only its text: keep it as the message.
+	const { message } = normalizeCliError(error);
+	Object.defineProperty(error, "detail", {
+		value: { message, suggestions: [NO_GPU_RENTAL_HINT] },
+		configurable: true,
+		writable: true,
+	});
+	return error;
 }
