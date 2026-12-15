@@ -70,17 +70,6 @@ export {
 } from "./cvms/commit_cvm_provision";
 
 export {
-  getGpuRentalOrder,
-  safeGetGpuRentalOrder,
-  GpuRentalOrderSchema,
-  type GpuRentalOrder,
-  GpuRentalOrderCvmAllocationSchema,
-  type GpuRentalOrderCvmAllocation,
-  GetGpuRentalOrderRequestSchema,
-  type GetGpuRentalOrderRequest,
-} from "./cvms/get_gpu_rental_order";
-
-export {
   deployAppAuth,
   safeDeployAppAuth,
   type DeployAppAuthParameters,

@@ -65,12 +65,6 @@ import {
   type GpuRentalStageStatus,
 } from "./actions/cvms/commit_cvm_provision";
 import {
-  getGpuRentalOrder,
-  safeGetGpuRentalOrder,
-  type GetGpuRentalOrderRequest,
-  type GpuRentalOrder,
-} from "./actions/cvms/get_gpu_rental_order";
-import {
   getCvmComposeFile,
   safeGetCvmComposeFile,
   type GetCvmComposeFileRequest,
@@ -615,8 +609,6 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     readonly commitCvmProvision: typeof commitCvmProvision;
     readonly safeCommitCvmProvision: typeof safeCommitCvmProvision;
     readonly getGpuRentalStageStatus: typeof getGpuRentalStageStatus;
-    readonly getGpuRentalOrder: typeof getGpuRentalOrder;
-    readonly safeGetGpuRentalOrder: typeof safeGetGpuRentalOrder;
     readonly getCvmComposeFile: typeof getCvmComposeFile;
     readonly safeGetCvmComposeFile: typeof safeGetCvmComposeFile;
     readonly provisionCvmComposeFileUpdate: typeof provisionCvmComposeFileUpdate;
@@ -735,8 +727,6 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     commitCvmProvision,
     safeCommitCvmProvision,
     getGpuRentalStageStatus,
-    getGpuRentalOrder,
-    safeGetGpuRentalOrder,
     getCvmComposeFile,
     safeGetCvmComposeFile,
     provisionCvmComposeFileUpdate,
@@ -1183,26 +1173,6 @@ export interface Client<V extends ApiVersion = DefaultApiVersion>
     pollUrl: string,
     options?: { signal?: AbortSignal },
   ): Promise<GpuRentalStageStatus>;
-
-  getGpuRentalOrder(request: GetGpuRentalOrderRequest): Promise<GpuRentalOrder>;
-  getGpuRentalOrder<T extends z.ZodTypeAny>(
-    request: GetGpuRentalOrderRequest,
-    parameters: { schema: T },
-  ): Promise<z.infer<T>>;
-  getGpuRentalOrder(
-    request: GetGpuRentalOrderRequest,
-    parameters: { schema: false },
-  ): Promise<unknown>;
-
-  safeGetGpuRentalOrder(request: GetGpuRentalOrderRequest): Promise<SafeResult<GpuRentalOrder>>;
-  safeGetGpuRentalOrder<T extends z.ZodTypeAny>(
-    request: GetGpuRentalOrderRequest,
-    parameters: { schema: T },
-  ): Promise<SafeResult<z.infer<T>>>;
-  safeGetGpuRentalOrder(
-    request: GetGpuRentalOrderRequest,
-    parameters: { schema: false },
-  ): Promise<SafeResult<unknown>>;
 
   provisionCvmComposeFileUpdate(
     request: ProvisionCvmComposeFileUpdateRequest,
