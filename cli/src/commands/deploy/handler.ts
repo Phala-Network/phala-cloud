@@ -133,6 +133,14 @@ import {
 	getNewContractEnvPubkey,
 	isDefinitiveCreateRejection,
 } from "./create-finality";
+import {
+	GPU_RENTAL_ORDER_WAIT,
+	addGpuRentalPermissionHint,
+	describeGpuRentalQuote,
+	gpuRentalOrderCheckCommand,
+	resolveGpuRental,
+	waitForGpuRentalOrderCvm,
+} from "./gpu-rental-order";
 
 type PrivacyConfig = Pick<
 	RuntimeProjectConfig,
@@ -1567,12 +1575,23 @@ async function waitForGpuRentalPayment(
 	throw new Error(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
 }
 
+type PlacedGpuRentalOrder =
+	| CreatedGpuRentalOrder
+	| (GpuRentalStageStatus & { order_id: string });
+
+type GpuRentalOrderCvmOutput = {
+	vm_uuid?: string;
+	app_id?: string;
+	dashboard_url: string;
+};
+
 function printGpuRentalOrder(
 	stdout: NodeJS.WriteStream,
 	options: Options,
 	name: string,
-	order: CreatedGpuRentalOrder | (GpuRentalStageStatus & { order_id: string }),
+	order: PlacedGpuRentalOrder,
 	registration?: DeployAppAuth,
+	cvm?: GpuRentalOrderCvmOutput,
 ): void {
 	if (options.json !== false) {
 		stdout.write(
@@ -1581,6 +1600,7 @@ function printGpuRentalOrder(
 					success: true,
 					deployment_name: name,
 					...order,
+					...cvm,
 					...(registration
 						? {
 								transaction_hash: registration.transactionHash,
@@ -1606,6 +1626,75 @@ function printGpuRentalOrder(
 			`Launch token: ${order.launch_token}\nThis is the only time the launch token is shown. Store it.\n`,
 		);
 	}
+	if (cvm) {
+		stdout.write(
+			`\nCVM started.\n\nCVM ID:    ${cvm.vm_uuid ?? cvm.app_id}\nApp ID:    ${cvm.app_id}\nDashboard URL:  ${cvm.dashboard_url}\n`,
+		);
+	}
+}
+
+/**
+ * Report a placed GPU rental order, then, unless `--no-wait`, follow it until
+ * an operator has created its CVM and the CVM is running.
+ */
+async function followGpuRentalOrder(
+	client: CliApiClient,
+	context: CommandContext,
+	options: Options,
+	name: string,
+	order: PlacedGpuRentalOrder,
+	registration: DeployAppAuth | undefined,
+): Promise<{ vmUuid: string | undefined }> {
+	const { stdout } = context;
+	const onProgress = deployProgress(context.stderr);
+	const orderId = order.order_id;
+	const checkLater = gpuRentalOrderCheckCommand(orderId);
+	if (!(options.wait ?? GPU_RENTAL_ORDER_WAIT.byDefault)) {
+		printGpuRentalOrder(stdout, options, name, order, registration);
+		onProgress(`Check the GPU rental order with: ${checkLater}`);
+		return { vmUuid: undefined };
+	}
+	onProgress(
+		`GPU rental order ${orderId} is placed. An operator provisions its GPUs, which can take a while. Waiting for its CVM to start; stopping the wait does not cancel the order. Check it later with: ${checkLater}`,
+	);
+	const waited = await waitForGpuRentalOrderCvm(client, orderId, onProgress);
+	if (waited.kind === "unreadable") {
+		onProgress(
+			`Cannot follow GPU rental order ${orderId} with this API key (${waited.error.message}). The order stays placed; see it under GPU TEE > Rental Orders in the Phala Cloud dashboard.`,
+		);
+		printGpuRentalOrder(stdout, options, name, order, registration);
+		return { vmUuid: undefined };
+	}
+	const { order: current, cvmRef } = waited.result;
+	try {
+		await waitForCvmCreated(client, cvmRef, context, 300_000);
+	} catch (error: unknown) {
+		throw new Error(
+			`GPU rental order ${orderId} created the CVM ${cvmRef}, but it did not start: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	const info = await safeGetCvmInfo(client, { id: cvmRef });
+	const cvm = info.success
+		? (info.data as { vm_uuid?: unknown; app_id?: unknown })
+		: undefined;
+	const vmUuid = typeof cvm?.vm_uuid === "string" ? cvm.vm_uuid : undefined;
+	const appId =
+		typeof cvm?.app_id === "string"
+			? cvm.app_id
+			: (current.app_id ?? undefined);
+	printGpuRentalOrder(
+		stdout,
+		options,
+		name,
+		{ ...order, status: current.status } as PlacedGpuRentalOrder,
+		registration,
+		{
+			...(vmUuid ? { vm_uuid: vmUuid } : {}),
+			...(appId ? { app_id: appId } : {}),
+			dashboard_url: `${CLOUD_URL}/dashboard/cvms/${vmUuid ?? cvmRef}`,
+		},
+	);
+	return { vmUuid };
 }
 
 const deployNewCvm = async (
@@ -1653,8 +1742,9 @@ const deployNewCvm = async (
 		projectConfig,
 	);
 
+	const gpuRental = await resolveGpuRental(client, validatedOptions);
 	const payload = buildProvisionPayload(
-		validatedOptions,
+		{ ...validatedOptions, gpuRental },
 		name,
 		docker_compose_yml,
 		envsWithSshKey,
@@ -1670,9 +1760,16 @@ const deployNewCvm = async (
 	// Provision - backend will auto-match resources
 	const provision_result = await safeProvisionCvm(client, payload);
 	if (!provision_result.success) {
-		throw addNoProductionImageHint(provision_result.error, payload);
+		const error =
+			gpuRental && validatedOptions.gpuRental === undefined
+				? addGpuRentalPermissionHint(provision_result.error)
+				: provision_result.error;
+		throw addNoProductionImageHint(error, payload);
 	}
 	const app = provision_result.data;
+	if (app.gpu_rental_quote) {
+		onProgress(describeGpuRentalQuote(app.gpu_rental_quote));
+	}
 	let commit_result;
 	let registration: DeployAppAuth | undefined;
 
@@ -1832,19 +1929,25 @@ const deployNewCvm = async (
 				? createGpuRentalPaymentRecoveryError(error, registration)
 				: error;
 		}
-		printGpuRentalOrder(stdout, validatedOptions, name, order, registration);
-		return { vmUuid: undefined };
+		return await followGpuRentalOrder(
+			client,
+			context,
+			validatedOptions,
+			name,
+			order,
+			registration,
+		);
 	}
 	if (isCreatedGpuRentalOrder(commit_result.data)) {
 		const order = commit_result.data;
-		printGpuRentalOrder(
-			stdout,
+		return await followGpuRentalOrder(
+			client,
+			context,
 			validatedOptions,
 			order.deployment_name,
 			order,
 			registration,
 		);
-		return { vmUuid: undefined };
 	}
 	const cvm = commit_result.data;
 	const cvmId = cvm.vm_uuid ?? cvm.id;

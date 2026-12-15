@@ -68,7 +68,7 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "gpu-rental",
 			description:
-				"Allow a GPU rental with default terms if no matching GPU is available for immediate deployment. Create only.",
+				"Deploy a GPU instance type as a GPU rental order with default terms unless the workspace has reserved GPUs. On by default for GPU instance types; --no-gpu-rental deploys without an order. Create only.",
 			type: "boolean",
 			target: "gpuRental",
 			negatedName: "no-gpu-rental",
@@ -351,9 +351,10 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "wait",
 			description:
-				"Wait for the deployment to finish, including on-chain finality when required. New CVM: wait until it is running. Update (--cvm-id): wait until the CVM is running again, or stays stopped if it was not running before the update. With --commit, requires an API key that can read the CVM",
+				"Wait for the deployment to finish, including on-chain finality when required. New CVM: wait until it is running. Update (--cvm-id): wait until the CVM is running again, or stays stopped if it was not running before the update. With --commit, requires an API key that can read the CVM. A GPU rental order is followed until its CVM is running unless --no-wait is passed",
 			type: "boolean",
 			target: "wait",
+			negatedName: "no-wait",
 			group: "basic",
 		},
 		{
@@ -470,8 +471,8 @@ export const deployCommandMeta: CommandMeta = {
 			value: "phala deploy --instance-type tdx.medium",
 		},
 		{
-			name: "Deploy a GPU CVM and allow a rental if needed",
-			value: "phala deploy --instance-type h200.small --gpu-rental",
+			name: "Deploy a GPU CVM as a GPU rental order and wait until it runs",
+			value: "phala deploy --instance-type h200.small",
 		},
 		{
 			name: "Deploy to a physical node",

@@ -28,24 +28,24 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 
 ## Basic Options
 
-| Flag                              | Default            | Description                                                                                                                                                                                                                                                       |
-| --------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-n, --name <name>`               | directory name     | CVM name                                                                                                                                                                                                                                                          |
-| `-c, --compose <path>`            | docker-compose.yml | Docker Compose file path                                                                                                                                                                                                                                          |
-| `-t, --instance-type <type>`      | auto-selected      | Instance type (e.g., tdx.small, tdx.medium)                                                                                                                                                                                                                       |
-| `--gpu-rental` / `--no-gpu-rental` | false              | Create only: allow a GPU rental with default terms when no matching GPU is available for immediate deployment. |
-| `-r, --region <region>`           | auto-selected      | Preferred region (e.g., us-west, eu-central)                                                                                                                                                                                                                      |
-| `-e, --env <value>`               |                    | Environment variable (KEY=VALUE) or path to .env file. Repeatable                                                                                                                                                                                                 |
-| `--kms <slug>`                    | phala              | KMS contract slug (e.g., `phala`, `eth`, `fast-eth`, `base` — run `phala kms list` to see available contracts)                                                                                                                                                    |
-| `--confirm-close <8090\|22\|all>` |                    | Confirm that the `[port_policy]` table newly blocks port 8090, port 22, or every port. Repeatable. Needed when deploy cannot ask, such as in a script. See [Gateway port policy](#gateway-port-policy)                                                            |
-| `--wait`                          | false              | Wait for the deployment to finish and fail if it failed. New CVM: wait until it is running. Update (`--cvm-id`): wait until the CVM is running again, or stays stopped if it was not running before the update                                                    |
-| `--dev` (alias `--dev-os`)        | false              | Enable SSH access. Without `--image` it picks the newest dstack release; on dstack 0.6+ it adds a `dev-box` service and saves it to your local compose file, below 0.6 (with `--image`) it deploys the dev variant of that release. An update re-adds the dev box |
-| `--public-logs`                   | true               | Make CVM logs publicly accessible                                                                                                                                                                                                                                 |
-| `--no-public-logs`                |                    | Disable public log access                                                                                                                                                                                                                                         |
-| `--public-sysinfo`                | true               | Make CVM system info publicly accessible                                                                                                                                                                                                                          |
-| `--no-public-sysinfo`             |                    | Disable public system info access                                                                                                                                                                                                                                 |
-| `--listed`                        | false              | List CVM on Phala Trust Center                                                                                                                                                                                                                                    |
-| `--no-listed`                     |                    | Don't list CVM on Trust Center                                                                                                                                                                                                                                    |
+| Flag                               | Default                   | Description                                                                                                                                                                                                                                                                                          |
+| ---------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-n, --name <name>`                | directory name            | CVM name                                                                                                                                                                                                                                                                                             |
+| `-c, --compose <path>`             | docker-compose.yml        | Docker Compose file path                                                                                                                                                                                                                                                                             |
+| `-t, --instance-type <type>`       | auto-selected             | Instance type (e.g., tdx.small, tdx.medium)                                                                                                                                                                                                                                                          |
+| `--gpu-rental` / `--no-gpu-rental` | on for GPU instance types | Create only: deploy as a GPU rental order with default terms. Workspaces with reserved GPUs still get a CVM directly. `--no-gpu-rental` deploys without an order. See [Deploy a GPU instance type](#deploy-a-gpu-instance-type)                                                                      |
+| `-r, --region <region>`            | auto-selected             | Preferred region (e.g., us-west, eu-central)                                                                                                                                                                                                                                                         |
+| `-e, --env <value>`                |                           | Environment variable (KEY=VALUE) or path to .env file. Repeatable                                                                                                                                                                                                                                    |
+| `--kms <slug>`                     | phala                     | KMS contract slug (e.g., `phala`, `eth`, `fast-eth`, `base` — run `phala kms list` to see available contracts)                                                                                                                                                                                       |
+| `--confirm-close <8090\|22\|all>`  |                           | Confirm that the `[port_policy]` table newly blocks port 8090, port 22, or every port. Repeatable. Needed when deploy cannot ask, such as in a script. See [Gateway port policy](#gateway-port-policy)                                                                                               |
+| `--wait` / `--no-wait`             | false                     | Wait for the deployment to finish and fail if it failed. New CVM: wait until it is running. Update (`--cvm-id`): wait until the CVM is running again, or stays stopped if it was not running before the update. A GPU rental order is followed until its CVM is running unless `--no-wait` is passed |
+| `--dev` (alias `--dev-os`)         | false                     | Enable SSH access. Without `--image` it picks the newest dstack release; on dstack 0.6+ it adds a `dev-box` service and saves it to your local compose file, below 0.6 (with `--image`) it deploys the dev variant of that release. An update re-adds the dev box                                    |
+| `--public-logs`                    | true                      | Make CVM logs publicly accessible                                                                                                                                                                                                                                                                    |
+| `--no-public-logs`                 |                           | Disable public log access                                                                                                                                                                                                                                                                            |
+| `--public-sysinfo`                 | true                      | Make CVM system info publicly accessible                                                                                                                                                                                                                                                             |
+| `--no-public-sysinfo`              |                           | Disable public system info access                                                                                                                                                                                                                                                                    |
+| `--listed`                         | false                     | List CVM on Phala Trust Center                                                                                                                                                                                                                                                                       |
+| `--no-listed`                      |                           | Don't list CVM on Trust Center                                                                                                                                                                                                                                                                       |
 
 ## Advanced Options
 
@@ -201,13 +201,26 @@ URL: https://app_abc123.phala.cloud
 $ phala deploy -t tdx.medium -r us-west
 ```
 
-### Allow a GPU rental when deploying a new CVM
+### Deploy a GPU instance type
 
 ```bash
-$ phala deploy --instance-type h200.small --gpu-rental
+$ phala deploy --instance-type h200.small
 ```
 
-Phala Cloud first tries to create the CVM immediately. If the API requires payment for a rental, the CLI shows a payment link and waits for payment. Without `--gpu-rental`, the CLI does not request a rental.
+A new CVM on a GPU instance type is placed as a GPU rental order with default terms (on demand). If your workspace has reserved GPUs, the CVM is created on them directly, as with any other instance type. The CLI looks the instance type up in the catalog (`phala instance-types`); a type the catalog does not list deploys without an order.
+
+Before the order is placed, the CLI prints the hourly rate and the upfront charge (provisioning fee and prepaid usage).
+
+- If your balance covers the upfront charge, the order is placed at once.
+- If it does not, the CLI prints a payment link. Open it in a browser and pay; the CLI waits until the payment is confirmed or the link expires.
+
+An operator then provisions the GPUs for the order, which can take a while. The CLI prints the order ID and follows the order until its CVM is running, then prints the CVM ID, App ID and dashboard URL. Stopping the wait (Ctrl-C, or the one-hour limit) does not cancel the order. Check it later with:
+
+```bash
+$ phala api /gpu-rental/orders/<order-id>
+```
+
+Pass `--no-wait` to return as soon as the order is placed. Pass `--no-gpu-rental` to deploy without a rental order; without reserved or free GPUs that deployment fails. Placing an order needs a verified account and, for an API key with scopes, the `gpu_rental:write` scope. Following the order reads it, which needs `gpu_rental:read`.
 
 ### Deploy with environment variables
 
