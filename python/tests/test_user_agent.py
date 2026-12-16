@@ -19,17 +19,12 @@ def _pyproject_version() -> str:
 
 
 def test_default_user_agent_format() -> None:
-    ua = default_user_agent()
     expected = (
         f"phala-cloud-sdk-python/{_pyproject_version()} "
         f"python/{platform.python_version()} "
         f"httpx/{httpx.__version__}"
     )
-    assert ua == expected
-    assert ua != "node"
-    assert ua != "undici"
-    assert not ua.startswith("Bun/")
-    assert not ua.startswith("phala-cli/")
+    assert default_user_agent() == expected
 
 
 def test_sdk_version_comes_from_package_metadata() -> None:
