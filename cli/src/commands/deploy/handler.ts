@@ -133,6 +133,13 @@ import {
 	getNewContractEnvPubkey,
 	isDefinitiveCreateRejection,
 } from "./create-finality";
+import {
+	addGpuRentalPermissionHint,
+	confirmGpuRentalOrder,
+	describeGpuRentalQuote,
+	gpuRentalOrderCheckCommand,
+	resolveGpuRental,
+} from "./gpu-rental-order";
 
 type PrivacyConfig = Pick<
 	RuntimeProjectConfig,
@@ -144,6 +151,7 @@ interface Options {
 	compose?: string;
 	instanceType?: string;
 	gpuRental?: boolean;
+	yes?: boolean;
 	vcpu?: string;
 	memory?: string;
 	diskSize?: string;
@@ -1567,11 +1575,15 @@ async function waitForGpuRentalPayment(
 	throw new Error(GPU_RENTAL_PAYMENT_STATUS_GUIDANCE);
 }
 
+type PlacedGpuRentalOrder =
+	| CreatedGpuRentalOrder
+	| (GpuRentalStageStatus & { order_id: string });
+
 function printGpuRentalOrder(
 	stdout: NodeJS.WriteStream,
 	options: Options,
 	name: string,
-	order: CreatedGpuRentalOrder | (GpuRentalStageStatus & { order_id: string }),
+	order: PlacedGpuRentalOrder,
 	registration?: DeployAppAuth,
 ): void {
 	if (options.json !== false) {
@@ -1606,6 +1618,89 @@ function printGpuRentalOrder(
 			`Launch token: ${order.launch_token}\nThis is the only time the launch token is shown. Store it.\n`,
 		);
 	}
+}
+
+/** Exit code of `phala deploy --json` when a GPU rental order awaits payment. */
+const GPU_RENTAL_PAYMENT_REQUIRED_EXIT_CODE = 3;
+
+/** The only stage status path the CLI hands out, as the SDK poller accepts it. */
+const GPU_RENTAL_STAGE_STATUS_PATH =
+	/^\/api\/v1\/gpu-rental\/stages\/[A-Za-z0-9_-]+\/status$/;
+
+/**
+ * JSON output for a GPU rental order that needs payment first. The stage
+ * status URL carries the same token as the payment link and needs no
+ * credentials; the order list shows the order once it is paid.
+ */
+function printGpuRentalPaymentRequired(
+	stdout: NodeJS.WriteStream,
+	client: CliApiClient,
+	options: Options,
+	name: string,
+	payment: GpuRentalPaymentRequired,
+	registration: DeployAppAuth | undefined,
+): void {
+	const { baseURL } = client.config;
+	stdout.write(
+		`${JSON.stringify(
+			{
+				success: false,
+				error_code: payment.error_code,
+				message:
+					"Pay with payment_url to place the GPU rental order. Nothing is ordered until it is paid.",
+				deployment_name: name,
+				status: "staged",
+				stage_id: payment.stage_id,
+				payment_url: payment.payment_url,
+				expires_at: payment.expires_at,
+				amount: payment.amount,
+				currency: payment.currency,
+				breakdown: payment.breakdown,
+				...(baseURL && GPU_RENTAL_STAGE_STATUS_PATH.test(payment.poll_url)
+					? {
+							stage_status_url: new URL(
+								payment.poll_url,
+								new URL(baseURL).origin,
+							).href,
+						}
+					: {}),
+				check_orders_command: "phala api /gpu-rental/orders",
+				...(registration
+					? {
+							transaction_hash: registration.transactionHash,
+							app_contract_address: registration.appAuthAddress,
+						}
+					: {}),
+				...composeFileUpdatedField(options),
+			},
+			null,
+			2,
+		)}\n`,
+	);
+}
+
+/**
+ * Report a placed GPU rental order and return. An operator provisions it, so
+ * the CLI does not wait for its CVM.
+ */
+function reportGpuRentalOrder(
+	context: CommandContext,
+	options: Options,
+	name: string,
+	order: PlacedGpuRentalOrder,
+	registration: DeployAppAuth | undefined,
+): { vmUuid: undefined } {
+	const onProgress = deployProgress(context.stderr);
+	if (options.wait) {
+		onProgress(
+			"--wait is not supported for GPU rental orders: the CVM is created when an operator provisions the order.",
+		);
+	}
+	onProgress(
+		`GPU rental order ${order.order_id} submitted. An operator will provision it. Check it later with: ${gpuRentalOrderCheckCommand(order.order_id)}`,
+	);
+	printGpuRentalOrder(context.stdout, options, name, order, registration);
+	return { vmUuid: undefined };
 }
 
 const deployNewCvm = async (
@@ -1653,8 +1748,13 @@ const deployNewCvm = async (
 		projectConfig,
 	);
 
-	const payload = buildProvisionPayload(
+	const gpuRental = await resolveGpuRental(
+		client,
 		validatedOptions,
+		onProgress,
+	);
+	const payload = buildProvisionPayload(
+		{ ...validatedOptions, gpuRental },
 		name,
 		docker_compose_yml,
 		envsWithSshKey,
@@ -1670,9 +1770,20 @@ const deployNewCvm = async (
 	// Provision - backend will auto-match resources
 	const provision_result = await safeProvisionCvm(client, payload);
 	if (!provision_result.success) {
-		throw addNoProductionImageHint(provision_result.error, payload);
+		const error =
+			gpuRental && validatedOptions.gpuRental === undefined
+				? addGpuRentalPermissionHint(provision_result.error)
+				: provision_result.error;
+		throw addNoProductionImageHint(error, payload);
 	}
 	const app = provision_result.data;
+	if (app.gpu_rental_quote) {
+		onProgress(describeGpuRentalQuote(app.gpu_rental_quote));
+		if (!(await confirmGpuRentalOrder(context, validatedOptions))) {
+			stderr.write("GPU rental order cancelled; nothing was charged.\n");
+			return { vmUuid: undefined, exitCode: 1 };
+		}
+	}
 	let commit_result;
 	let registration: DeployAppAuth | undefined;
 
@@ -1820,31 +1931,47 @@ const deployNewCvm = async (
 		if (!(commit_result.error instanceof GpuRentalPaymentRequiredError)) {
 			throw commit_result.error;
 		}
+		const { payment } = commit_result.error;
+		if (validatedOptions.json !== false) {
+			// A script cannot wait for a person to pay: hand over the link and stop.
+			printGpuRentalPaymentRequired(
+				stdout,
+				client,
+				validatedOptions,
+				name,
+				payment,
+				registration,
+			);
+			return {
+				vmUuid: undefined,
+				exitCode: GPU_RENTAL_PAYMENT_REQUIRED_EXIT_CODE,
+			};
+		}
 		let order: Awaited<ReturnType<typeof waitForGpuRentalPayment>>;
 		try {
-			order = await waitForGpuRentalPayment(
-				client,
-				commit_result.error.payment,
-				onProgress,
-			);
+			order = await waitForGpuRentalPayment(client, payment, onProgress);
 		} catch (error) {
 			throw registration
 				? createGpuRentalPaymentRecoveryError(error, registration)
 				: error;
 		}
-		printGpuRentalOrder(stdout, validatedOptions, name, order, registration);
-		return { vmUuid: undefined };
+		return reportGpuRentalOrder(
+			context,
+			validatedOptions,
+			name,
+			order,
+			registration,
+		);
 	}
 	if (isCreatedGpuRentalOrder(commit_result.data)) {
 		const order = commit_result.data;
-		printGpuRentalOrder(
-			stdout,
+		return reportGpuRentalOrder(
+			context,
 			validatedOptions,
 			order.deployment_name,
 			order,
 			registration,
 		);
-		return { vmUuid: undefined };
 	}
 	const cvm = commit_result.data;
 	const cvmId = cvm.vm_uuid ?? cvm.id;
@@ -2901,6 +3028,7 @@ export async function runDeploy(
 				sshKeyChannel,
 				context,
 			);
+			if ("exitCode" in created) return created.exitCode;
 			commitDevOsState(created.vmUuid, createDevOsState);
 		}
 		return 0;

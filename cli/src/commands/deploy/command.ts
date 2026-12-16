@@ -68,10 +68,19 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "gpu-rental",
 			description:
-				"Allow a GPU rental with default terms if no matching GPU is available for immediate deployment. Create only.",
+				"Deploy a GPU instance type as a GPU rental order with default terms unless the workspace has reserved GPUs. On by default for GPU instance types; --no-gpu-rental deploys without an order. Create only.",
 			type: "boolean",
 			target: "gpuRental",
 			negatedName: "no-gpu-rental",
+			group: "basic",
+		},
+		{
+			name: "yes",
+			shorthand: "y",
+			description:
+				"Place a GPU rental order without asking for confirmation. Only an interactive terminal asks.",
+			type: "boolean",
+			target: "yes",
 			group: "basic",
 		},
 		{
@@ -351,7 +360,7 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "wait",
 			description:
-				"Wait for the deployment to finish, including on-chain finality when required. New CVM: wait until it is running. Update (--cvm-id): wait until the CVM is running again, or stays stopped if it was not running before the update. With --commit, requires an API key that can read the CVM",
+				"Wait for the deployment to finish, including on-chain finality when required. New CVM: wait until it is running. Update (--cvm-id): wait until the CVM is running again, or stays stopped if it was not running before the update. With --commit, requires an API key that can read the CVM. Not supported for GPU rental orders",
 			type: "boolean",
 			target: "wait",
 			group: "basic",
@@ -470,8 +479,8 @@ export const deployCommandMeta: CommandMeta = {
 			value: "phala deploy --instance-type tdx.medium",
 		},
 		{
-			name: "Deploy a GPU CVM and allow a rental if needed",
-			value: "phala deploy --instance-type h200.small --gpu-rental",
+			name: "Deploy a GPU CVM as a GPU rental order",
+			value: "phala deploy --instance-type h200.small",
 		},
 		{
 			name: "Deploy to a physical node",
@@ -596,6 +605,7 @@ export const deployCommandSchema = z
 		privateKey: z.string().optional(),
 		rpcUrl: z.string().optional(),
 		wait: z.boolean().default(false),
+		yes: z.boolean().optional(),
 		forceStop: z.boolean().default(false),
 		sshPubkey: z.string().optional(),
 		devOs: z.boolean().optional(),

@@ -17,6 +17,7 @@ import {
 	test,
 } from "bun:test";
 import os from "node:os";
+import { PassThrough, Writable } from "node:stream";
 import path from "node:path";
 import fs from "fs-extra";
 import {
@@ -236,6 +237,23 @@ const CREATED_CVM = {
 	created_at: "2026-11-06T00:00:00Z",
 };
 
+const instanceType = (id: string, requiresGpu: boolean) => ({
+	id,
+	name: id,
+	description: id,
+	vcpu: 1,
+	memory_mb: 2048,
+	hourly_rate: "0.1",
+	requires_gpu: requiresGpu,
+	family: requiresGpu ? "gpu" : "cpu",
+});
+const INSTANCE_TYPES = {
+	result: [
+		{ name: "cpu", items: [instanceType("tdx.small", false)], total: 1 },
+		{ name: "gpu", items: [instanceType("h200.small", true)], total: 1 },
+	],
+};
+
 let server: ReturnType<typeof Bun.serve>;
 let requests: Recorded[] = [];
 let tmpDir: string;
@@ -246,12 +264,15 @@ let stdout = "";
 let stderr = "";
 // Per-test response for GET requests (CVM info, operations); defaults to 404.
 let osImagesResponse: unknown = OS_IMAGES;
+let instanceTypesResponse: () => Response = () => Response.json(INSTANCE_TYPES);
 let respondGet: ((path: string) => Response | Promise<Response>) | undefined;
 let provisionOverride: Record<string, unknown> | undefined;
 let prepareError: Response | undefined;
 let commitOverride: Record<string, unknown> | undefined;
 let respondCommit: (() => Response | Promise<Response>) | undefined;
 let rpcCalls: string[] = [];
+// Set to run deploy in an interactive terminal that answers prompts with it.
+let terminalAnswer: string | undefined;
 
 beforeAll(async () => {
 	server = Bun.serve({
@@ -300,6 +321,9 @@ beforeAll(async () => {
 				// can only be sent once, and the client retries failed reads.
 				if (typeof osImagesResponse === "function") return osImagesResponse();
 				return Response.json(osImagesResponse);
+			}
+			if (req.method === "GET" && url.pathname === "/api/v1/instance-types") {
+				return instanceTypesResponse();
 			}
 			if (req.method === "PATCH" && url.pathname.startsWith("/api/v1/cvms/")) {
 				return Response.json({
@@ -360,11 +384,13 @@ afterEach(() => {
 	stderr = "";
 	respondGet = undefined;
 	osImagesResponse = OS_IMAGES;
+	instanceTypesResponse = () => Response.json(INSTANCE_TYPES);
 	provisionOverride = undefined;
 	prepareError = undefined;
 	commitOverride = undefined;
 	respondCommit = undefined;
 	rpcCalls = [];
+	terminalAnswer = undefined;
 });
 
 async function deploy(
@@ -386,6 +412,7 @@ async function deploy(
 		projectConfig,
 		globalOptions: { timeout: timeoutSeconds },
 		cvmId: cvmId ? { id: cvmId } : undefined,
+		stdin: { isTTY: false },
 		stdout: {
 			write: (chunk: string) => {
 				stdout += chunk;
@@ -402,6 +429,20 @@ async function deploy(
 			failure = error;
 		},
 	} as unknown as CommandContext;
+	if (terminalAnswer !== undefined) {
+		const stdin = Object.assign(new PassThrough(), { isTTY: true });
+		stdin.end(`${terminalAnswer}\n`);
+		const terminal = new Writable({
+			write(chunk, _encoding, done) {
+				stderr += String(chunk);
+				done();
+			},
+		});
+		Object.assign(context, {
+			stdin,
+			stderr: Object.assign(terminal, { isTTY: true }),
+		});
+	}
 	const exitCode = await runDeploy(
 		// --no-dev-os keeps a local ~/.ssh key out of the request.
 		{ name: "my-app", json: true, devOs: false, ...input } as Parameters<
@@ -412,17 +453,21 @@ async function deploy(
 	return { exitCode, failure };
 }
 
-function deployGpuFromFlags(flags: readonly string[]) {
+function deployGpuFromFlags(
+	flags: readonly string[],
+	instanceTypeId = "h200.small",
+	json = true,
+) {
 	const argv = [
 		"--compose",
 		composePath,
 		"--instance-type",
-		"h200.small",
+		instanceTypeId,
 		...flags,
 	];
 	const parsed = parseCommandArguments(argv, deployCommandMeta.options);
 	const { options } = buildCommandSchemaInput(deployCommandMeta, parsed);
-	return deploy(deployCommandSchema.parse({ ...options, json: true }), argv);
+	return deploy(deployCommandSchema.parse({ ...options, json }), argv);
 }
 
 function prepareRequest(): Recorded {
@@ -536,6 +581,53 @@ describe("phala deploy on-chain create finality", () => {
 		return message;
 	};
 
+	test("declining the GPU rental order registers nothing on-chain and commits nothing", async () => {
+		configureProvision();
+		provisionOverride = {
+			...provisionOverride,
+			gpu_rental_quote: {
+				is_rental_order: true,
+				sku_price_id: "price_1",
+				plan: "on_demand",
+				hourly_rate: "3.99",
+				provisioning_fee: "3.99",
+				prepaid_usage: "3.99",
+				upfront_charge: "7.98",
+				available_balance: "100",
+				shortfall: "0",
+			},
+		};
+		terminalAnswer = "n";
+
+		const { exitCode, failure } = await deploy({ ...input(), json: false });
+
+		expect(exitCode).toBe(1);
+		expect(failure).toBeUndefined();
+		expect(rpcCalls).toEqual([]);
+		expect(requests.filter((r) => r.body?.token)).toEqual([]);
+		expect(stderr).toContain(
+			"GPU rental order cancelled; nothing was charged.",
+		);
+	});
+
+	test("with --json hands over the payment link with the registration and stops", async () => {
+		configureProvision();
+		respondCommit = () => requireGpuRentalPayment(Date.now() + 60_000);
+
+		const { exitCode, failure } = await deploy(input());
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(3);
+		expect(requests.some((r) => r.path === pollUrl)).toBe(false);
+		expect(JSON.parse(stdout)).toMatchObject({
+			success: false,
+			error_code: "ERR-04-402",
+			payment_url: paymentUrl,
+			transaction_hash: TX_HASH,
+			app_contract_address: APP_ID,
+		});
+	});
+
 	test.each(["staged", "expired", "cancelled", "poll-error"])(
 		"keeps registration recovery details when GPU rental payment polling ends with %s",
 		async (outcome) => {
@@ -548,7 +640,7 @@ describe("phala deploy on-chain create finality", () => {
 							{ status: 403 },
 						)
 					: Response.json({ status: outcome, order_id: null });
-			const { exitCode, failure } = await deploy(input());
+			const { exitCode, failure } = await deploy({ ...input(), json: false });
 
 			expect(exitCode).toBe(1);
 			const envelope = normalizeCliError(failure);
@@ -1379,25 +1471,348 @@ describe("phala deploy on-chain create finality", () => {
 	});
 });
 
+const PLACED_ORDER = {
+	order_id: "gord_0123456789",
+	status: "pending",
+	deployment_name: "my-app",
+	requested_start_time: null,
+	upfront_charge: "7.98",
+	provisioning_fee: "3.99",
+};
+const CHECK_ORDER = `phala api /gpu-rental/orders/${PLACED_ORDER.order_id}`;
+
 describe("phala deploy (create)", () => {
+	test("deploys a GPU instance type as a GPU rental order by default", async () => {
+		const { exitCode, failure } = await deployGpuFromFlags([]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(prepareRequest().body).toMatchObject({
+			instance_type: "h200.small",
+			gpu_rental: {},
+		});
+		// Reserved GPUs still boot a CVM directly: its output is unchanged.
+		expect(JSON.parse(stdout)).toMatchObject({
+			vm_uuid: CREATED_CVM.vm_uuid,
+		});
+	});
+
 	test.each([
-		["the flag is absent", []],
-		["the flag is false", ["--no-gpu-rental"]],
+		["--no-gpu-rental is passed", ["--no-gpu-rental"], "h200.small"],
+		["the instance type has no GPU", [], "tdx.small"],
+		["the catalog does not list the instance type", [], "private.gpu"],
 	] as const)(
-		"deploys a GPU CVM without rental terms when %s",
-		async (_scenario, flags) => {
-			const { exitCode, failure } = await deployGpuFromFlags(flags);
+		"deploys without rental terms when %s",
+		async (_scenario, flags, instanceTypeId) => {
+			const { exitCode, failure } = await deployGpuFromFlags(
+				flags,
+				instanceTypeId,
+			);
 
 			expect(failure).toBeUndefined();
 			expect(exitCode).toBe(0);
 			const { body } = prepareRequest();
-			expect(body).toMatchObject({ instance_type: "h200.small" });
+			expect(body).toMatchObject({ instance_type: instanceTypeId });
 			expect(body).not.toHaveProperty("gpu_rental");
 			expect(JSON.parse(stdout)).toMatchObject({
 				vm_uuid: CREATED_CVM.vm_uuid,
 			});
 		},
 	);
+
+	test("deploys without rental terms when the instance type catalog is unavailable", async () => {
+		instanceTypesResponse = () =>
+			Response.json({ detail: "unavailable" }, { status: 400 });
+
+		const { exitCode, failure } = await deployGpuFromFlags([]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(prepareRequest().body).not.toHaveProperty("gpu_rental");
+		expect(stderr).toContain(
+			"deploying without a GPU rental order. Pass --gpu-rental to place one.",
+		);
+	});
+
+	test("prints the placed order with how to check it and exits", async () => {
+		respondCommit = () => Response.json(PLACED_ORDER);
+
+		const { exitCode, failure } = await deployGpuFromFlags([]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({ success: true, ...PLACED_ORDER });
+		expect(stderr).toContain(
+			`GPU rental order ${PLACED_ORDER.order_id} submitted. An operator will provision it.`,
+		);
+		expect(stderr).toContain(CHECK_ORDER);
+		expect(
+			requests.filter((r) => r.method === "GET").map((r) => r.path),
+		).toEqual(["/api/v1/instance-types"]);
+	});
+
+	test("says --wait is not supported for a GPU rental order and exits 0", async () => {
+		respondCommit = () => Response.json(PLACED_ORDER);
+
+		const { exitCode, failure } = await deployGpuFromFlags(["--wait"]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(JSON.parse(stdout)).toEqual({ success: true, ...PLACED_ORDER });
+		expect(stderr).toContain("--wait is not supported for GPU rental orders");
+		expect(stderr).toContain(CHECK_ORDER);
+		expect(
+			requests.filter((r) => r.method === "GET").map((r) => r.path),
+		).toEqual(["/api/v1/instance-types"]);
+	});
+
+	test.each([
+		[
+			"an unverified account",
+			{
+				detail: "Account verification is required to create GPU rental orders",
+			},
+		],
+		[
+			"a workspace role without the rental permission",
+			{
+				detail: {
+					error_code: "ERR-06-008",
+					message: "Your workspace role does not grant this permission",
+					details: [
+						{ field: "permission", value: "GpuRentalPermission.CREATE" },
+					],
+				},
+			},
+		],
+		[
+			"an API key without the rental scope",
+			{
+				detail: {
+					error_code: "ERR-06-016",
+					message: "This API key does not have the scope this request needs",
+					details: [
+						{ field: "permission", value: "GpuRentalPermission.CREATE" },
+						{ field: "required_scopes", value: ["gpu_rental:write"] },
+					],
+					suggestions: ["Give the API key these scopes: gpu_rental:write"],
+				},
+			},
+		],
+	] as const)(
+		"points a rental denial for %s at --no-gpu-rental",
+		async (_scenario, body) => {
+			prepareError = Response.json(body, { status: 403 });
+
+			const { exitCode, failure } = await deployGpuFromFlags([]);
+
+			expect(exitCode).toBe(1);
+			const envelope = buildJsonCliError(normalizeCliError(failure));
+			expect(envelope.suggestions).toContain(
+				"GPU instance types deploy as GPU rental orders by default. Pass --no-gpu-rental to deploy without a rental order.",
+			);
+			// The API's own message, code, details and suggestions survive.
+			const detail = body.detail;
+			if (typeof detail === "string") {
+				expect(envelope.error).toBe(detail);
+			} else {
+				expect(envelope).toMatchObject({
+					error: detail.message,
+					error_code: detail.error_code,
+					details: detail.details,
+				});
+				for (const suggestion of "suggestions" in detail
+					? detail.suggestions
+					: []) {
+					expect(envelope.suggestions).toContain(suggestion);
+				}
+			}
+		},
+	);
+
+	test("does not add the rental hint to a 403 about something else", async () => {
+		prepareError = Response.json(
+			{
+				detail: {
+					error_code: "ERR-06-016",
+					message: "This API key does not have the scope this request needs",
+					details: [
+						{ field: "permission", value: "CvmPermission.CREATE" },
+						{ field: "required_scopes", value: ["cvms:write"] },
+					],
+				},
+			},
+			{ status: 403 },
+		);
+
+		const { exitCode, failure } = await deployGpuFromFlags([]);
+
+		expect(exitCode).toBe(1);
+		expect(
+			JSON.stringify(buildJsonCliError(normalizeCliError(failure))),
+		).not.toContain("--no-gpu-rental");
+	});
+
+	test("does not add the rental hint when --gpu-rental was passed", async () => {
+		prepareError = Response.json(
+			{
+				detail: "Account verification is required to create GPU rental orders",
+			},
+			{ status: 403 },
+		);
+
+		const { exitCode, failure } = await deployGpuFromFlags(["--gpu-rental"]);
+
+		expect(exitCode).toBe(1);
+		const envelope = buildJsonCliError(normalizeCliError(failure));
+		expect(envelope.error).toBe(
+			"Account verification is required to create GPU rental orders",
+		);
+		expect(JSON.stringify(envelope)).not.toContain("--no-gpu-rental");
+	});
+
+	test("does not default to a GPU rental with --generate-launch-token", async () => {
+		const { exitCode, failure } = await deployGpuFromFlags([
+			"--generate-launch-token",
+		]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const { body } = prepareRequest();
+		expect(body).toMatchObject({
+			instance_type: "h200.small",
+			generate_launch_token: true,
+		});
+		expect(body).not.toHaveProperty("gpu_rental");
+	});
+
+	test("keeps an explicit --gpu-rental with --generate-launch-token", async () => {
+		await deployGpuFromFlags(["--gpu-rental", "--generate-launch-token"]);
+
+		expect(prepareRequest().body).toMatchObject({
+			gpu_rental: {},
+			generate_launch_token: true,
+		});
+	});
+
+	const RENTAL_QUOTE = {
+		is_rental_order: true,
+		sku_price_id: "price_1",
+		plan: "on_demand",
+		hourly_rate: "3.99",
+		provisioning_fee: "3.99",
+		prepaid_usage: "3.99",
+		upfront_charge: "7.98",
+		available_balance: "100",
+		shortfall: "0",
+	};
+	const commits = () => requests.filter((r) => r.body?.token);
+
+	test.each([
+		["y", 0, 1],
+		["n", 1, 0],
+		["", 1, 0],
+	] as const)(
+		"asks before placing a GPU rental order in a terminal (answer %p)",
+		async (answer, expectedExit, expectedCommits) => {
+			provisionOverride = { gpu_rental_quote: RENTAL_QUOTE };
+			respondCommit = () => Response.json(PLACED_ORDER);
+			terminalAnswer = answer;
+
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				instanceType: "h200.small",
+				json: false,
+			});
+
+			expect(exitCode).toBe(expectedExit);
+			expect(stderr).toContain("Place this GPU rental order? [y/N]");
+			expect(commits()).toHaveLength(expectedCommits);
+			if (expectedCommits === 0) {
+				// A decline is not a failed deployment.
+				expect(failure).toBeUndefined();
+				expect(stderr).toContain(
+					"GPU rental order cancelled; nothing was charged.",
+				);
+				expect(stdout).toBe("");
+			} else {
+				expect(stdout).toContain(`Order ID: ${PLACED_ORDER.order_id}`);
+			}
+		},
+	);
+
+	test.each([
+		["--yes in a terminal", { yes: true, json: false }, "n"],
+		["JSON output in a terminal", { json: true }, "n"],
+		["a script", { json: false }, undefined],
+	] as const)(
+		"places a GPU rental order without asking with %s",
+		async (_scenario, options, answer) => {
+			provisionOverride = { gpu_rental_quote: RENTAL_QUOTE };
+			respondCommit = () => Response.json(PLACED_ORDER);
+			terminalAnswer = answer;
+
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				instanceType: "h200.small",
+				...options,
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(stderr).not.toContain("Place this GPU rental order?");
+			expect(commits()).toHaveLength(1);
+		},
+	);
+
+	test("says before confirming that a shortfall goes to a payment link", async () => {
+		provisionOverride = {
+			gpu_rental_quote: {
+				...RENTAL_QUOTE,
+				available_balance: "2.00",
+				shortfall: "5.98",
+			},
+		};
+		respondCommit = () => Response.json(PLACED_ORDER);
+		terminalAnswer = "n";
+
+		await deploy({
+			compose: composePath,
+			instanceType: "h200.small",
+			json: false,
+		});
+
+		const notice =
+			"Your available balance is $2.00; the remaining $5.98 is paid through a payment link.";
+		expect(stderr).toContain(notice);
+		expect(stderr.indexOf(notice)).toBeLessThan(
+			stderr.indexOf("Place this GPU rental order?"),
+		);
+	});
+
+	test("shows the rental charge before placing the order", async () => {
+		provisionOverride = {
+			gpu_rental_quote: {
+				is_rental_order: true,
+				sku_price_id: "price_1",
+				plan: "on_demand",
+				hourly_rate: "3.99",
+				provisioning_fee: "3.99",
+				prepaid_usage: "3.99",
+				upfront_charge: "7.98",
+				available_balance: "100",
+				shortfall: "0",
+			},
+		};
+		respondCommit = () => Response.json(PLACED_ORDER);
+
+		const { exitCode } = await deployGpuFromFlags([]);
+
+		expect(exitCode).toBe(0);
+		expect(stderr).toContain(
+			"This deployment places a GPU rental order (on demand, $3.99/hour). Upfront charge: $7.98 (provisioning fee $3.99, prepaid usage $3.99). It is paid from your balance (available: $100).",
+		);
+	});
 
 	test("redacts the payment-stage request and nested API error from both error outputs", async () => {
 		respondCommit = () => requireGpuRentalPayment(Date.now() + 60_000);
@@ -1417,7 +1832,10 @@ describe("phala deploy (create)", () => {
 				{ status: 403, headers: { "X-Request-ID": "stage-request-id" } },
 			);
 
-		const { exitCode, failure } = await deploy({ compose: composePath });
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			json: false,
+		});
 		expect(exitCode).toBe(1);
 		const envelope = normalizeCliError(failure);
 		const json = buildJsonCliError(envelope, { debug: true });
@@ -1462,7 +1880,7 @@ describe("phala deploy (create)", () => {
 
 			try {
 				const { exitCode, failure } = await deploy(
-					{ compose: composePath },
+					{ compose: composePath, json: false },
 					[],
 					0.2,
 				);
@@ -1470,34 +1888,77 @@ describe("phala deploy (create)", () => {
 				expect(exitCode).toBe(0);
 				expect(polls).toBe(2);
 				expect(timeout.mock.calls).toEqual([[200], [200]]);
-				expect(JSON.parse(stdout)).toMatchObject({
-					status: "pending",
-					order_id: "gord_0123456789",
-				});
-				expect(stdout).not.toContain(stageToken);
+				expect(stdout).toContain("Order ID: gord_0123456789");
+				expect(stdout).toContain("Status: pending");
 			} finally {
 				timeout.mockRestore();
 			}
 		},
 	);
 
-	test("prints a GPU rental order instead of waiting for a CVM", async () => {
-		const order = {
-			order_id: "gord_0123456789",
-			status: "pending",
+	test("with --json hands over the payment link and stops without polling", async () => {
+		const expiresAt = Date.now() + 60_000;
+		respondCommit = () => requireGpuRentalPayment(expiresAt);
+
+		const { exitCode, failure } = await deployGpuFromFlags(["--gpu-rental"]);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(3);
+		expect(requests.some((r) => r.path === pollUrl)).toBe(false);
+		expect(JSON.parse(stdout)).toEqual({
+			success: false,
+			error_code: "ERR-04-402",
+			message:
+				"Pay with payment_url to place the GPU rental order. Nothing is ordered until it is paid.",
 			deployment_name: "my-app",
+			status: "staged",
+			stage_id: "gord_0123456789",
+			payment_url: paymentUrl,
+			expires_at: new Date(expiresAt).toISOString(),
+			amount: "7.98",
+			currency: "USD",
+			breakdown: { provisioning_fee: "3.99", prepaid_usage: "3.99" },
+			stage_status_url: `http://127.0.0.1:${server.port}${pollUrl}`,
+			check_orders_command: "phala api /gpu-rental/orders",
+		});
+	});
+
+	test.each([
+		"https://elsewhere.example/api/v1/gpu-rental/stages/token/status",
+		"/api/v1/gpu-rental/stages/token/status?next=//elsewhere.example",
+		"/api/v1/gpu-rental/stages/../../admin/status",
+	])(
+		"with --json leaves out a stage status URL it cannot check (%s)",
+		async (unexpectedPollUrl) => {
+			respondCommit = async () => {
+				const response = requireGpuRentalPayment(Date.now() + 60_000);
+				const body = (await response.json()) as Record<string, unknown>;
+				return Response.json(
+					{ ...body, poll_url: unexpectedPollUrl },
+					{ status: 402 },
+				);
+			};
+
+			const { exitCode } = await deployGpuFromFlags(["--gpu-rental"]);
+
+			expect(exitCode).toBe(3);
+			const output = JSON.parse(stdout);
+			expect(output.payment_url).toBe(paymentUrl);
+			expect(output).not.toHaveProperty("stage_status_url");
+		},
+	);
+
+	test("prints the GPU rental order and how to check it", async () => {
+		const order = {
+			...PLACED_ORDER,
 			requested_start_time: "2026-12-12T08:12:00Z",
-			upfront_charge: "7.98",
-			provisioning_fee: "3.99",
 		};
 		respondCommit = () => Response.json(order);
-		const { exitCode, failure } = await deploy({
-			compose: composePath,
-			wait: true,
-		});
+		const { exitCode, failure } = await deploy({ compose: composePath });
 		expect(failure).toBeUndefined();
 		expect(exitCode).toBe(0);
 		expect(JSON.parse(stdout)).toEqual({ success: true, ...order });
+		expect(stderr).toContain(CHECK_ORDER);
 		expect(requests.filter((r) => r.method === "GET")).toEqual([]);
 	});
 
@@ -1534,7 +1995,11 @@ describe("phala deploy (create)", () => {
 				});
 			};
 
-			const { exitCode, failure } = await deployGpuFromFlags(["--gpu-rental"]);
+			const { exitCode, failure } = await deployGpuFromFlags(
+				["--gpu-rental"],
+				"h200.small",
+				false,
+			);
 			expect(exitCode).toBe(outcome.exitCode);
 			expect(requests.map((r) => [r.method, r.path])).toEqual([
 				["POST", "/api/v1/cvms"],
@@ -1549,12 +2014,11 @@ describe("phala deploy (create)", () => {
 			expect(requests[1]?.body).not.toHaveProperty("gpu_rental");
 			if (outcome.exitCode === 0) {
 				expect(failure).toBeUndefined();
-				expect(JSON.parse(stdout)).toEqual({
-					success: true,
-					deployment_name: "my-app",
-					order_id: outcome.order_id,
-					status: outcome.status,
-				});
+				expect(stdout).toContain(`Order ID: ${outcome.order_id}`);
+				expect(stdout).toContain(`Status: ${outcome.status}`);
+				expect(stderr).toContain(
+					`GPU rental order ${outcome.order_id} submitted. An operator will provision it. Check it later with: phala api /gpu-rental/orders/${outcome.order_id}`,
+				);
 			} else {
 				expect(String(failure)).toContain(outcome.status);
 				expect(stdout).toBe("");
