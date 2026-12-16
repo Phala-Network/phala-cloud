@@ -8,18 +8,11 @@ const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url),
 
 const product = `phala-cloud-sdk-js/${pkg.version}`;
 
-function expectNotLegacy(ua: string): void {
-  expect(ua).not.toBe("node");
-  expect(ua).not.toBe("undici");
-  expect(ua.startsWith("Bun/")).toBe(false);
-  expect(ua.startsWith("phala-cli/")).toBe(false);
-}
-
 describe("defaultUserAgent", () => {
   test("uses package.json version, not a hand-copied constant", () => {
-    const ua = defaultUserAgent({ process: { versions: { node: "20.11.0" } } });
-    expect(ua).toBe(`${product} node/20.11.0`);
-    expectNotLegacy(ua as string);
+    expect(defaultUserAgent({ process: { versions: { node: "20.11.0" } } })).toBe(
+      `${product} node/20.11.0`,
+    );
   });
 
   test("detects Deno before Node and Bun", () => {
@@ -32,12 +25,12 @@ describe("defaultUserAgent", () => {
   });
 
   test("detects Bun before Node", () => {
-    const ua = defaultUserAgent({
-      Bun: { version: "1.2.3" },
-      process: { versions: { node: "22.0.0" } },
-    });
-    expect(ua).toBe(`${product} bun/1.2.3`);
-    expectNotLegacy(ua as string);
+    expect(
+      defaultUserAgent({
+        Bun: { version: "1.2.3" },
+        process: { versions: { node: "22.0.0" } },
+      }),
+    ).toBe(`${product} bun/1.2.3`);
   });
 
   test("detects Node", () => {
@@ -54,7 +47,6 @@ describe("defaultUserAgent", () => {
 
   test("omits the runtime token when the runtime is unknown", () => {
     expect(defaultUserAgent({})).toBe(product);
-    expectNotLegacy(product);
   });
 
   test("does not set a User-Agent in browsers", () => {

@@ -16,9 +16,6 @@ func TestDefaultUserAgent(t *testing.T) {
 	if ua != want {
 		t.Fatalf("DefaultUserAgent() = %q, want %q", ua, want)
 	}
-	if ua == "node" || ua == "undici" || strings.HasPrefix(ua, "Bun/") || strings.HasPrefix(ua, "phala-cli/") {
-		t.Fatalf("DefaultUserAgent() %q collides with a legacy log-access User-Agent", ua)
-	}
 }
 
 func TestRequestSendsDefaultUserAgent(t *testing.T) {
