@@ -11,6 +11,8 @@ description: |
 
 Validate docker-compose.yml and Docker build configuration before deploying to a Phala Cloud CVM.
 
+**Protect secrets throughout every check.** Inspect files locally with tools that filter output before it enters model context. Never return raw file contents, matching lines, or diagnostics containing secret values. If filtering is unavailable, ask for a redacted copy.
+
 ## When to Run
 
 | User says | Action |
@@ -104,7 +106,7 @@ Registry credentials go in the **env file** (`phala deploy -e .env`), NOT in doc
 
 ### 5. Secrets Leakage
 
-Scan docker-compose.yml for hardcoded secrets. **FAIL if any found.**
+Scan docker-compose.yml locally for hardcoded secrets. **FAIL if any found.** For each match, return only the file path, line number, and key name. Never echo the value, even partially.
 
 | Pattern | Examples |
 |---------|----------|
@@ -160,7 +162,7 @@ After running all checks, report:
 | 2 | File size | PASS | 12KB (limit: 200KB) |
 | 3 | Architecture | WARN | No --platform specified, verify build host is amd64 |
 | 4 | Image accessibility | PASS | All images are public Docker Hub |
-| 5 | Secrets leakage | FAIL | Line 15: hardcoded `PRIVATE_KEY=0x...` |
+| 5 | Secrets leakage | FAIL | `docker-compose.yml:15: PRIVATE_KEY` |
 | 6 | TEE volume mount | PASS | dstack.sock mounted on service "app" |
 | 7 | Port/network | PASS | No conflicts |
 

@@ -61,7 +61,7 @@ gateway_port = 443
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `PHALA_CLOUD_API_KEY` | Override stored API key | `phak_abc123...` |
+| `PHALA_CLOUD_API_KEY` | Override stored API key | Injected by CI |
 | `PHALA_CLOUD_API_PREFIX` | Override API base URL | `https://cloud-api.phala.com/api/v1` |
 | `PHALA_CLOUD_REQUESTS_PER_MINUTE` | Pace request starts per credential; must be a positive integer | `180` |
 | `PHALA_CLOUD_DIR` | Override credentials directory | `/custom/path/.phala-cloud` |
@@ -78,7 +78,7 @@ gateway_port = 443
 ### CI/CD usage
 
 ```bash
-export PHALA_CLOUD_API_KEY="phak_..."
+# Configure PHALA_CLOUD_API_KEY as a CI secret.
 phala deploy --name my-app --wait
 phala logs --tail 20
 ```
