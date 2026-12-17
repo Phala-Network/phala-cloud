@@ -316,7 +316,7 @@ export function storeSshCertificateExportReceipt(
 /** Format a path as an OpenSSH config value for the CertificateFile option. */
 export function sshCertificateFileOption(filePath: string): string {
 	const resolvedPath = resolveSshIdentityPath(filePath);
-	if (!/[\s#"\\]/.test(resolvedPath)) return `CertificateFile=${resolvedPath}`;
+	if (!/[\s#"'\\]/.test(resolvedPath)) return `CertificateFile=${resolvedPath}`;
 	return `CertificateFile="${resolvedPath.replace(/["\\]/g, "\\$&")}"`;
 }
 
@@ -474,9 +474,12 @@ function parseSshCertificate(
 		);
 		if (principalHeader < 0) return undefined;
 		const principals: string[] = [];
-		const inlinePrincipal = lines[principalHeader]
-			.slice(lines[principalHeader].indexOf(":") + 1)
-			.trim();
+		const inlineValue = lines[principalHeader].slice(
+			lines[principalHeader].indexOf(":") + 1,
+		);
+		const inlinePrincipal = inlineValue.startsWith(" ")
+			? inlineValue.slice(1)
+			: inlineValue;
 		if (inlinePrincipal) principals.push(inlinePrincipal);
 		const principalIndent =
 			lines[principalHeader].match(/^\s*/)?.[0].length ?? 0;
@@ -493,8 +496,11 @@ function parseSshCertificate(
 			) {
 				break;
 			}
-			const principal = line.trim();
-			if (principal) principals.push(principal);
+			// OpenSSH indents principal entries eight spaces beyond the section
+			// heading. Remove only that formatting indentation: trimming would
+			// turn a principal with trailing spaces into a different identity and
+			// discard a whitespace-only extra principal.
+			principals.push(line.slice(principalIndent + 8));
 		}
 		return { publicKeyFingerprint, principals, validAfter, validBefore };
 	} finally {

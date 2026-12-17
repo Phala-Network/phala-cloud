@@ -112,7 +112,9 @@ function createApiFixture(
 			issueCount += 1;
 			const principal =
 				currentInstanceId ??
-				String.fromCharCode("a".charCodeAt(0) + issueCount + 1).repeat(40);
+				(issueCount <= 4
+					? String.fromCharCode("b".charCodeAt(0) + issueCount).repeat(40)
+					: issueCount.toString(16).padStart(40, "0"));
 			const expiresAtSeconds =
 				Math.floor(Date.now() / 1000) +
 				Math.floor((expirations[issueCount - 1] ?? 3_600_000) / 1000);
@@ -385,6 +387,7 @@ describe("SSH certificate command flow", () => {
 				error: string;
 			}> = [
 				{ args: ["-i"], error: "-i requires a private-key path" },
+				{ args: ["-vi"], error: "-i requires a private-key path" },
 				{
 					args: ["-o", "IdentityFile"],
 					error: "IdentityFile requires a private-key path",
@@ -430,48 +433,96 @@ describe("SSH certificate command flow", () => {
 		const api = createApiFixture(directory, [3_600_000]);
 		const equalsIdentity = path.join(directory, "identity=work");
 		const spacedIdentity = path.join(directory, "identity key=work");
+		const clusteredIdentity = path.join(directory, "clustered-identity");
+		runSshKeygen(
+			["-q", "-t", "ed25519", "-N", "", "-f", clusteredIdentity],
+			directory,
+		);
 		for (const identity of [equalsIdentity, spacedIdentity]) {
 			fs.copyFileSync(api.userKey, identity);
 			fs.copyFileSync(`${api.userKey}.pub`, `${identity}.pub`);
 		}
+		const clusteredPublicKey = fs
+			.readFileSync(`${clusteredIdentity}.pub`, "utf8")
+			.trim();
 		try {
-			const forms = [
-				["-i", api.userKey],
-				[`-i${api.userKey}`],
-				["-o", `IdentityFile=${api.userKey}`],
-				["-o", `IdentityFile = ${api.userKey}`],
-				[`-oIdentityFile=${api.userKey}`],
-				["-o", `IdentityFile ${api.userKey}`],
-				["-o", `IdentityFile ${equalsIdentity}`],
-				["-o", `IdentityFile="${spacedIdentity}"`],
-				[`-OIdentityFile=${spacedIdentity}`, "-i", api.userKey],
-				[
-					"-o",
-					`IdentityFile=${api.userKey}`,
-					"-o",
-					"StrictHostKeyChecking=no",
-					"echo",
-					"-i",
-					"-o",
-				],
+			const forms: Array<{ args: string[]; publicKey: string }> = [
+				{ args: ["-i", api.userKey], publicKey: api.publicKey },
+				{ args: [`-i${api.userKey}`], publicKey: api.publicKey },
+				{ args: [`-vi${clusteredIdentity}`], publicKey: clusteredPublicKey },
+				{ args: ["-vvi", clusteredIdentity], publicKey: clusteredPublicKey },
+				{
+					args: [`-voIdentityFile=${clusteredIdentity}`],
+					publicKey: clusteredPublicKey,
+				},
+				{
+					args: ["-o", `IdentityFile=${api.userKey}`],
+					publicKey: api.publicKey,
+				},
+				{
+					args: ["-o", `IdentityFile = ${api.userKey}`],
+					publicKey: api.publicKey,
+				},
+				{ args: [`-oIdentityFile=${api.userKey}`], publicKey: api.publicKey },
+				{
+					args: ["-o", `IdentityFile ${api.userKey}`],
+					publicKey: api.publicKey,
+				},
+				{
+					args: ["-o", `IdentityFile ${equalsIdentity}`],
+					publicKey: api.publicKey,
+				},
+				{
+					args: ["-o", `IdentityFile="${spacedIdentity}"`],
+					publicKey: api.publicKey,
+				},
+				{
+					args: ["-o", `IdentityFile=${spacedIdentity.replace(" ", "\\ ")}`],
+					publicKey: api.publicKey,
+				},
+				{
+					args: ["-o", `IdentityFile=${directory}/"identity key=work"`],
+					publicKey: api.publicKey,
+				},
+				{
+					args: [`-OIdentityFile=${spacedIdentity}`, "-i", api.userKey],
+					publicKey: api.publicKey,
+				},
+				{
+					args: [
+						"-o",
+						`IdentityFile=${api.userKey}`,
+						"-o",
+						"StrictHostKeyChecking=no",
+						"echo",
+						"-i",
+						"-o",
+					],
+					publicKey: api.publicKey,
+				},
 			];
-			for (const args of forms) {
+			for (const [caseIndex, { args, publicKey }] of forms.entries()) {
+				process.env.PHALA_CLOUD_DIR = path.join(
+					directory,
+					"cloud",
+					`case-${caseIndex}`,
+				);
+				const uploadedBefore = api.uploadedPublicKeys.length;
 				const result = makeContext(directory);
 				const code = await sshCommand.run(
 					sshInput({ certificate: true, "--": args }),
 					result.context,
 				);
-				expect(code).toBe(0);
+				if (code !== 0) throw new Error(`${args.join(" ")}: ${result.readErrors()}`);
 				expect(result.readErrors()).toBe("");
+				expect(api.uploadedPublicKeys.slice(uploadedBefore)).toEqual([
+					publicKey,
+				]);
 				if (args.includes("echo")) {
 					expect(result.readOutput()).toContain("echo -i -o");
 					expect(result.readOutput()).toContain("StrictHostKeyChecking=no");
 				}
 			}
-			expect(api.uploadedPublicKeys.length).toBeGreaterThan(0);
-			expect(api.uploadedPublicKeys.every((key) => key === api.publicKey)).toBe(
-				true,
-			);
 		} finally {
 			api.restoreFetch();
 			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
