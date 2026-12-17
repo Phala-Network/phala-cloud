@@ -14,11 +14,13 @@ import {
 import {
 	buildHostname,
 	buildSshOptions,
+	normalizeCvmInfo,
 	CvmNotRunningError,
 	checkLibreSSLEd25519Compatibility,
 	fetchCvmInfo,
 	findDefaultSshKey,
 	hasSshAccess,
+	isLegacyDevOs,
 	NoGatewayError,
 	parseGatewayDomain,
 	selectPort,
@@ -90,6 +92,8 @@ async function runSshCommand(
 		let stableCvmId = instanceId;
 		let certificateFile: string | undefined;
 		let certificatePrincipal: string | undefined;
+		let currentInstanceId: string | undefined;
+		let legacyDevOs = false;
 
 		// Preserve the no-API gateway override for legacy CVMs. Automatic
 		// certificate detection needs the deployed compose; --certificate opts
@@ -101,6 +105,8 @@ async function runSshCommand(
 					const cvmInfo = await fetchCvmInfo(client, cvmId);
 					instanceId = cvmInfo.appId;
 					stableCvmId = cvmInfo.stableCvmId;
+					currentInstanceId = cvmInfo.currentInstanceId;
+					legacyDevOs = isLegacyDevOs(cvmInfo);
 					gatewayDomain = cvmInfo.gatewayDomain;
 					if (!hasSshAccess(cvmInfo)) {
 						logger.warn(
@@ -108,22 +114,31 @@ async function runSshCommand(
 						);
 					}
 				} else {
-					const cvmInfo = (await client.getCvmInfo({ id: cvmId })) as {
-						status?: string;
-						app_id?: string;
-						vm_uuid?: string | null;
-					};
+					const cvmInfo = normalizeCvmInfo(
+						await client.getCvmInfo({ id: cvmId }),
+						cvmId,
+					);
 					if (cvmInfo.status !== "running") {
 						throw new CvmNotRunningError(cvmInfo.status ?? "unknown", cvmId);
 					}
-					stableCvmId = cvmInfo.vm_uuid || cvmInfo.app_id || instanceId;
-					instanceId = cvmInfo.app_id?.replace(/^app_/, "") ?? instanceId;
+					stableCvmId = cvmInfo.stableCvmId;
+					instanceId = cvmInfo.appId;
+					currentInstanceId = cvmInfo.currentInstanceId;
+					legacyDevOs = isLegacyDevOs(cvmInfo);
 				}
 
-				const compose = await client.getCvmComposeFile({ id: cvmId });
-				const certificateMode = composeHasSshUserCaKeys(
-					compose.docker_compose_file ?? "",
-				);
+				if (legacyDevOs && input.certificate) {
+					throw new Error(
+						"SSH certificates are not supported by the dstack 0.5 legacy dev OS.",
+					);
+				}
+				const certificateMode = legacyDevOs
+					? false
+					: composeHasSshUserCaKeys(
+							(await client.getCvmComposeFile({ id: cvmId }))
+								.docker_compose_file ?? "",
+						);
+
 				if (input.certificate && !certificateMode) {
 					throw new Error(
 						"This CVM compose does not declare SSH_USER_CA_KEYS on a dev-box service.",
@@ -149,6 +164,7 @@ async function runSshCommand(
 						cvmId,
 						stableCvmId,
 						issuanceAppId: instanceId,
+						currentInstanceId,
 						publicKey,
 						apiBaseUrl: auth.baseURL,
 						workspace: auth.workspace ?? auth.profileName,
@@ -290,10 +306,22 @@ function findIdentityArgument(
 		const argument = options[index];
 		if (argument === "-i") {
 			const identity = options[index + 1];
-			if (identity) identities.push(identity);
+			if (!identity || identity.startsWith("-")) {
+				throw new Error("SSH option -i requires a private-key path.");
+			}
+			identities.push(identity);
 			index += 1;
 		} else if (argument.startsWith("-i") && argument.length > 2) {
 			identities.push(argument.slice(2));
+		} else if (argument === "-o") {
+			const value = options[index + 1];
+			if (!value) throw new Error("SSH option -o requires a value.");
+			const identity = parseIdentityFileOption(value);
+			if (identity !== undefined) identities.push(identity);
+			index += 1;
+		} else if (argument.toLowerCase().startsWith("-o")) {
+			const identity = parseIdentityFileOption(argument.slice(2));
+			if (identity !== undefined) identities.push(identity);
 		}
 	}
 	if (requireSingleIdentity && identities.length > 1) {
@@ -302,6 +330,24 @@ function findIdentityArgument(
 		);
 	}
 	return identities[0];
+}
+
+function parseIdentityFileOption(value: string): string | undefined {
+	const separator = value.indexOf("=");
+	const name = (
+		separator === -1
+			? value.trim().split(/\s+/, 1)[0]
+			: value.slice(0, separator)
+	).trim();
+	if (name.toLowerCase() !== "identityfile") return undefined;
+	const identity =
+		separator === -1
+			? value.trim().slice(name.length).trim()
+			: value.slice(separator + 1).trim();
+	if (!identity) {
+		throw new Error("SSH option IdentityFile requires a private-key path.");
+	}
+	return identity;
 }
 
 function splitPassThroughArgs(args: string[]): {

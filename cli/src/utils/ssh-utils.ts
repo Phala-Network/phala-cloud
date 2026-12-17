@@ -218,6 +218,26 @@ function resolveEnabledSshAccess(cvm: unknown): boolean {
 	return value === true;
 }
 
+function resolveCurrentInstanceId(cvm: unknown): string | undefined {
+	if (!cvm || typeof cvm !== "object" || !("instance_id" in cvm)) {
+		return undefined;
+	}
+	const instanceId = (cvm as { instance_id?: unknown }).instance_id;
+	return typeof instanceId === "string" && /^[0-9a-f]{40}$/i.test(instanceId)
+		? instanceId.toLowerCase()
+		: undefined;
+}
+
+/** dstack 0.5 dev OS images provide sshd directly and predate dev-box CA support. */
+export function isLegacyDevOs(info: SshAccessInfo): boolean {
+	const image = info.baseImage?.toLowerCase();
+	return (
+		image !== undefined &&
+		(info.isDevImage === true || /(?:^|-)dev(?:-|$)/.test(image)) &&
+		/^(?:dstack-)?(?:dev-)?0\.5(?:\.|$)/.test(image)
+	);
+}
+
 function resolveInstanceId(
 	cvm: unknown,
 	fallbackCvmId: string,
@@ -241,8 +261,41 @@ function resolveInstanceId(
 	return undefined;
 }
 
+/** Normalize CVM API fields used by gateway SSH flows. */
+export function normalizeCvmInfo(cvm: unknown, fallbackCvmId: string) {
+	const instanceId = resolveInstanceId(cvm, fallbackCvmId);
+	if (!instanceId) {
+		throw new Error("CVM does not have an app_id usable for gateway SSH/SCP.");
+	}
+	const { baseImage, isDev } = resolveBaseImageAndDevFlag(cvm);
+	const vmUuid =
+		cvm &&
+		typeof cvm === "object" &&
+		"vm_uuid" in cvm &&
+		typeof (cvm as { vm_uuid?: unknown }).vm_uuid === "string"
+			? (cvm as { vm_uuid: string }).vm_uuid
+			: undefined;
+	const status =
+		cvm &&
+		typeof cvm === "object" &&
+		"status" in cvm &&
+		typeof (cvm as { status?: unknown }).status === "string"
+			? (cvm as { status: string }).status
+			: undefined;
+	return {
+		appId: instanceId,
+		stableCvmId: vmUuid || instanceId,
+		gatewayDomain: resolveGatewayDomain(cvm),
+		status,
+		baseImage,
+		isDevImage: isDev,
+		enabledSshAccess: resolveEnabledSshAccess(cvm),
+		currentInstanceId: resolveCurrentInstanceId(cvm),
+	};
+}
+
 /**
- * Fetch CVM info from API and validate it's ready for connection
+ * Fetch CVM info from API and validate it's ready for connection.
  * @throws {NoGatewayError} if CVM has no gateway
  * @throws {CvmNotRunningError} if CVM is not running
  */
@@ -250,37 +303,17 @@ export async function fetchCvmInfo<V extends ApiVersion>(
 	client: Client<V>,
 	cvmId: string,
 ) {
-	const cvm = await client.getCvmInfo({ id: cvmId });
-
-	const gatewayDomain = resolveGatewayDomain(cvm);
+	const info = normalizeCvmInfo(await client.getCvmInfo({ id: cvmId }), cvmId);
+	const gatewayDomain = info.gatewayDomain;
 	if (!gatewayDomain) {
 		throw new NoGatewayError(cvmId);
 	}
 
-	if (cvm.status !== "running") {
-		throw new CvmNotRunningError(cvm.status, cvmId);
+	if (info.status !== "running") {
+		throw new CvmNotRunningError(info.status ?? "unknown", cvmId);
 	}
 
-	const { baseImage, isDev } = resolveBaseImageAndDevFlag(cvm);
-	const instanceId = resolveInstanceId(cvm, cvmId);
-	if (!instanceId) {
-		throw new Error("CVM does not have an app_id usable for gateway SSH/SCP.");
-	}
-
-	const vmUuid =
-		cvm && typeof cvm === "object" && "vm_uuid" in cvm &&
-		typeof (cvm as { vm_uuid?: unknown }).vm_uuid === "string"
-			? (cvm as { vm_uuid: string }).vm_uuid
-			: undefined;
-	return {
-		appId: instanceId,
-		stableCvmId: vmUuid ?? instanceId,
-		gatewayDomain,
-		status: cvm.status,
-		baseImage,
-		isDevImage: isDev,
-		enabledSshAccess: resolveEnabledSshAccess(cvm),
-	};
+	return { ...info, gatewayDomain };
 }
 
 /**

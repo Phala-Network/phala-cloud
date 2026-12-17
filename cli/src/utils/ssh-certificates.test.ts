@@ -19,7 +19,11 @@ import {
 } from "./ssh-certificates";
 
 function sshKeygen(args: string[], cwd: string): string {
-	const result = spawnSync("ssh-keygen", args, { cwd, encoding: "utf8" });
+	const result = spawnSync("ssh-keygen", args, {
+		cwd,
+		encoding: "utf8",
+		env: { ...process.env, TZ: "UTC" },
+	});
 	if (result.error || result.status !== 0) {
 		throw new Error(
 			result.stderr || result.error?.message || "ssh-keygen failed",
@@ -32,6 +36,8 @@ function createSignedCertificate(
 	directory: string,
 	keyName: string,
 	id: string,
+	principal = "a".repeat(40),
+	validity = "+1h",
 ): string {
 	const privateKey = path.join(directory, keyName);
 	if (!fs.existsSync(privateKey)) {
@@ -49,14 +55,27 @@ function createSignedCertificate(
 			"-I",
 			id,
 			"-n",
-			"a".repeat(40),
+			principal,
 			"-V",
-			"+1h",
+			validity,
 			`${privateKey}.pub`,
 		],
 		directory,
 	);
 	return fs.readFileSync(`${privateKey}-cert.pub`, "utf8").trim();
+}
+
+function certificateExpiresAt(certificate: string, directory: string): string {
+	const certPath = path.join(directory, `expiry-${Math.random()}.pub`);
+	try {
+		fs.writeFileSync(certPath, `${certificate}\n`);
+		const details = sshKeygen(["-L", "-f", certPath], directory);
+		const match = details.match(/^\s*Valid:\s+from\s+\S+\s+to\s+(\S+)\s*$/m);
+		if (!match) throw new Error("Unable to read certificate validity");
+		return new Date(`${match[1]}Z`).toISOString();
+	} finally {
+		fs.rmSync(certPath, { force: true });
+	}
 }
 
 describe("SSH certificate files and cache invariants", () => {
@@ -142,9 +161,9 @@ describe("SSH certificate files and cache invariants", () => {
 			const publicKey = getSshPublicKey(path.join(certDirectory, "identity"));
 			const response = {
 				certificate,
-				expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+				expires_at: certificateExpiresAt(certificate, certDirectory),
 				app_id: "a".repeat(40),
-				principal: "b".repeat(40),
+				principal: "a".repeat(40),
 				principal_type: "instance_id" as const,
 				key_id: "test-ca-1",
 			};
@@ -170,13 +189,360 @@ describe("SSH certificate files and cache invariants", () => {
 			const first = await getOrIssueCvmSshCertificate(options);
 			const second = await getOrIssueCvmSshCertificate(options);
 			expect(issues).toBe(1);
-			expect(second.certificate.principal).toBe("b".repeat(40));
+			expect(second.certificate.principal).toBe("a".repeat(40));
 			expect(fs.statSync(first.certificateFile).mode & 0o777).toBe(0o600);
 			const cache = fs.readFileSync(
 				getCertificateCachePath(first.cacheKey),
 				"utf8",
 			);
 			expect(cache).not.toContain("private-api-token-value");
+		} finally {
+			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("keeps concurrent cold-cache certificates in distinct immutable files", async () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "phala-ssh-race-"));
+		const previousDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = directory;
+		try {
+			const certificateA = createSignedCertificate(
+				directory,
+				"identity",
+				"issue-a",
+				"b".repeat(40),
+			);
+			const certificateB = createSignedCertificate(
+				directory,
+				"identity",
+				"issue-b",
+				"b".repeat(40),
+			);
+			const publicKey = getSshPublicKey(path.join(directory, "identity"));
+			const responses = [certificateA, certificateB].map((certificate) => ({
+				certificate,
+				expires_at: certificateExpiresAt(certificate, directory),
+				app_id: "a".repeat(40),
+				principal: "b".repeat(40),
+				principal_type: "instance_id" as const,
+				key_id: "test-ca",
+			}));
+			let issues = 0;
+			const client = {
+				issueCvmSshCertificate: async () => responses[issues++],
+			} as unknown as Parameters<
+				typeof getOrIssueCvmSshCertificate
+			>[0]["client"];
+			const options = {
+				client,
+				cvmId: "app_test",
+				stableCvmId: "vm-race",
+				issuanceAppId: "a".repeat(40),
+				publicKey,
+				apiBaseUrl: "https://api.example.test",
+				workspace: "workspace-race",
+				credential: "race-token",
+			};
+
+			const results = await Promise.all([
+				getOrIssueCvmSshCertificate(options),
+				getOrIssueCvmSshCertificate(options),
+			]);
+			expect(issues).toBe(2);
+			expect(results[0].certificateFile).not.toBe(results[1].certificateFile);
+			for (const result of results) {
+				expect(fs.readFileSync(result.certificateFile, "utf8").trim()).toBe(
+					result.certificate.certificate,
+				);
+			}
+
+			const subsequent = await getOrIssueCvmSshCertificate(options);
+			expect(issues).toBe(2);
+			expect(fs.readFileSync(subsequent.certificateFile, "utf8").trim()).toBe(
+				subsequent.certificate.certificate,
+			);
+		} finally {
+			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("reissues an instance certificate when the current 40-hex instance changes, but keeps app certificates", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-instance-"),
+		);
+		const previousDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = directory;
+		try {
+			sshKeygen(
+				[
+					"-q",
+					"-t",
+					"ed25519",
+					"-N",
+					"",
+					"-f",
+					path.join(directory, "identity"),
+				],
+				directory,
+			);
+			const publicKey = getSshPublicKey(path.join(directory, "identity"));
+			const oldPrincipal = "b".repeat(40);
+			const currentPrincipal = "c".repeat(40);
+			const instanceResponses = [oldPrincipal, currentPrincipal].map(
+				(principal, index) => {
+					const certificate = createSignedCertificate(
+						directory,
+						"identity",
+						`instance-${index}`,
+						principal,
+					);
+					return {
+						certificate,
+						expires_at: certificateExpiresAt(certificate, directory),
+						app_id: "a".repeat(40),
+						principal,
+						principal_type: "instance_id" as const,
+						key_id: "test-ca",
+					};
+				},
+			);
+			let instanceIssues = 0;
+			const instanceClient = {
+				issueCvmSshCertificate: async () => instanceResponses[instanceIssues++],
+			} as unknown as Parameters<
+				typeof getOrIssueCvmSshCertificate
+			>[0]["client"];
+			const instanceOptions = {
+				client: instanceClient,
+				cvmId: "app_test",
+				stableCvmId: "vm-instance",
+				issuanceAppId: "a".repeat(40),
+				publicKey,
+				apiBaseUrl: "https://api.example.test",
+				workspace: "workspace-instance",
+				credential: "instance-token",
+			};
+			await getOrIssueCvmSshCertificate(instanceOptions);
+			const reissued = await getOrIssueCvmSshCertificate({
+				...instanceOptions,
+				currentInstanceId: currentPrincipal,
+			});
+			expect(reissued.certificate.principal).toBe(currentPrincipal);
+			expect(instanceIssues).toBe(2);
+
+			const appCertificate = createSignedCertificate(
+				directory,
+				"identity",
+				"app-principal",
+				"a".repeat(40),
+			);
+			const appResponse = {
+				certificate: appCertificate,
+				expires_at: certificateExpiresAt(appCertificate, directory),
+				app_id: "a".repeat(40),
+				principal: "a".repeat(40),
+				principal_type: "app_id" as const,
+				key_id: "test-ca",
+			};
+			let appIssues = 0;
+			const appClient = {
+				issueCvmSshCertificate: async () => {
+					appIssues += 1;
+					return appResponse;
+				},
+			} as unknown as Parameters<
+				typeof getOrIssueCvmSshCertificate
+			>[0]["client"];
+			const appOptions = {
+				...instanceOptions,
+				client: appClient,
+				workspace: "workspace-app-principal",
+				credential: "app-token",
+				currentInstanceId: currentPrincipal,
+			};
+			await getOrIssueCvmSshCertificate(appOptions);
+			await getOrIssueCvmSshCertificate(appOptions);
+			expect(appIssues).toBe(1);
+		} finally {
+			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("rejects issued certificates with wrong, multiple, or expired principals and mismatched expiry", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-validity-"),
+		);
+		const previousDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = directory;
+		try {
+			sshKeygen(
+				[
+					"-q",
+					"-t",
+					"ed25519",
+					"-N",
+					"",
+					"-f",
+					path.join(directory, "identity"),
+				],
+				directory,
+			);
+			const publicKey = getSshPublicKey(path.join(directory, "identity"));
+			const invalidResponses = [
+				{
+					certificate: createSignedCertificate(
+						directory,
+						"identity",
+						"wrong-principal",
+						"b".repeat(40),
+					),
+					principal: "c".repeat(40),
+					validity: undefined,
+				},
+				{
+					certificate: createSignedCertificate(
+						directory,
+						"identity",
+						"multiple-principals",
+						`${"b".repeat(40)},${"c".repeat(40)}`,
+					),
+					principal: "b".repeat(40),
+					validity: undefined,
+				},
+				{
+					certificate: createSignedCertificate(
+						directory,
+						"identity",
+						"expired",
+						"b".repeat(40),
+						"-2h:-1h",
+					),
+					principal: "b".repeat(40),
+					validity: undefined,
+				},
+				{
+					certificate: createSignedCertificate(
+						directory,
+						"identity",
+						"expiry-mismatch",
+						"b".repeat(40),
+						"+10m",
+					),
+					principal: "b".repeat(40),
+					validity: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+				},
+			];
+			for (const [index, invalid] of invalidResponses.entries()) {
+				const response = {
+					certificate: invalid.certificate,
+					expires_at:
+						invalid.validity ??
+						certificateExpiresAt(invalid.certificate, directory),
+					app_id: "a".repeat(40),
+					principal: invalid.principal,
+					principal_type: "instance_id" as const,
+					key_id: "test-ca",
+				};
+				const client = {
+					issueCvmSshCertificate: async () => response,
+				} as unknown as Parameters<
+					typeof getOrIssueCvmSshCertificate
+				>[0]["client"];
+				await expect(
+					getOrIssueCvmSshCertificate({
+						client,
+						cvmId: "app_test",
+						stableCvmId: `vm-invalid-${index}`,
+						issuanceAppId: "a".repeat(40),
+						publicKey,
+						apiBaseUrl: "https://api.example.test",
+						workspace: "workspace-validity",
+						credential: "validity-token",
+					}),
+				).rejects.toThrow(/principal or validity/);
+			}
+		} finally {
+			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("recovers cleanly when a renewal request fails", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-retry-"),
+		);
+		const previousDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = directory;
+		try {
+			const certificate = createSignedCertificate(
+				directory,
+				"identity",
+				"near-expiry",
+				"b".repeat(40),
+				"-1m:+4m",
+			);
+			const renewedCertificate = createSignedCertificate(
+				directory,
+				"identity",
+				"renewed",
+				"c".repeat(40),
+			);
+			const publicKey = getSshPublicKey(path.join(directory, "identity"));
+			const oldResponse = {
+				certificate,
+				expires_at: certificateExpiresAt(certificate, directory),
+				app_id: "a".repeat(40),
+				principal: "b".repeat(40),
+				principal_type: "instance_id" as const,
+				key_id: "test-ca",
+			};
+			const newResponse = {
+				...oldResponse,
+				certificate: renewedCertificate,
+				expires_at: certificateExpiresAt(renewedCertificate, directory),
+				principal: "c".repeat(40),
+			};
+			let issues = 0;
+			const client = {
+				issueCvmSshCertificate: async () => {
+					issues += 1;
+					if (issues === 1) return oldResponse;
+					if (issues === 2) throw new Error("temporary issuance failure");
+					return newResponse;
+				},
+			} as unknown as Parameters<
+				typeof getOrIssueCvmSshCertificate
+			>[0]["client"];
+			const options = {
+				client,
+				cvmId: "app_test",
+				stableCvmId: "vm-retry",
+				issuanceAppId: "a".repeat(40),
+				publicKey,
+				apiBaseUrl: "https://api.example.test",
+				workspace: "workspace-retry",
+				credential: "retry-token",
+			};
+			const first = await getOrIssueCvmSshCertificate(options);
+			await expect(getOrIssueCvmSshCertificate(options)).rejects.toThrow(
+				"temporary issuance failure",
+			);
+			expect(fs.readFileSync(first.certificateFile, "utf8").trim()).toBe(
+				certificate,
+			);
+			const retried = await getOrIssueCvmSshCertificate(options);
+			expect(issues).toBe(3);
+			expect(retried.certificate.principal).toBe("c".repeat(40));
+			expect(fs.readFileSync(retried.certificateFile, "utf8").trim()).toBe(
+				renewedCertificate,
+			);
 		} finally {
 			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
 			else process.env.PHALA_CLOUD_DIR = previousDir;
@@ -206,6 +572,16 @@ describe("SSH certificate files and cache invariants", () => {
 		try {
 			fs.mkdirSync(path.dirname(cachePath), { recursive: true });
 			fs.writeFileSync(cachePath, JSON.stringify(cached), { mode: 0o600 });
+			expect(loadCachedSshCertificate(cacheKey)).toBeUndefined();
+			fs.writeFileSync(
+				cachePath,
+				JSON.stringify({
+					...cached,
+					expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+					principal: "b".repeat(40),
+					principal_type: "instance_id",
+				}),
+			);
 			expect(loadCachedSshCertificate(cacheKey)).toBeUndefined();
 			fs.writeFileSync(
 				cachePath,
