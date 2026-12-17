@@ -253,6 +253,17 @@ const INSTANCE_TYPES = {
 		{ name: "gpu", items: [instanceType("h200.small", true)], total: 1 },
 	],
 };
+const REGISTERED_SSH_KEY = {
+	id: "sshkey_test",
+	user_id: "user_test",
+	name: "test-key",
+	public_key: "ssh-ed25519 AAAA test@example",
+	fingerprint: "SHA256:test",
+	key_type: "ssh-ed25519",
+	source: "manual",
+	created_at: "2026-01-01T00:00:00Z",
+	updated_at: "2026-01-01T00:00:00Z",
+};
 
 let server: ReturnType<typeof Bun.serve>;
 let requests: Recorded[] = [];
@@ -324,6 +335,11 @@ beforeAll(async () => {
 			}
 			if (req.method === "GET" && url.pathname === "/api/v1/instance-types") {
 				return instanceTypesResponse();
+			}
+			if (req.method === "GET" && url.pathname === "/api/v1/user/ssh-keys") {
+				return respondGet
+					? respondGet(url.pathname)
+					: Response.json([REGISTERED_SSH_KEY]);
 			}
 			if (req.method === "PATCH" && url.pathname.startsWith("/api/v1/cvms/")) {
 				return Response.json({
@@ -2363,15 +2379,11 @@ describe("phala deploy (create)", () => {
 		expect("docker_compose_file" in composeFile).toBe(false);
 	});
 
-	test("injects the dev-box service when --dev-os targets dstack 0.6+", async () => {
-		const pubkeyPath = path.join(tmpDir, "id_ed25519.pub");
-		await fs.writeFile(pubkeyPath, "ssh-ed25519 AAAA test@example\n");
-
+	test("injects the certificate dev-box service when --dev-os targets dstack 0.6+", async () => {
 		const { exitCode, failure } = await deploy({
 			compose: composePath,
 			devOs: true,
 			image: "dstack-0.6.0",
-			sshPubkey: pubkeyPath,
 		});
 
 		expect(failure).toBeUndefined();
@@ -2380,12 +2392,13 @@ describe("phala deploy (create)", () => {
 		const composeFile = body.compose_file as Record<string, unknown>;
 		const compose = composeFile.docker_compose_file as string;
 		expect(compose).toContain(`${COMPOSE}  dev-box:`);
-		expect(compose).toContain(
-			"- SSH_AUTHORIZED_KEYS=${DSTACK_AUTHORIZED_KEYS}",
-		);
+		expect(compose).toContain("/var/run/dstack.sock:/var/run/dstack.sock");
 		expect(compose).toContain("volumes:\n  ssh-host-keys:\n  home:");
-		// The dev box reads the key through the env var, which must be allowed.
-		expect(composeFile.allowed_envs).toEqual(["DSTACK_AUTHORIZED_KEYS"]);
+		expect(compose).not.toContain("environment:");
+		expect(compose).not.toContain("SSH_AUTHORIZED_KEYS");
+		expect(compose).not.toContain("DSTACK_AUTHORIZED_KEYS");
+		expect(composeFile.allowed_envs).toEqual([]);
+		expect(composeFile).not.toHaveProperty("port_policy");
 		expect(body.prefer_dev).toBe(false);
 	});
 
@@ -2418,7 +2431,7 @@ describe("phala deploy (create)", () => {
 		expect(requests.some((request) => request.method === "POST")).toBe(false);
 	});
 
-	test("does not inject a local key into a 0.6 dev box", async () => {
+	test("does not inject a local key into a certificate dev box", async () => {
 		const { exitCode, failure } = await deploy({
 			compose: composePath,
 			devOs: true,
@@ -2429,10 +2442,10 @@ describe("phala deploy (create)", () => {
 		expect(exitCode).toBe(0);
 		const body = prepareRequest().body as Record<string, unknown>;
 		const composeFile = body.compose_file as Record<string, unknown>;
-		// Keys travel through user_config: the backend authorizes every account
-		// key when the request carries no ssh_key_ids.
+		// The key list comes from the registered account key set, not an env.
 		expect(composeFile.allowed_envs).toEqual([]);
 		expect("ssh_key_ids" in body).toBe(false);
+		expect(composeFile).not.toHaveProperty("port_policy");
 	});
 
 	describe("local SSH keys", () => {
@@ -2530,15 +2543,11 @@ describe("phala deploy (create)", () => {
 		});
 	});
 
-	test("records the dev OS choice so a later update keeps the dev box", async () => {
-		const pubkeyPath = path.join(tmpDir, "id_ed25519.pub");
-		await fs.writeFile(pubkeyPath, "ssh-ed25519 AAAA test@example\n");
-
+	test("records the certificate dev-box choice so a later update keeps it", async () => {
 		const { exitCode, failure } = await deploy({
 			compose: composePath,
 			devOs: true,
 			image: "dstack-0.6.0",
-			sshPubkey: pubkeyPath,
 		});
 
 		expect(failure).toBeUndefined();
@@ -2546,6 +2555,37 @@ describe("phala deploy (create)", () => {
 		// Keyed by the server's vm_uuid: the record is what an update without
 		// the flag works from.
 		expect(recallDevOsMode(CREATED_CVM.vm_uuid)).toBe("dev-box");
+	});
+
+	test("rejects --ssh-pubkey for a certificate-only dev box", async () => {
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			devOs: true,
+			image: "dstack-0.6.0",
+			sshPubkey: "public-key.pub",
+		});
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain(
+			"Certificate-only SSH cannot use --ssh-pubkey",
+		);
+		expect(requests.some((request) => request.method === "POST")).toBe(false);
+	});
+
+	test("refuses a certificate dev box when the account has no registered key", async () => {
+		respondGet = (path) =>
+			path === "/api/v1/user/ssh-keys" ? Response.json([]) : Response.json({});
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			devOs: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain(
+			"no registered SSH keys to authorize",
+		);
+		expect(requests.some((request) => request.method === "POST")).toBe(false);
 	});
 
 	test("--dev without --image pins the newest dev-box release and writes the compose back", async () => {

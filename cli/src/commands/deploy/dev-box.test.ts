@@ -11,7 +11,8 @@ import {
 	composeHasDevBox,
 	composeHasDevBoxMarkers,
 	composeHasSshUserCaKeys,
-	DEV_BOX_IMAGE,
+	composeHasCanonicalCertificateDevBox,
+	DEV_BOX_IMAGE as CERTIFICATE_DEV_BOX_IMAGE,
 	findOsImage,
 	injectDevBoxService,
 	isCanonicalDevBoxService,
@@ -20,18 +21,20 @@ import {
 	resolveDevOsPlan,
 } from "./dev-box";
 
+const DEV_BOX_IMAGE =
+	"ghcr.io/dstack-tee/dstack-dev-box:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291";
+
 const DEV_BOX_SERVICE = `  dev-box:
-    image: ${DEV_BOX_IMAGE}
+    image: ${CERTIFICATE_DEV_BOX_IMAGE}
     restart: unless-stopped
     privileged: true
     pid: host
     network_mode: host
     uts: host
-    environment:
-      - SSH_AUTHORIZED_KEYS=\${DSTACK_AUTHORIZED_KEYS}
     volumes:
       - /:/host:rslave
       - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/dstack.sock:/var/run/dstack.sock
       - /dev/pts:/dev/pts
       - ssh-host-keys:/etc/ssh/host-keys
       - home:/root`;
@@ -232,10 +235,15 @@ describe("parseImageVersion", () => {
 });
 
 describe("injectDevBoxService", () => {
-	test("adds the canonical dev-box service and the volumes it mounts", () => {
-		expect(injectDevBoxService(SERVICES_ONLY)).toBe(
+	test("adds the certificate dev-box service without environment keys", () => {
+		const injected = injectDevBoxService(SERVICES_ONLY);
+		expect(injected).toBe(
 			`${SERVICES_ONLY}\n${DEV_BOX_SERVICE}\nvolumes:\n  ssh-host-keys:\n  home:`,
 		);
+		expect(injected).toContain("/var/run/dstack.sock:/var/run/dstack.sock");
+		expect(injected).not.toContain("environment:");
+		expect(injected).not.toContain("SSH_AUTHORIZED_KEYS");
+		expect(injected).not.toContain("DSTACK_AUTHORIZED_KEYS");
 	});
 
 	test("keeps the top-level keys that follow services", () => {
@@ -615,8 +623,9 @@ volumes:
 		const injected = injectDevBoxService(compose);
 
 		expect(injected).toContain("    dev-box:\n        image: ");
+		expect(injected).not.toContain("environment:");
 		expect(injected).toContain(
-			"        environment:\n            - SSH_AUTHORIZED_KEYS=",
+			"            - /var/run/dstack.sock:/var/run/dstack.sock",
 		);
 	});
 
@@ -860,7 +869,7 @@ services:
 		expect(composeHasDevBoxMarkers(jsonCompose)).toBe(true);
 	});
 
-	test("requires SSH_USER_CA_KEYS on a marked dev-box service", () => {
+	test("requires SSH_USER_CA_KEYS on a marked legacy dev-box service", () => {
 		const compose = MARKED_BOX.replace(
 			/^([ \t]*)- MY_KEYS=.*$/m,
 			"$1- SSH_USER_CA_KEYS=ssh-ed25519 AAAA",
@@ -883,6 +892,99 @@ services:
 		expect(
 			composeHasSshUserCaKeys(compose.replace("    privileged: true\n", "")),
 		).toBe(false);
+	});
+
+	test("does not report certificate mode from the image pin alone", () => {
+		const compose = `services:
+  dev-box:
+    image: ${CERTIFICATE_DEV_BOX_IMAGE}
+    privileged: true
+    pid: host
+    network_mode: host
+    uts: host
+`;
+
+		expect(composeHasSshUserCaKeys(compose)).toBe(false);
+		expect(composeHasCanonicalCertificateDevBox(compose)).toBe(false);
+	});
+
+	test("recognizes only the canonical certificate template without environment", () => {
+		const compose = `services:\n${DEV_BOX_SERVICE}\nvolumes:\n  ssh-host-keys:\n  home:\n`;
+		expect(composeHasCanonicalCertificateDevBox(compose)).toBe(true);
+		expect(composeHasDevBox(compose)).toBe(true);
+		expect(
+			composeHasCanonicalCertificateDevBox(
+				compose.replace(
+					"    network_mode: host\n",
+					"    network_mode: host\n    environment: null\n",
+				),
+			),
+		).toBe(false);
+		expect(
+			composeHasDevBox(
+				compose.replace(
+					"    network_mode: host\n",
+					"    network_mode: host\n    environment: null\n",
+				),
+			),
+		).toBe(false);
+		expect(
+			composeHasCanonicalCertificateDevBox(
+				compose.replace(
+					"    network_mode: host\n",
+					"    network_mode: host\n    environment:\n      - SSH_USER_CA_KEYS=ssh-ed25519 AAAA\n",
+				),
+			),
+		).toBe(false);
+	});
+
+	test.each([
+		[
+			"extra service key",
+			(compose: string) =>
+				compose.replace(
+					"    restart: unless-stopped\n",
+					"    restart: unless-stopped\n    container_name: custom\n",
+				),
+		],
+		[
+			"wrong restart policy",
+			(compose: string) =>
+				compose.replace("restart: unless-stopped", "restart: always"),
+		],
+		[
+			"missing rslave",
+			(compose: string) => compose.replace("/:/host:rslave", "/:/host"),
+		],
+		[
+			"extra mount",
+			(compose: string) =>
+				compose.replace(
+					"      - home:/root",
+					"      - home:/root\n      - /tmp:/extra",
+				),
+		],
+		[
+			"duplicate mount",
+			(compose: string) =>
+				compose.replace(
+					"      - home:/root",
+					"      - home:/root\n      - home:/root",
+				),
+		],
+	])("rejects a certificate service with %s", (_name, alter) => {
+		const compose = `services:\n${DEV_BOX_SERVICE}\nvolumes:\n  ssh-host-keys:\n  home:\n`;
+		expect(composeHasCanonicalCertificateDevBox(alter(compose))).toBe(false);
+		expect(composeHasDevBox(alter(compose))).toBe(false);
+	});
+
+	test("recognizes a canonical certificate service after the server adds valid CA keys", () => {
+		const compose = `services:\n${DEV_BOX_SERVICE.replace(
+			"    volumes:",
+			"    environment:\n      SSH_USER_CA_KEYS: 'ssh-ed25519 AAAA comment'\n    volumes:",
+		)}\nvolumes:\n  ssh-host-keys:\n  home:\n`;
+		expect(composeHasDevBox(compose)).toBe(true);
+		expect(composeHasSshUserCaKeys(compose)).toBe(true);
 	});
 });
 
