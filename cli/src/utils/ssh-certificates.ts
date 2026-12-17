@@ -201,11 +201,14 @@ export function fingerprintCredential(credential: string): string {
 	return createHash("sha256").update(credential).digest("hex");
 }
 
-function certificateExportPath(cacheKey: string, outputPath: string): string {
+function certificateExportDirectory(
+	cacheKey: string,
+	outputPath: string,
+): string {
 	const name = createHash("sha256")
 		.update(JSON.stringify({ cacheKey, outputPath: path.resolve(outputPath) }))
 		.digest("hex");
-	return path.join(certificateCacheDir(), "exports", `${name}.json`);
+	return path.join(certificateCacheDir(), "exports", name);
 }
 
 export function sshCertificateFileFingerprint(contents: string): string {
@@ -216,39 +219,105 @@ export function certificateExportFingerprint(certificate: string): string {
 	return sshCertificateFileFingerprint(`${certificate.trim()}\n`);
 }
 
-export function loadSshCertificateExportFingerprints(
+function certificateExportReceiptPath(
 	cacheKey: string,
 	outputPath: string,
-): string[] {
+	fingerprint: string,
+): string {
+	return path.join(
+		certificateExportDirectory(cacheKey, outputPath),
+		`${fingerprint}.json`,
+	);
+}
+
+/** Verify one immutable ownership receipt without enumerating historical exports. */
+export function hasSshCertificateExportReceipt(
+	cacheKey: string,
+	outputPath: string,
+	fingerprint: string,
+): boolean {
+	if (!/^[0-9a-f]{64}$/.test(fingerprint)) return false;
+	const directory = certificateExportDirectory(cacheKey, outputPath);
+	const receiptPath = certificateExportReceiptPath(
+		cacheKey,
+		outputPath,
+		fingerprint,
+	);
 	try {
-		const value: unknown = JSON.parse(
-			fs.readFileSync(certificateExportPath(cacheKey, outputPath), "utf8"),
-		);
-		if (!value || typeof value !== "object" || !("fingerprints" in value)) {
-			return [];
+		const directoryStat = fs.lstatSync(directory);
+		const receiptStat = fs.lstatSync(receiptPath);
+		if (
+			!directoryStat.isDirectory() ||
+			directoryStat.isSymbolicLink() ||
+			(process.getuid && directoryStat.uid !== process.getuid()) ||
+			!receiptStat.isFile() ||
+			receiptStat.isSymbolicLink() ||
+			(process.getuid && receiptStat.uid !== process.getuid())
+		) {
+			return false;
 		}
-		const fingerprints = (value as { fingerprints?: unknown }).fingerprints;
-		return Array.isArray(fingerprints) &&
-			fingerprints.every(
-				(fingerprint) =>
-					typeof fingerprint === "string" && /^[0-9a-f]{64}$/.test(fingerprint),
-			)
-			? fingerprints
-			: [];
+		const receipt: unknown = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+		return (
+			typeof receipt === "object" &&
+			receipt !== null &&
+			"fingerprint" in receipt &&
+			receipt.fingerprint === fingerprint
+		);
 	} catch {
-		return [];
+		return false;
 	}
 }
 
-export function storeSshCertificateExportFingerprints(
+/** Atomically store immutable proof scoped to this cache identity and output path. */
+export function storeSshCertificateExportReceipt(
 	cacheKey: string,
 	outputPath: string,
-	fingerprints: readonly string[],
+	fingerprint: string,
 ): void {
-	atomicWritePrivateFile(
-		certificateExportPath(cacheKey, outputPath),
-		`${JSON.stringify({ fingerprints: [...new Set(fingerprints)] }, null, 2)}\n`,
+	if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
+		throw new Error("Invalid SSH certificate export fingerprint.");
+	}
+	const directory = certificateExportDirectory(cacheKey, outputPath);
+	ensurePrivateDirectory(directory);
+	const receiptPath = certificateExportReceiptPath(
+		cacheKey,
+		outputPath,
+		fingerprint,
 	);
+	const temporaryPath = path.join(
+		directory,
+		`.${fingerprint}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
+	);
+	try {
+		fs.writeFileSync(temporaryPath, `${JSON.stringify({ fingerprint })}\n`, {
+			encoding: "utf8",
+			mode: 0o600,
+			flag: "wx",
+		});
+		fs.linkSync(temporaryPath, receiptPath);
+	} catch (error) {
+		if (
+			!(error instanceof Error) ||
+			!("code" in error) ||
+			error.code !== "EEXIST"
+		) {
+			throw error;
+		}
+		if (!hasSshCertificateExportReceipt(cacheKey, outputPath, fingerprint)) {
+			throw new Error(
+				`Refusing to use an invalid SSH certificate receipt: ${receiptPath}`,
+			);
+		}
+	} finally {
+		if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
+	}
+}
+
+/** Format a path as an OpenSSH config value for the CertificateFile option. */
+export function sshCertificateFileOption(filePath: string): string {
+	const resolvedPath = resolveSshIdentityPath(filePath);
+	if (!/[\s#"\\]/.test(resolvedPath)) return `CertificateFile=${resolvedPath}`;
+	return `CertificateFile="${resolvedPath.replace(/["\\]/g, "\\$&")}"`;
 }
 
 export async function getOrIssueCvmSshCertificate(options: {
@@ -409,9 +478,21 @@ function parseSshCertificate(
 			.slice(lines[principalHeader].indexOf(":") + 1)
 			.trim();
 		if (inlinePrincipal) principals.push(inlinePrincipal);
+		const principalIndent =
+			lines[principalHeader].match(/^\s*/)?.[0].length ?? 0;
 		for (let index = principalHeader + 1; index < lines.length; index += 1) {
 			const line = lines[index];
-			if (/^\s*(Critical Options|Extensions|.*):\s*/.test(line)) break;
+			const indentation = line.match(/^\s*/)?.[0].length ?? 0;
+			const heading = line.trim();
+			// OpenSSH indents principal values farther than section headings. Only
+			// recognize known section headings at the section's indentation: a
+			// principal itself may legally contain a colon.
+			if (
+				indentation <= principalIndent &&
+				/^(Critical Options|Extensions):/.test(heading)
+			) {
+				break;
+			}
 			const principal = line.trim();
 			if (principal) principals.push(principal);
 		}
@@ -456,10 +537,16 @@ export function certificateMatchesPublicKey(
 export function writeSshCertificateFile(
 	filePath: string,
 	certificate: string,
-	previousFingerprints: readonly string[] = [],
+	ownership:
+		| readonly string[]
+		| {
+				readonly hasReceipt: (fingerprint: string) => boolean;
+				readonly storeReceipt: (fingerprint: string) => void;
+		  } = [],
 ): void {
 	const resolvedPath = resolveSshIdentityPath(filePath);
 	const content = `${certificate.trim()}\n`;
+	const usesReceipts = "hasReceipt" in ownership;
 	// The destination may not exist yet. Validate the new certificate through a
 	// temporary file before creating or replacing the requested path.
 	const directory = path.dirname(resolvedPath);
@@ -501,20 +588,47 @@ export function writeSshCertificateFile(
 					`Refusing to replace a certificate not owned by this user: ${resolvedPath}`,
 				);
 			}
-			const currentFingerprint = sshCertificateFileFingerprint(
-				fs.readFileSync(resolvedPath, "utf8"),
-			);
-			if (!previousFingerprints.includes(currentFingerprint)) {
+			const currentContents = fs.readFileSync(resolvedPath, "utf8");
+			const currentFingerprint = sshCertificateFileFingerprint(currentContents);
+			const owned = usesReceipts
+				? ownership.hasReceipt(currentFingerprint)
+				: ownership.includes(currentFingerprint);
+			if (!owned) {
 				throw new Error(
 					`Refusing to overwrite an unrelated file: ${resolvedPath}`,
 				);
 			}
+			if (currentContents === content && (stat.mode & 0o777) === 0o600) {
+				return;
+			}
+			// Keep the authorized file present until the fully written private temp
+			// atomically replaces it. Recheck the path identity before rename so a
+			// changed destination is not replaced based on stale validation.
+			const currentStat = fs.lstatSync(resolvedPath);
+			if (
+				!currentStat.isFile() ||
+				currentStat.isSymbolicLink() ||
+				currentStat.dev !== stat.dev ||
+				currentStat.ino !== stat.ino ||
+				(process.getuid && currentStat.uid !== process.getuid()) ||
+				sshCertificateFileFingerprint(fs.readFileSync(resolvedPath, "utf8")) !==
+					currentFingerprint
+			) {
+				throw new Error(
+					`Refusing to replace a changed certificate path: ${resolvedPath}`,
+				);
+			}
+			if (usesReceipts) {
+				ownership.storeReceipt(sshCertificateFileFingerprint(content));
+			}
 			fs.renameSync(temporaryPath, resolvedPath);
 		} else {
+			if (usesReceipts) {
+				ownership.storeReceipt(sshCertificateFileFingerprint(content));
+			}
 			fs.linkSync(temporaryPath, resolvedPath);
 			fs.unlinkSync(temporaryPath);
 		}
-		fs.chmodSync(resolvedPath, 0o600);
 	} finally {
 		if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
 	}
