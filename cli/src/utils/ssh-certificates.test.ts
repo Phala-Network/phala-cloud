@@ -7,15 +7,15 @@ import {
 	certificateCacheKey,
 	certificateExportFingerprint,
 	certificateMatchesPublicKey,
+	fingerprintCredential,
 	getCertificateCachePath,
 	getOrIssueCvmSshCertificate,
-	loadCachedSshCertificate,
-	fingerprintCredential,
 	getSshPublicKey,
-	isSshCertificateUsable,
 	hasSshCertificateExportReceipt,
-	storeSshCertificateExportReceipt,
+	isSshCertificateUsable,
+	loadCachedSshCertificate,
 	sshCertificateFileOption,
+	storeSshCertificateExportReceipt,
 	writeSshCertificateFile,
 } from "./ssh-certificates";
 
@@ -151,22 +151,26 @@ describe("SSH certificate files and cache invariants", () => {
 		expect(sshCertificateFileOption(plainPath)).toBe(
 			`CertificateFile=${plainPath}`,
 		);
-		const spacedPath = "/tmp/identity cert.pub";
-		const result = spawnSync(
-			"ssh",
-			[
-				"-G",
-				"-F",
-				"/dev/null",
-				"-o",
-				sshCertificateFileOption(spacedPath),
-				"example.test",
-			],
-			{ encoding: "utf8" },
-		);
-		expect(result.error).toBeUndefined();
-		expect(result.status).toBe(0);
-		expect(result.stdout).toContain(`certificatefile ${spacedPath}\n`);
+		for (const specialPath of [
+			"/tmp/identity cert.pub",
+			"/tmp/Alice's-key-cert.pub",
+		]) {
+			const result = spawnSync(
+				"ssh",
+				[
+					"-G",
+					"-F",
+					"/dev/null",
+					"-o",
+					sshCertificateFileOption(specialPath),
+					"example.test",
+				],
+				{ encoding: "utf8" },
+			);
+			expect(result.error).toBeUndefined();
+			expect(result.status).toBe(0);
+			expect(result.stdout).toContain(`certificatefile ${specialPath}\n`);
+		}
 	});
 
 	test("rejects a non-certificate public key and unrelated existing file", () => {
@@ -237,11 +241,31 @@ describe("SSH certificate files and cache invariants", () => {
 			expect(issues).toBe(1);
 			expect(second.certificate.principal).toBe("a".repeat(40));
 			expect(fs.statSync(first.certificateFile).mode & 0o777).toBe(0o600);
-			const cache = fs.readFileSync(
-				getCertificateCachePath(first.cacheKey),
-				"utf8",
-			);
+			const cachePath = getCertificateCachePath(first.cacheKey);
+			const cache = fs.readFileSync(cachePath, "utf8");
 			expect(cache).not.toContain("private-api-token-value");
+
+			const ambiguousCertificate = createSignedCertificate(
+				certDirectory,
+				"identity",
+				"cached-whitespace-principal",
+				`${"a".repeat(40)}, `,
+			);
+			const cachedValue: unknown = JSON.parse(cache);
+			if (!cachedValue || typeof cachedValue !== "object") {
+				throw new Error("Expected a cached certificate object");
+			}
+			fs.writeFileSync(
+				cachePath,
+				JSON.stringify({
+					...cachedValue,
+					certificate: ambiguousCertificate,
+				}),
+				{ mode: 0o600 },
+			);
+			const recovered = await getOrIssueCvmSshCertificate(options);
+			expect(issues).toBe(2);
+			expect(recovered.certificate.certificate).toBe(certificate);
 		} finally {
 			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
 			else process.env.PHALA_CLOUD_DIR = previousDir;
@@ -497,6 +521,26 @@ describe("SSH certificate files and cache invariants", () => {
 						"b".repeat(40),
 					),
 					principal: "c".repeat(40),
+					validity: undefined,
+				},
+				{
+					certificate: createSignedCertificate(
+						directory,
+						"identity",
+						"trailing-space-principal",
+						`${"b".repeat(40)} `,
+					),
+					principal: "b".repeat(40),
+					validity: undefined,
+				},
+				{
+					certificate: createSignedCertificate(
+						directory,
+						"identity",
+						"whitespace-only-second-principal",
+						`${"b".repeat(40)}, `,
+					),
+					principal: "b".repeat(40),
 					validity: undefined,
 				},
 				{

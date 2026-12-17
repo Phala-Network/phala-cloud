@@ -33,31 +33,6 @@ import {
 	sshCommandSchema,
 } from "./command";
 
-/**
- * Check if pass-through args contain blocked options
- * Currently only -o ProxyCommand is blocked as it would break the TLS gateway connection
- */
-export function containsBlockedOption(args: string[]): string | null {
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		// Check -o ProxyCommand=...
-		if (arg === "-o" && i + 1 < args.length) {
-			const nextArg = args[i + 1];
-			if (nextArg.toLowerCase().startsWith("proxycommand")) {
-				return "-o ProxyCommand";
-			}
-		}
-		// Check -oProxyCommand=... (combined form)
-		if (
-			arg.startsWith("-o") &&
-			arg.slice(2).toLowerCase().startsWith("proxycommand")
-		) {
-			return "-o ProxyCommand";
-		}
-	}
-	return null;
-}
-
 async function runSshCommand(
 	input: SshCommandInput,
 	context: CommandContext,
@@ -77,10 +52,9 @@ async function runSshCommand(
 		const passThroughArgs = input["--"] ?? [];
 		const parsedPassThrough = splitPassThroughArgs(passThroughArgs);
 		let selectedIdentity = parsedPassThrough.identities[0];
-		const blockedOption = containsBlockedOption(passThroughArgs);
-		if (blockedOption) {
+		if (parsedPassThrough.blockedOption) {
 			logger.error(
-				`${blockedOption} is not allowed as it would break the TLS gateway connection.`,
+				`${parsedPassThrough.blockedOption} is not allowed as it would break the TLS gateway connection.`,
 			);
 			return 1;
 		}
@@ -306,6 +280,7 @@ export function splitPassThroughArgs(args: string[]): {
 	command: string[];
 	identities: string[];
 	requiredValueError?: string;
+	blockedOption?: string;
 } {
 	const options: string[] = [];
 	const command: string[] = [];
@@ -333,6 +308,7 @@ export function splitPassThroughArgs(args: string[]): {
 		"-w",
 	]);
 	let requiredValueError: string | undefined;
+	let blockedOption: string | undefined;
 	const recordMissingValue = (option: string): void => {
 		requiredValueError ??=
 			option === "-i"
@@ -343,7 +319,8 @@ export function splitPassThroughArgs(args: string[]): {
 	const recordIdentityOption = (value: string): void => {
 		const identity = parseIdentityFileOption(value);
 		if (identity === "") {
-			requiredValueError ??= "SSH option IdentityFile requires a private-key path.";
+			requiredValueError ??=
+				"SSH option IdentityFile requires a private-key path.";
 		} else if (identity !== undefined) {
 			identities.push(identity);
 		}
@@ -357,30 +334,35 @@ export function splitPassThroughArgs(args: string[]): {
 			break;
 		}
 		options.push(argument);
-		const option = argument.length === 2 ? argument : argument.slice(0, 2);
-		if (argument.startsWith("-i") && argument.length > 2) {
-			identities.push(argument.slice(2));
-		} else if (argument.startsWith("-o") && argument.length > 2) {
-			recordIdentityOption(argument.slice(2));
-		} else if (optionsWithArg.has(option) && argument.length === 2) {
-			const value = args[index + 1];
-			if (value === undefined) {
-				recordMissingValue(option);
-			} else {
+		let consumedNextArgument = false;
+		for (let optionIndex = 1; optionIndex < argument.length; optionIndex += 1) {
+			const option = `-${argument[optionIndex]}`;
+			if (!optionsWithArg.has(option)) continue;
+
+			const attachedValue = argument.slice(optionIndex + 1);
+			const value = attachedValue || args[index + 1];
+			if (!attachedValue && value !== undefined) {
 				options.push(value);
-				index += 1;
-				if (!value || value.startsWith("-")) {
-					recordMissingValue(option);
-				} else if (option === "-i") {
-					identities.push(value);
-				} else if (option === "-o") {
-					recordIdentityOption(value);
-				}
+				consumedNextArgument = true;
 			}
+			if (value === undefined || !value || value.startsWith("-")) {
+				recordMissingValue(option);
+			} else if (option === "-i") {
+				identities.push(value);
+			} else if (option === "-o") {
+				if (value.toLowerCase().startsWith("proxycommand")) {
+					blockedOption ??= "-o ProxyCommand";
+				}
+				recordIdentityOption(value);
+			}
+			// OpenSSH treats the remainder of a short-flag cluster as the
+			// consuming option's value; no later characters are flags.
+			break;
 		}
+		if (consumedNextArgument) index += 1;
 		index += 1;
 	}
-	return { options, command, identities, requiredValueError };
+	return { options, command, identities, requiredValueError, blockedOption };
 }
 
 function parseIdentityFileOption(value: string): string | undefined {
@@ -395,14 +377,29 @@ function parseIdentityFileOption(value: string): string | undefined {
 }
 
 function unquoteSshOptionValue(value: string): string {
-	if (
-		value.length >= 2 &&
-		((value.startsWith('"') && value.endsWith('"')) ||
-			(value.startsWith("'") && value.endsWith("'")))
-	) {
-		return value.slice(1, -1);
+	let result = "";
+	let quote: "'" | '"' | undefined;
+	for (let index = 0; index < value.length; index += 1) {
+		const character = value[index];
+		if (character === "\\" && index + 1 < value.length) {
+			const next = value[index + 1];
+			if (/\s/.test(next) || next === "\\" || next === '"' || next === "'") {
+				result += next;
+				index += 1;
+			} else {
+				result += character;
+			}
+			continue;
+		}
+		if (quote) {
+			if (character === quote) quote = undefined;
+			else result += character;
+			continue;
+		}
+		if (character === '"' || character === "'") quote = character;
+		else result += character;
 	}
-	return value;
+	return result;
 }
 
 export const sshCommand = defineCommand({
