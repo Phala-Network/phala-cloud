@@ -3,8 +3,9 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CommandContext } from "@/src/core/types";
 import { sshKeysCertificateCommand } from "@/src/commands/ssh-keys/certificate";
+import type { CommandContext } from "@/src/core/types";
+import { sshCertificateFileOption } from "@/src/utils/ssh-certificates";
 import { sshCommand } from "./index";
 
 const APP_ID = "a".repeat(40);
@@ -371,7 +372,7 @@ describe("SSH certificate command flow", () => {
 		}
 	});
 
-	test("rejects a missing -i argument before issuing a certificate", async () => {
+	test("rejects missing or ambiguous required option values before issuing a certificate", async () => {
 		const directory = fs.mkdtempSync(
 			path.join(os.tmpdir(), "phala-ssh-missing-identity-"),
 		);
@@ -379,24 +380,140 @@ describe("SSH certificate command flow", () => {
 		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
 		const api = createApiFixture(directory, [3_600_000]);
 		try {
+			const malformedArguments: Array<{
+				args: string[];
+				error: string;
+			}> = [
+				{ args: ["-i"], error: "-i requires a private-key path" },
+				{
+					args: ["-o", "IdentityFile"],
+					error: "IdentityFile requires a private-key path",
+				},
+				{ args: ["-o"], error: "-o requires a value" },
+				{
+					args: ["-o", "-i", api.userKey],
+					error: "-o requires a value",
+				},
+				{
+					args: ["-L", "-o", "IdentityFile", api.userKey],
+					error: "-L requires a value",
+				},
+				{
+					args: ["-F", "-i", api.userKey],
+					error: "-F requires a value",
+				},
+			];
+			for (const { args, error } of malformedArguments) {
+				const result = makeContext(directory);
+				const code = await sshCommand.run(
+					sshInput({ certificate: true, "--": args }),
+					result.context,
+				);
+				expect(code).toBe(1);
+				expect(result.readErrors()).toContain(error);
+			}
+			expect(api.getIssueCount()).toBe(0);
+		} finally {
+			api.restoreFetch();
+			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("recognizes IdentityFile in separate, attached, and quoted paths with spaces", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-identity-file-"),
+		);
+		const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [3_600_000]);
+		const equalsIdentity = path.join(directory, "identity=work");
+		const spacedIdentity = path.join(directory, "identity key=work");
+		for (const identity of [equalsIdentity, spacedIdentity]) {
+			fs.copyFileSync(api.userKey, identity);
+			fs.copyFileSync(`${api.userKey}.pub`, `${identity}.pub`);
+		}
+		try {
+			const forms = [
+				["-i", api.userKey],
+				[`-i${api.userKey}`],
+				["-o", `IdentityFile=${api.userKey}`],
+				["-o", `IdentityFile = ${api.userKey}`],
+				[`-oIdentityFile=${api.userKey}`],
+				["-o", `IdentityFile ${api.userKey}`],
+				["-o", `IdentityFile ${equalsIdentity}`],
+				["-o", `IdentityFile="${spacedIdentity}"`],
+				[`-OIdentityFile=${spacedIdentity}`, "-i", api.userKey],
+				[
+					"-o",
+					`IdentityFile=${api.userKey}`,
+					"-o",
+					"StrictHostKeyChecking=no",
+					"echo",
+					"-i",
+					"-o",
+				],
+			];
+			for (const args of forms) {
+				const result = makeContext(directory);
+				const code = await sshCommand.run(
+					sshInput({ certificate: true, "--": args }),
+					result.context,
+				);
+				expect(code).toBe(0);
+				expect(result.readErrors()).toBe("");
+				if (args.includes("echo")) {
+					expect(result.readOutput()).toContain("echo -i -o");
+					expect(result.readOutput()).toContain("StrictHostKeyChecking=no");
+				}
+			}
+			expect(api.uploadedPublicKeys.length).toBeGreaterThan(0);
+			expect(api.uploadedPublicKeys.every((key) => key === api.publicKey)).toBe(
+				true,
+			);
+		} finally {
+			api.restoreFetch();
+			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("quotes automatic CertificateFile paths for OpenSSH config parsing", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-certificate-path-"),
+		);
+		const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+		const cloudDirectory = path.join(directory, "cloud with spaces");
+		process.env.PHALA_CLOUD_DIR = cloudDirectory;
+		const api = createApiFixture(directory, [3_600_000]);
+		try {
 			const result = makeContext(directory);
 			const code = await sshCommand.run(
-				sshInput({ certificate: true, "--": ["-i"] }),
+				sshInput({ certificate: true, "--": ["-i", api.userKey] }),
 				result.context,
 			);
-			expect(code).toBe(1);
-			expect(result.readErrors()).toContain("-i requires a private-key path");
-
-			const missingIdentityFile = makeContext(directory);
-			const missingIdentityFileCode = await sshCommand.run(
-				sshInput({ certificate: true, "--": ["-o", "IdentityFile"] }),
-				missingIdentityFile.context,
+			expect(code).toBe(0);
+			const certificateDirectory = path.join(
+				cloudDirectory,
+				"ssh-certificates",
 			);
-			expect(missingIdentityFileCode).toBe(1);
-			expect(missingIdentityFile.readErrors()).toContain(
-				"IdentityFile requires a private-key path",
+			const certificateFile = path.join(
+				certificateDirectory,
+				fs
+					.readdirSync(certificateDirectory)
+					.find((name) => name.endsWith("-cert.pub")) ??
+					"missing-certificate.pub",
 			);
-			expect(api.getIssueCount()).toBe(0);
+			const option = sshCertificateFileOption(certificateFile);
+			const sshConfig = spawnSync(
+				"ssh",
+				["-G", "-F", "/dev/null", "-o", option, "root@gateway.test"],
+				{ encoding: "utf8" },
+			);
+			expect(sshConfig.status).toBe(0);
+			expect(sshConfig.stdout).toContain(`certificatefile ${certificateFile}`);
 		} finally {
 			api.restoreFetch();
 			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
