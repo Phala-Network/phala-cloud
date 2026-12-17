@@ -113,9 +113,12 @@ To create a certificate file for use with native `ssh`, issue one with:
 
 This writes `~/.ssh/custom_key-cert.pub` and prints a native SSH command using
 the principal returned by the certificate API for gateway routing. A later run
-can renew that exact file; unrelated files are never overwritten. SSH key
-revocation prevents new certificates, while existing certificates remain valid
-until their expiration (typically up to one hour).
+can renew that exact file; unrelated files are never overwritten.
+
+Certificates last one hour by default. Workspace owners and admins can set the
+lifetime to any duration from 5 minutes to 24 hours. Revoking an SSH key stops
+new certificates from being issued. A certificate you already have still works
+until it expires, and revocation does not disconnect an existing SSH session.
 
 Set up SOCKS proxy on port 1080:
 
