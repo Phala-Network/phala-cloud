@@ -43,3 +43,13 @@ func (c *Client) SyncGithubSSHKeys(ctx context.Context) (*SyncGithubResponse, er
 	}
 	return &result, nil
 }
+
+// IssueCVMSSHCertificate issues a short-lived SSH certificate for a key authorized on the CVM.
+func (c *Client) IssueCVMSSHCertificate(ctx context.Context, cvmID, publicKey string) (*CVMSSHCertificateResponse, error) {
+	var result CVMSSHCertificateResponse
+	body := map[string]string{"public_key": publicKey}
+	if err := c.doJSON(ctx, "POST", cvmPath(cvmID, "ssh-certificates"), body, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}

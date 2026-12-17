@@ -7,6 +7,7 @@ import ssl
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime
 from typing import Any, Literal, TypedDict, cast
 from urllib.parse import quote, urljoin
 
@@ -557,6 +558,19 @@ class RefreshCvmInstanceIdsRequest(BaseModel):
     overwrite: bool | None = None
     limit: int | None = Field(default=None, ge=1, le=500)
     dry_run: bool | None = None
+
+
+class IssueCvmSshCertificateRequest(CvmIdRequest):
+    public_key: str
+
+
+class CvmSshCertificateResponse(BaseModel):
+    certificate: str
+    expires_at: datetime
+    app_id: str
+    principal: str
+    principal_type: Literal["app_id", "instance_id"]
+    key_id: str
 
 
 class UpdateCvmSshKeysRequest(CvmIdRequest):
@@ -1736,6 +1750,24 @@ class PhalaCloud(_SyncBase, _ExtMixin):
         self, request: CvmIdRequest | Mapping[str, Any]
     ) -> SafeResult[CvmSshKeysResponse]:
         return self.safe(self.get_cvm_ssh_keys, request)
+
+    def issue_cvm_ssh_certificate(
+        self, request: IssueCvmSshCertificateRequest | Mapping[str, object]
+    ) -> CvmSshCertificateResponse:
+        req = IssueCvmSshCertificateRequest.model_validate(request)
+        response = self.request(
+            "POST",
+            f"/cvms/{req.resolved}/ssh-certificates",
+            json={"public_key": req.public_key},
+        )
+        return CvmSshCertificateResponse.model_validate(
+            response.model_dump() if isinstance(response, BaseModel) else response
+        )
+
+    def safe_issue_cvm_ssh_certificate(
+        self, request: IssueCvmSshCertificateRequest | Mapping[str, object]
+    ) -> SafeResult[CvmSshCertificateResponse]:
+        return self.safe(self.issue_cvm_ssh_certificate, request)
 
     def get_cvm_operations(
         self, request: GetCvmOperationsRequest | Mapping[str, Any]
@@ -2973,6 +3005,24 @@ class AsyncPhalaCloud(_AsyncBase, _ExtMixin):
         self, request: CvmIdRequest | Mapping[str, Any]
     ) -> SafeResult[CvmSshKeysResponse]:
         return await self.safe(self.get_cvm_ssh_keys, request)
+
+    async def issue_cvm_ssh_certificate(
+        self, request: IssueCvmSshCertificateRequest | Mapping[str, object]
+    ) -> CvmSshCertificateResponse:
+        req = IssueCvmSshCertificateRequest.model_validate(request)
+        response = await self.request(
+            "POST",
+            f"/cvms/{req.resolved}/ssh-certificates",
+            json={"public_key": req.public_key},
+        )
+        return CvmSshCertificateResponse.model_validate(
+            response.model_dump() if isinstance(response, BaseModel) else response
+        )
+
+    async def safe_issue_cvm_ssh_certificate(
+        self, request: IssueCvmSshCertificateRequest | Mapping[str, object]
+    ) -> SafeResult[CvmSshCertificateResponse]:
+        return await self.safe(self.issue_cvm_ssh_certificate, request)
 
     async def get_cvm_operations(
         self, request: GetCvmOperationsRequest | Mapping[str, Any]

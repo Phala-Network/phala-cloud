@@ -23,3 +23,13 @@ type ImportGithubResponse = GenericObject
 
 // SyncGithubResponse is the response for syncing GitHub SSH keys.
 type SyncGithubResponse = GenericObject
+
+// CVMSSHCertificateResponse is a signed OpenSSH user certificate.
+type CVMSSHCertificateResponse struct {
+	Certificate   string `json:"certificate"`
+	ExpiresAt     string `json:"expires_at"`
+	AppID         string `json:"app_id"`
+	Principal     string `json:"principal"`
+	PrincipalType string `json:"principal_type"`
+	KeyID         string `json:"key_id"`
+}

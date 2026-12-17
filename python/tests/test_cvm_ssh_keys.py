@@ -88,3 +88,60 @@ async def test_cvm_ssh_key_actions(async_client: bool) -> None:
         result.keys[0].public_key == "ssh-ed25519 AAAA" and result.restart_required
         for result in results
     )
+
+
+@pytest.mark.parametrize("async_client", [False, True])
+@pytest.mark.parametrize("principal_type", ["app_id", "instance_id"])
+@pytest.mark.asyncio
+async def test_issue_cvm_ssh_certificate(async_client: bool, principal_type: str) -> None:
+    response_body = {
+        "certificate": "ssh-ed25519-cert-v01@openssh.com AAAA",
+        "expires_at": "2026-12-17T12:00:00Z",
+        "app_id": "0123456789abcdef0123456789abcdef01234567",
+        "principal": (
+            "0123456789abcdef0123456789abcdef01234567"
+            if principal_type == "app_id"
+            else "fedcba9876543210fedcba9876543210fedcba98"
+        ),
+        "principal_type": principal_type,
+        "key_id": "ca-1",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/cvms/cvm_123/ssh-certificates"
+        assert json.loads(request.content) == {"public_key": "ssh-ed25519 AAAA test"}
+        return httpx.Response(200, json=response_body)
+
+    transport = httpx.MockTransport(handler)
+    request = {"cvm_id": "cvm_123", "public_key": "ssh-ed25519 AAAA test"}
+    if async_client:
+        async with httpx.AsyncClient(transport=transport, base_url="https://example.com") as raw:
+            client = phala_cloud.AsyncPhalaCloud(http_client=raw)
+            result = await phala_cloud.issue_cvm_ssh_certificate(client, request)
+            safe_result = await phala_cloud.safe_issue_cvm_ssh_certificate(client, request)
+            assert safe_result.ok
+    else:
+        with httpx.Client(transport=transport, base_url="https://example.com") as raw:
+            client = phala_cloud.PhalaCloud(http_client=raw)
+            result = phala_cloud.issue_cvm_ssh_certificate(client, request)
+            safe_result = phala_cloud.safe_issue_cvm_ssh_certificate(client, request)
+            assert safe_result.ok
+    assert result.principal_type == principal_type
+    if principal_type == "app_id":
+        assert result.principal == result.app_id
+    assert result.certificate == response_body["certificate"]
+
+
+@pytest.mark.asyncio
+async def test_issue_cvm_ssh_certificate_safe_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"detail": "not authorized"})
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport, base_url="https://example.com") as raw:
+        client = phala_cloud.AsyncPhalaCloud(http_client=raw)
+        result = await phala_cloud.safe_issue_cvm_ssh_certificate(
+            client, {"cvm_id": "cvm_123", "public_key": "ssh-ed25519 AAAA"}
+        )
+    assert not result.ok
