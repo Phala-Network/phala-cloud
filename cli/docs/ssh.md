@@ -6,9 +6,24 @@ Connect to a CVM via SSH through the Phala Cloud gateway.
 
 The CVM has to serve SSH: either a dev OS image (dstack 0.5 and older) or a
 `dev-box` container declared in its compose (dstack 0.6 and newer, added by
-`phala deploy --dev`). The CLI connects to `<app-id>-22.<gateway>`, and the
-dev box listens on port 22. On a CVM with neither, the CLI warns and the
-connection usually fails.
+`phala deploy --dev`). Legacy connections use `<app-id>-22.<gateway>`.
+Certificate connections use `<principal>-22.<gateway>`, where the principal
+is the instance ID or app ID returned by Phala Cloud.
+
+## What do I need for a certificate?
+
+You need `ssh-keygen`, a public key already authorized on the CVM, and
+permission to manage that CVM's SSH keys. Run `phala ssh-keys show` to check
+which keys the CVM authorizes.
+
+For certificate-mode dev boxes, `phala ssh` reads the deployed compose and
+requests a short-lived certificate for the selected local private key. The
+private key stays on your computer; only its derived OpenSSH public key is sent
+to Phala Cloud. The certificate is cached under `~/.phala-cloud/ssh-certificates`
+and renewed shortly before expiry. `phala ssh --certificate` explicitly
+requires certificate mode and can be combined with `--gateway` when you need to
+provide the gateway yourself. When using `--gateway` without `--certificate`,
+the CLI keeps the legacy offline behavior and does not query the API.
 
 ## Usage
 
@@ -28,7 +43,8 @@ connection usually fails.
 | `--gateway <domain>`  | `-g`  |         | Gateway domain (priority: CLI > phala.toml > API) |
 | `--timeout <seconds>` | `-t`  | 30      | Connection timeout                                |
 | `--verbose`           | `-v`  | false   | Show verbose connection details                   |
-| `--dry-run`           |       | false   | Print SSH command without executing               |
+| `--certificate`       |       | false   | Require certificate mode; query the API even with `--gateway` |
+| `--dry-run`           |       | false   | Print SSH command without connecting; certificate mode may issue/cache a certificate |
 
 ## Pass-through Options
 
@@ -86,9 +102,20 @@ Connect with verbose details:
 
     $ phala ssh --verbose
 
-Use custom SSH identity:
+Use a custom SSH identity:
 
     $ phala ssh -- -i ~/.ssh/custom_key
+
+For a certificate-mode dev box, the CLI requests a certificate for that identity.
+To create a certificate file for use with native `ssh`, issue one with:
+
+    $ phala ssh-keys certificate app_abc123 --key-file ~/.ssh/custom_key
+
+This writes `~/.ssh/custom_key-cert.pub` and prints a native SSH command using
+the principal returned by the certificate API for gateway routing. A later run
+can renew that exact file; unrelated files are never overwritten. SSH key
+revocation prevents new certificates, while existing certificates remain valid
+until their expiration (typically up to one hour).
 
 Set up SOCKS proxy on port 1080:
 

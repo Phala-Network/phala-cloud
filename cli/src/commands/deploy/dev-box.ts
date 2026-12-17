@@ -560,6 +560,26 @@ export function composeHasDevBoxMarkers(payload: string): boolean {
 	}
 }
 
+/** Whether a marked dev-box service uses the SSH user CA certificate mode. */
+export function composeHasSshUserCaKeys(payload: string): boolean {
+	try {
+		const services = composeServices(unwrapAppCompose(payload));
+		if (!services) return false;
+		return Object.values(services).some((service) => {
+			const mapping = asMapping(service);
+			if (!mapping || !hasDevBoxMarkers(mapping)) return false;
+			return serviceEnvironment(mapping).some(
+				(entry) =>
+					entry.name === "SSH_USER_CA_KEYS" &&
+					entry.value !== null &&
+					entry.value.length > 0,
+			);
+		});
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Refuse a compose the CLI cannot extend unambiguously, and report whether it
  * already carries a canonical dev box (nothing left to do then).

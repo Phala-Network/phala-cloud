@@ -8,13 +8,14 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-	DEV_BOX_IMAGE,
-	type OsImageCatalogEntry,
 	composeHasDevBox,
 	composeHasDevBoxMarkers,
+	composeHasSshUserCaKeys,
+	DEV_BOX_IMAGE,
 	findOsImage,
 	injectDevBoxService,
 	isCanonicalDevBoxService,
+	type OsImageCatalogEntry,
 	parseImageVersion,
 	resolveDevOsPlan,
 } from "./dev-box";
@@ -857,6 +858,31 @@ services:
 			},
 		});
 		expect(composeHasDevBoxMarkers(jsonCompose)).toBe(true);
+	});
+
+	test("requires SSH_USER_CA_KEYS on a marked dev-box service", () => {
+		const compose = MARKED_BOX.replace(
+			/^([ \t]*)- MY_KEYS=.*$/m,
+			"$1- SSH_USER_CA_KEYS=ssh-ed25519 AAAA",
+		);
+
+		expect(composeHasSshUserCaKeys(compose)).toBe(true);
+		expect(
+			composeHasSshUserCaKeys(
+				compose.replace(DEV_BOX_IMAGE, "registry.example/dev-box:future"),
+			),
+		).toBe(true);
+		expect(
+			composeHasSshUserCaKeys(
+				compose.replace(
+					"SSH_USER_CA_KEYS=ssh-ed25519 AAAA",
+					"SSH_USER_CA_KEYS=",
+				),
+			),
+		).toBe(false);
+		expect(
+			composeHasSshUserCaKeys(compose.replace("    privileged: true\n", "")),
+		).toBe(false);
 	});
 });
 

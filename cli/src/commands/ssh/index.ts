@@ -1,23 +1,29 @@
 import { spawn } from "node:child_process";
+import { CvmIdSchema } from "@phala/cloud";
+import chalk from "chalk";
+import { composeHasSshUserCaKeys } from "@/src/commands/deploy/dev-box";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
-import { getClient } from "@/src/lib/client";
+import { getClientWithAuth } from "@/src/lib/client";
 import { logger } from "@/src/utils/logger";
 import {
-	CvmNotRunningError,
-	NoGatewayError,
+	getOrIssueCvmSshCertificate,
+	getSshPublicKey,
+	resolveSshIdentityPath,
+} from "@/src/utils/ssh-certificates";
+import {
 	buildHostname,
 	buildSshOptions,
+	CvmNotRunningError,
 	checkLibreSSLEd25519Compatibility,
 	fetchCvmInfo,
 	findDefaultSshKey,
 	hasSshAccess,
+	NoGatewayError,
 	parseGatewayDomain,
 	selectPort,
 	shellEscape,
 } from "@/src/utils/ssh-utils";
-import { CvmIdSchema } from "@phala/cloud";
-import chalk from "chalk";
 import {
 	type SshCommandInput,
 	sshCommandMeta,
@@ -79,60 +85,114 @@ async function runSshCommand(
 				? input.port
 				: (context.projectConfig.gateway_port?.toString() ?? "443");
 
-		// Fetch CVM info from API if gateway not provided
-		let instanceId: string;
-		let gatewayDomain: string;
+		let instanceId = cvmId.startsWith("app_") ? cvmId.slice(4) : cvmId;
+		let gatewayDomain = configGatewayDomain;
+		let stableCvmId = instanceId;
+		let certificateFile: string | undefined;
+		let certificatePrincipal: string | undefined;
 
-		if (!configGatewayDomain) {
+		// Preserve the no-API gateway override for legacy CVMs. Automatic
+		// certificate detection needs the deployed compose; --certificate opts
+		// into that API lookup even when --gateway is supplied.
+		if (!configGatewayDomain || input.certificate) {
 			try {
-				const client = await getClient(context);
-				const cvmInfo = await fetchCvmInfo(client, cvmId);
-				instanceId = cvmInfo.appId;
-				gatewayDomain = cvmInfo.gatewayDomain;
+				const { client, auth } = await getClientWithAuth(context);
+				if (!configGatewayDomain) {
+					const cvmInfo = await fetchCvmInfo(client, cvmId);
+					instanceId = cvmInfo.appId;
+					stableCvmId = cvmInfo.stableCvmId;
+					gatewayDomain = cvmInfo.gatewayDomain;
+					if (!hasSshAccess(cvmInfo)) {
+						logger.warn(
+							"This CVM has no SSH access enabled. SSH access may not be available.",
+						);
+					}
+				} else {
+					const cvmInfo = (await client.getCvmInfo({ id: cvmId })) as {
+						status?: string;
+						app_id?: string;
+						vm_uuid?: string | null;
+					};
+					if (cvmInfo.status !== "running") {
+						throw new CvmNotRunningError(cvmInfo.status ?? "unknown", cvmId);
+					}
+					stableCvmId = cvmInfo.vm_uuid || cvmInfo.app_id || instanceId;
+					instanceId = cvmInfo.app_id?.replace(/^app_/, "") ?? instanceId;
+				}
 
-				// Warn when the CVM has no SSH surface at all: no dev image and no
-				// dev-box service recorded by the API.
-				if (!hasSshAccess(cvmInfo)) {
-					logger.warn(
-						"This CVM has no SSH access enabled. SSH access may not be available.",
+				const compose = await client.getCvmComposeFile({ id: cvmId });
+				const certificateMode = composeHasSshUserCaKeys(
+					compose.docker_compose_file ?? "",
+				);
+				if (input.certificate && !certificateMode) {
+					throw new Error(
+						"This CVM compose does not declare SSH_USER_CA_KEYS on a dev-box service.",
 					);
 				}
-			} catch (error) {
-				if (
-					error instanceof NoGatewayError ||
-					error instanceof CvmNotRunningError
-				) {
-					context.failWithError(error, {
-						operation: "SSH connect",
-						debug: Boolean((input as { debug?: boolean }).debug),
-						guidance:
-							error instanceof CvmNotRunningError
-								? "Please start the CVM first using: phala cvms start"
-								: undefined,
+				if (certificateMode) {
+					const passThroughIdentity = findIdentityArgument(
+						passThroughArgs,
+						true,
+					);
+					const selectedIdentity = passThroughIdentity ?? findDefaultSshKey();
+					if (!selectedIdentity) {
+						throw new Error(
+							"No SSH private key found. Specify one with -- -i <private-key> or generate one with ssh-keygen.",
+						);
+					}
+					const identityPath = resolveSshIdentityPath(selectedIdentity);
+					const publicKey = getSshPublicKey(identityPath);
+					const credential = auth.apiKey ?? auth.bearerToken;
+					if (!credential) throw new Error("No API credential is available.");
+					const issued = await getOrIssueCvmSshCertificate({
+						client,
+						cvmId,
+						stableCvmId,
+						issuanceAppId: instanceId,
+						publicKey,
+						apiBaseUrl: auth.baseURL,
+						workspace: auth.workspace ?? auth.profileName,
+						credential,
 					});
-				} else {
-					context.failWithError(error, {
-						operation: "SSH connect",
-						debug: Boolean((input as { debug?: boolean }).debug),
-					});
+					certificateFile = issued.certificateFile;
+					certificatePrincipal = issued.certificate.principal;
 				}
+			} catch (error) {
+				context.failWithError(error, {
+					operation: input.certificate
+						? "SSH certificate connect"
+						: "SSH connect",
+					debug: Boolean((input as { debug?: boolean }).debug),
+					guidance:
+						error instanceof CvmNotRunningError
+							? "Please start the CVM first using: phala cvms start"
+							: undefined,
+				});
 				return 1;
 			}
-		} else {
-			gatewayDomain = configGatewayDomain;
-			// Extract instance ID from cvmId (remove "app_" prefix if present)
-			instanceId = cvmId.startsWith("app_") ? cvmId.substring(4) : cvmId;
 		}
 
-		// Parse gateway and select port
+		if (!gatewayDomain) {
+			context.failWithError(new NoGatewayError(cvmId), {
+				operation: "SSH connect",
+				debug: Boolean((input as { debug?: boolean }).debug),
+			});
+			return 1;
+		}
+
 		const gateway = parseGatewayDomain(gatewayDomain);
 		const port = selectPort(requestedPort, gateway.port);
-		const hostname = buildHostname(instanceId, gateway.host);
+		const hostname = buildHostname(
+			certificatePrincipal ?? instanceId,
+			gateway.host,
+		);
 
-		// Check for LibreSSL + ed25519 compatibility issue on macOS
-		const defaultKey = findDefaultSshKey();
-		if (defaultKey) {
-			checkLibreSSLEd25519Compatibility(defaultKey);
+		const passThroughIdentity = findIdentityArgument(passThroughArgs);
+		const selectedIdentity = passThroughIdentity ?? findDefaultSshKey();
+		if (selectedIdentity) {
+			checkLibreSSLEd25519Compatibility(
+				resolveSshIdentityPath(selectedIdentity),
+			);
 		}
 
 		if (input.verbose) {
@@ -150,14 +210,19 @@ async function runSshCommand(
 		if (input.verbose) {
 			finalArgs.push("-v");
 		}
-		finalArgs.push(
-			...sshOptions,
-			"-p",
-			port,
-			...ptOptions,
-			`root@${hostname}`,
-			...ptCommand,
-		);
+		finalArgs.push(...sshOptions);
+		if (certificateFile) {
+			if (!passThroughIdentity && selectedIdentity) {
+				finalArgs.push("-i", resolveSshIdentityPath(selectedIdentity));
+			}
+			finalArgs.push(
+				"-o",
+				`CertificateFile=${certificateFile}`,
+				"-o",
+				"IdentitiesOnly=yes",
+			);
+		}
+		finalArgs.push("-p", port, ...ptOptions, `root@${hostname}`, ...ptCommand);
 
 		// Dry run: print the command and exit
 		if (input.dryRun) {
@@ -215,6 +280,30 @@ async function runSshCommand(
  * Split pass-through args into SSH options and remote command
  * SSH options start with - and some take arguments
  */
+function findIdentityArgument(
+	args: string[],
+	requireSingleIdentity = false,
+): string | undefined {
+	const { options } = splitPassThroughArgs(args);
+	const identities: string[] = [];
+	for (let index = 0; index < options.length; index += 1) {
+		const argument = options[index];
+		if (argument === "-i") {
+			const identity = options[index + 1];
+			if (identity) identities.push(identity);
+			index += 1;
+		} else if (argument.startsWith("-i") && argument.length > 2) {
+			identities.push(argument.slice(2));
+		}
+	}
+	if (requireSingleIdentity && identities.length > 1) {
+		throw new Error(
+			"Certificate mode supports one SSH identity per connection.",
+		);
+	}
+	return identities[0];
+}
+
 function splitPassThroughArgs(args: string[]): {
 	options: string[];
 	command: string[];
