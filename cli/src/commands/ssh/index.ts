@@ -37,7 +37,7 @@ import {
  * Check if pass-through args contain blocked options
  * Currently only -o ProxyCommand is blocked as it would break the TLS gateway connection
  */
-function containsBlockedOption(args: string[]): string | null {
+export function containsBlockedOption(args: string[]): string | null {
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
 		// Check -o ProxyCommand=...
@@ -301,7 +301,7 @@ async function runSshCommand(
 }
 
 /** Parse pass-through once for SSH options, remote command, and identity selection. */
-function splitPassThroughArgs(args: string[]): {
+export function splitPassThroughArgs(args: string[]): {
 	options: string[];
 	command: string[];
 	identities: string[];
