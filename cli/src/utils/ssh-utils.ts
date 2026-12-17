@@ -267,8 +267,14 @@ export async function fetchCvmInfo<V extends ApiVersion>(
 		throw new Error("CVM does not have an app_id usable for gateway SSH/SCP.");
 	}
 
+	const vmUuid =
+		cvm && typeof cvm === "object" && "vm_uuid" in cvm &&
+		typeof (cvm as { vm_uuid?: unknown }).vm_uuid === "string"
+			? (cvm as { vm_uuid: string }).vm_uuid
+			: undefined;
 	return {
 		appId: instanceId,
+		stableCvmId: vmUuid ?? instanceId,
 		gatewayDomain,
 		status: cvm.status,
 		baseImage,
