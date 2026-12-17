@@ -10,11 +10,11 @@ import {
 	getOrIssueCvmSshCertificate,
 	getSshPublicKey,
 	resolveSshIdentityPath,
+	sshCertificateFileOption,
 } from "@/src/utils/ssh-certificates";
 import {
 	buildHostname,
 	buildSshOptions,
-	normalizeCvmInfo,
 	CvmNotRunningError,
 	checkLibreSSLEd25519Compatibility,
 	fetchCvmInfo,
@@ -22,6 +22,7 @@ import {
 	hasSshAccess,
 	isLegacyDevOs,
 	NoGatewayError,
+	normalizeCvmInfo,
 	parseGatewayDomain,
 	selectPort,
 	shellEscape,
@@ -47,7 +48,10 @@ function containsBlockedOption(args: string[]): string | null {
 			}
 		}
 		// Check -oProxyCommand=... (combined form)
-		if (arg.toLowerCase().startsWith("-oproxycommand")) {
+		if (
+			arg.startsWith("-o") &&
+			arg.slice(2).toLowerCase().startsWith("proxycommand")
+		) {
 			return "-o ProxyCommand";
 		}
 	}
@@ -71,6 +75,8 @@ async function runSshCommand(
 
 		// Check for blocked options in pass-through args
 		const passThroughArgs = input["--"] ?? [];
+		const parsedPassThrough = splitPassThroughArgs(passThroughArgs);
+		let selectedIdentity = parsedPassThrough.identities[0];
 		const blockedOption = containsBlockedOption(passThroughArgs);
 		if (blockedOption) {
 			logger.error(
@@ -145,11 +151,15 @@ async function runSshCommand(
 					);
 				}
 				if (certificateMode) {
-					const passThroughIdentity = findIdentityArgument(
-						passThroughArgs,
-						true,
-					);
-					const selectedIdentity = passThroughIdentity ?? findDefaultSshKey();
+					if (parsedPassThrough.requiredValueError) {
+						throw new Error(parsedPassThrough.requiredValueError);
+					}
+					if (parsedPassThrough.identities.length > 1) {
+						throw new Error(
+							"Certificate mode supports one SSH identity per connection.",
+						);
+					}
+					selectedIdentity ??= findDefaultSshKey();
 					if (!selectedIdentity) {
 						throw new Error(
 							"No SSH private key found. Specify one with -- -i <private-key> or generate one with ssh-keygen.",
@@ -203,8 +213,7 @@ async function runSshCommand(
 			gateway.host,
 		);
 
-		const passThroughIdentity = findIdentityArgument(passThroughArgs);
-		const selectedIdentity = passThroughIdentity ?? findDefaultSshKey();
+		selectedIdentity ??= findDefaultSshKey();
 		if (selectedIdentity) {
 			checkLibreSSLEd25519Compatibility(
 				resolveSshIdentityPath(selectedIdentity),
@@ -219,8 +228,7 @@ async function runSshCommand(
 		// SSH format: ssh [options] destination [command]
 		// We need to split pass-through into options vs command
 		const sshOptions = buildSshOptions(input.verbose, input.timeout, hostname);
-		const { options: ptOptions, command: ptCommand } =
-			splitPassThroughArgs(passThroughArgs);
+		const { options: ptOptions, command: ptCommand } = parsedPassThrough;
 
 		const finalArgs: string[] = [];
 		if (input.verbose) {
@@ -228,12 +236,12 @@ async function runSshCommand(
 		}
 		finalArgs.push(...sshOptions);
 		if (certificateFile) {
-			if (!passThroughIdentity && selectedIdentity) {
+			if (parsedPassThrough.identities.length === 0 && selectedIdentity) {
 				finalArgs.push("-i", resolveSshIdentityPath(selectedIdentity));
 			}
 			finalArgs.push(
 				"-o",
-				`CertificateFile=${certificateFile}`,
+				sshCertificateFileOption(certificateFile),
 				"-o",
 				"IdentitiesOnly=yes",
 			);
@@ -292,72 +300,16 @@ async function runSshCommand(
 	}
 }
 
-/**
- * Split pass-through args into SSH options and remote command
- * SSH options start with - and some take arguments
- */
-function findIdentityArgument(
-	args: string[],
-	requireSingleIdentity = false,
-): string | undefined {
-	const { options } = splitPassThroughArgs(args);
-	const identities: string[] = [];
-	for (let index = 0; index < options.length; index += 1) {
-		const argument = options[index];
-		if (argument === "-i") {
-			const identity = options[index + 1];
-			if (!identity || identity.startsWith("-")) {
-				throw new Error("SSH option -i requires a private-key path.");
-			}
-			identities.push(identity);
-			index += 1;
-		} else if (argument.startsWith("-i") && argument.length > 2) {
-			identities.push(argument.slice(2));
-		} else if (argument === "-o") {
-			const value = options[index + 1];
-			if (!value) throw new Error("SSH option -o requires a value.");
-			const identity = parseIdentityFileOption(value);
-			if (identity !== undefined) identities.push(identity);
-			index += 1;
-		} else if (argument.toLowerCase().startsWith("-o")) {
-			const identity = parseIdentityFileOption(argument.slice(2));
-			if (identity !== undefined) identities.push(identity);
-		}
-	}
-	if (requireSingleIdentity && identities.length > 1) {
-		throw new Error(
-			"Certificate mode supports one SSH identity per connection.",
-		);
-	}
-	return identities[0];
-}
-
-function parseIdentityFileOption(value: string): string | undefined {
-	const separator = value.indexOf("=");
-	const name = (
-		separator === -1
-			? value.trim().split(/\s+/, 1)[0]
-			: value.slice(0, separator)
-	).trim();
-	if (name.toLowerCase() !== "identityfile") return undefined;
-	const identity =
-		separator === -1
-			? value.trim().slice(name.length).trim()
-			: value.slice(separator + 1).trim();
-	if (!identity) {
-		throw new Error("SSH option IdentityFile requires a private-key path.");
-	}
-	return identity;
-}
-
+/** Parse pass-through once for SSH options, remote command, and identity selection. */
 function splitPassThroughArgs(args: string[]): {
 	options: string[];
 	command: string[];
+	identities: string[];
+	requiredValueError?: string;
 } {
 	const options: string[] = [];
 	const command: string[] = [];
-
-	// SSH options that take an argument
+	const identities: string[] = [];
 	const optionsWithArg = new Set([
 		"-b",
 		"-c",
@@ -380,43 +332,77 @@ function splitPassThroughArgs(args: string[]): {
 		"-W",
 		"-w",
 	]);
+	let requiredValueError: string | undefined;
+	const recordMissingValue = (option: string): void => {
+		requiredValueError ??=
+			option === "-i"
+				? "SSH option -i requires a private-key path."
+				: `SSH option ${option} requires a value.`;
+	};
 
-	let i = 0;
-	let inCommand = false;
-
-	while (i < args.length) {
-		const arg = args[i];
-
-		if (inCommand) {
-			command.push(arg);
-			i++;
-			continue;
+	const recordIdentityOption = (value: string): void => {
+		const identity = parseIdentityFileOption(value);
+		if (identity === "") {
+			requiredValueError ??= "SSH option IdentityFile requires a private-key path.";
+		} else if (identity !== undefined) {
+			identities.push(identity);
 		}
+	};
 
-		if (arg.startsWith("-")) {
-			options.push(arg);
-			// Check if this option takes an argument
-			// Handle both -o value and -ovalue forms
-			const optFlag = arg.length === 2 ? arg : arg.slice(0, 2);
-			if (
-				optionsWithArg.has(optFlag) &&
-				arg.length === 2 &&
-				i + 1 < args.length
-			) {
-				// Option takes argument and it's separate (e.g., -o ProxyCommand)
-				i++;
-				options.push(args[i]);
+	let index = 0;
+	while (index < args.length) {
+		const argument = args[index];
+		if (!argument.startsWith("-") || argument === "-") {
+			command.push(...args.slice(index));
+			break;
+		}
+		options.push(argument);
+		const option = argument.length === 2 ? argument : argument.slice(0, 2);
+		if (argument.startsWith("-i") && argument.length > 2) {
+			identities.push(argument.slice(2));
+		} else if (argument.startsWith("-o") && argument.length > 2) {
+			recordIdentityOption(argument.slice(2));
+		} else if (optionsWithArg.has(option) && argument.length === 2) {
+			const value = args[index + 1];
+			if (value === undefined) {
+				recordMissingValue(option);
+			} else {
+				options.push(value);
+				index += 1;
+				if (!value || value.startsWith("-")) {
+					recordMissingValue(option);
+				} else if (option === "-i") {
+					identities.push(value);
+				} else if (option === "-o") {
+					recordIdentityOption(value);
+				}
 			}
-			i++;
-		} else {
-			// First non-option argument starts the command
-			inCommand = true;
-			command.push(arg);
-			i++;
 		}
+		index += 1;
 	}
+	return { options, command, identities, requiredValueError };
+}
 
-	return { options, command };
+function parseIdentityFileOption(value: string): string | undefined {
+	const trimmedValue = value.trim();
+	const assignment = /^([^=\s]+)\s*=\s*(.*)$/s.exec(trimmedValue);
+	const whitespaceValue = /^([^=\s]+)\s+(.*)$/s.exec(trimmedValue);
+	const match = assignment ?? whitespaceValue;
+	const name = (match?.[1] ?? trimmedValue).trim();
+	if (name.toLowerCase() !== "identityfile") return undefined;
+	const identityValue = match?.[2]?.trim() ?? "";
+	return unquoteSshOptionValue(identityValue);
+}
+
+function unquoteSshOptionValue(value: string): string {
+	if (
+		value.length >= 2 &&
+		((value.startsWith('"') && value.endsWith('"')) ||
+			(value.startsWith("'") && value.endsWith("'")))
+	) {
+		return value.slice(1, -1);
+	}
+	return value;
 }
 
 export const sshCommand = defineCommand({
