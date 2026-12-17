@@ -1,98 +1,5 @@
 import { describe, expect, test } from "bun:test";
-
-// Re-implement the functions here for testing since they're not exported
-// In a real scenario, you might want to export these from the module
-
-/**
- * Check if pass-through args contain blocked options
- */
-function containsBlockedOption(args: string[]): string | null {
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		// Check -o ProxyCommand=...
-		if (arg === "-o" && i + 1 < args.length) {
-			const nextArg = args[i + 1];
-			if (nextArg.toLowerCase().startsWith("proxycommand")) {
-				return "-o ProxyCommand";
-			}
-		}
-		// Check -oProxyCommand=... (combined form)
-		if (arg.toLowerCase().startsWith("-oproxycommand")) {
-			return "-o ProxyCommand";
-		}
-	}
-	return null;
-}
-
-/**
- * Split pass-through args into SSH options and remote command
- */
-function splitPassThroughArgs(args: string[]): {
-	options: string[];
-	command: string[];
-} {
-	const options: string[] = [];
-	const command: string[] = [];
-
-	// SSH options that take an argument
-	const optionsWithArg = new Set([
-		"-b",
-		"-c",
-		"-D",
-		"-E",
-		"-e",
-		"-F",
-		"-I",
-		"-i",
-		"-J",
-		"-L",
-		"-l",
-		"-m",
-		"-O",
-		"-o",
-		"-P",
-		"-p",
-		"-R",
-		"-S",
-		"-W",
-		"-w",
-	]);
-
-	let i = 0;
-	let inCommand = false;
-
-	while (i < args.length) {
-		const arg = args[i];
-
-		if (inCommand) {
-			command.push(arg);
-			i++;
-			continue;
-		}
-
-		if (arg.startsWith("-")) {
-			options.push(arg);
-			// Check if this option takes an argument
-			const optFlag = arg.length === 2 ? arg : arg.slice(0, 2);
-			if (
-				optionsWithArg.has(optFlag) &&
-				arg.length === 2 &&
-				i + 1 < args.length
-			) {
-				i++;
-				options.push(args[i]);
-			}
-			i++;
-		} else {
-			// First non-option argument starts the command
-			inCommand = true;
-			command.push(arg);
-			i++;
-		}
-	}
-
-	return { options, command };
-}
+import { containsBlockedOption, splitPassThroughArgs } from "./index";
 
 describe("containsBlockedOption", () => {
 	test("should return null for empty args", () => {
@@ -145,9 +52,10 @@ describe("containsBlockedOption", () => {
 		).toBe("-o ProxyCommand");
 	});
 
-	test("should not false positive on similar option names", () => {
+	test("should not false positive on similar option names or uppercase -O", () => {
 		expect(containsBlockedOption(["-o", "ProxyJump=host"])).toBeNull();
 		expect(containsBlockedOption(["-o", "ProxyUseFdpass=yes"])).toBeNull();
+		expect(containsBlockedOption(["-OProxyCommand=check"])).toBeNull();
 	});
 });
 
