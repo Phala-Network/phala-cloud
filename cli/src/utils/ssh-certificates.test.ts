@@ -13,8 +13,9 @@ import {
 	fingerprintCredential,
 	getSshPublicKey,
 	isSshCertificateUsable,
-	loadSshCertificateExportFingerprints,
-	storeSshCertificateExportFingerprints,
+	hasSshCertificateExportReceipt,
+	storeSshCertificateExportReceipt,
+	sshCertificateFileOption,
 	writeSshCertificateFile,
 } from "./ssh-certificates";
 
@@ -118,9 +119,54 @@ describe("SSH certificate files and cache invariants", () => {
 				certificateExportFingerprint(first),
 			]);
 			expect(fs.readFileSync(certPath, "utf8")).toBe(`${second}\n`);
+			let receiptWrites = 0;
+			expect(() =>
+				writeSshCertificateFile(certPath, first, {
+					hasReceipt: () => false,
+					storeReceipt: () => {
+						receiptWrites += 1;
+					},
+				}),
+			).toThrow(/unrelated file/);
+			expect(receiptWrites).toBe(0);
+			expect(fs.readFileSync(certPath, "utf8")).toBe(`${second}\n`);
+			expect(() =>
+				writeSshCertificateFile(certPath, first, {
+					hasReceipt: (fingerprint) =>
+						fingerprint === certificateExportFingerprint(second),
+					storeReceipt: () => {
+						throw new Error("simulated publication interruption");
+					},
+				}),
+			).toThrow("simulated publication interruption");
+			expect(fs.readFileSync(certPath, "utf8")).toBe(`${second}\n`);
+			expect(fs.statSync(certPath).mode & 0o777).toBe(0o600);
 		} finally {
 			fs.rmSync(directory, { recursive: true, force: true });
 		}
+	});
+
+	test("formats CertificateFile paths for OpenSSH, including spaces", () => {
+		const plainPath = "/tmp/identity-cert.pub";
+		expect(sshCertificateFileOption(plainPath)).toBe(
+			`CertificateFile=${plainPath}`,
+		);
+		const spacedPath = "/tmp/identity cert.pub";
+		const result = spawnSync(
+			"ssh",
+			[
+				"-G",
+				"-F",
+				"/dev/null",
+				"-o",
+				sshCertificateFileOption(spacedPath),
+				"example.test",
+			],
+			{ encoding: "utf8" },
+		);
+		expect(result.error).toBeUndefined();
+		expect(result.status).toBe(0);
+		expect(result.stdout).toContain(`certificatefile ${spacedPath}\n`);
 	});
 
 	test("rejects a non-certificate public key and unrelated existing file", () => {
@@ -374,6 +420,54 @@ describe("SSH certificate files and cache invariants", () => {
 		}
 	});
 
+	test("rejects a real certificate containing a colon-bearing second principal", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-colon-principal-"),
+		);
+		const previousDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = directory;
+		try {
+			const instanceId = "b".repeat(40);
+			const certificate = createSignedCertificate(
+				directory,
+				"identity",
+				"colon-principal",
+				`${instanceId},team:ops`,
+			);
+			const principal = instanceId;
+			const response = {
+				certificate,
+				expires_at: certificateExpiresAt(certificate, directory),
+				app_id: "a".repeat(40),
+				principal,
+				principal_type: "instance_id" as const,
+				key_id: "test-ca",
+			};
+			const client = {
+				issueCvmSshCertificate: async () => response,
+			} as unknown as Parameters<
+				typeof getOrIssueCvmSshCertificate
+			>[0]["client"];
+			const identity = path.join(directory, "identity");
+			await expect(
+				getOrIssueCvmSshCertificate({
+					client,
+					cvmId: "app_test",
+					stableCvmId: "vm-colon-principal",
+					issuanceAppId: response.app_id,
+					publicKey: getSshPublicKey(identity),
+					apiBaseUrl: "https://api.example.test",
+					workspace: "workspace-colon-principal",
+					credential: "colon-principal-token",
+				}),
+			).rejects.toThrow(/principal or validity/);
+		} finally {
+			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
 	test("rejects issued certificates with wrong, multiple, or expired principals and mismatched expiry", async () => {
 		const directory = fs.mkdtempSync(
 			path.join(os.tmpdir(), "phala-ssh-validity-"),
@@ -599,6 +693,69 @@ describe("SSH certificate files and cache invariants", () => {
 		}
 	});
 
+	test("recovers after an interrupted export races with a completed renewal", () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-export-race-"),
+		);
+		const previousDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = directory;
+		try {
+			const outputPath = path.join(directory, "identity-cert.pub");
+			const cacheKey = "concurrent-export-cache";
+			const certDirectory = path.join(directory, "keys");
+			fs.mkdirSync(certDirectory);
+			const certificateA = createSignedCertificate(
+				certDirectory,
+				"identity",
+				"export-a",
+			);
+			const certificateB = createSignedCertificate(
+				certDirectory,
+				"identity",
+				"export-b",
+			);
+			const certificateC = createSignedCertificate(
+				certDirectory,
+				"identity",
+				"export-c",
+			);
+			const fingerprintA = certificateExportFingerprint(certificateA);
+			const fingerprintB = certificateExportFingerprint(certificateB);
+			const fingerprintC = certificateExportFingerprint(certificateC);
+
+			// A has persisted its receipt, then pauses before publication.
+			// A has persisted its receipt, then is interrupted before publication.
+			storeSshCertificateExportReceipt(cacheKey, outputPath, fingerprintA);
+			// B completes publication while A is paused.
+			writeSshCertificateFile(outputPath, certificateB, {
+				hasReceipt: (fingerprint) =>
+					hasSshCertificateExportReceipt(cacheKey, outputPath, fingerprint),
+				storeReceipt: (fingerprint) =>
+					storeSshCertificateExportReceipt(cacheKey, outputPath, fingerprint),
+			});
+			storeSshCertificateExportReceipt(cacheKey, outputPath, fingerprintB);
+			// The interrupted A attempt did not affect B's published bytes.
+			expect(fs.readFileSync(outputPath, "utf8")).toBe(`${certificateB}\n`);
+
+			// The next renewal recognizes B's exact receipt and can publish C.
+			writeSshCertificateFile(outputPath, certificateC, {
+				hasReceipt: (fingerprint) =>
+					hasSshCertificateExportReceipt(cacheKey, outputPath, fingerprint),
+				storeReceipt: (fingerprint) =>
+					storeSshCertificateExportReceipt(cacheKey, outputPath, fingerprint),
+			});
+			expect(
+				hasSshCertificateExportReceipt(cacheKey, outputPath, fingerprintC),
+			).toBe(true);
+			expect(fs.readFileSync(outputPath, "utf8")).toBe(`${certificateC}\n`);
+			expect(fs.statSync(outputPath).mode & 0o777).toBe(0o600);
+		} finally {
+			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
 	test("keeps exported-file ownership separate from the automatic certificate cache", () => {
 		const directory = fs.mkdtempSync(
 			path.join(os.tmpdir(), "phala-ssh-export-"),
@@ -608,16 +765,18 @@ describe("SSH certificate files and cache invariants", () => {
 		try {
 			const outputPath = path.join(directory, "identity-cert.pub");
 			const cacheKey = "certificate-cache-key";
-			storeSshCertificateExportFingerprints(cacheKey, outputPath, [
-				"a".repeat(64),
-			]);
-			storeSshCertificateExportFingerprints(cacheKey, outputPath, [
-				"a".repeat(64),
-				"b".repeat(64),
-			]);
+			storeSshCertificateExportReceipt(cacheKey, outputPath, "a".repeat(64));
+			storeSshCertificateExportReceipt(cacheKey, outputPath, "b".repeat(64));
 			expect(
-				loadSshCertificateExportFingerprints(cacheKey, outputPath),
-			).toEqual(["a".repeat(64), "b".repeat(64)]);
+				hasSshCertificateExportReceipt(cacheKey, outputPath, "a".repeat(64)),
+			).toBe(true);
+			expect(
+				hasSshCertificateExportReceipt(
+					"different-cache",
+					outputPath,
+					"a".repeat(64),
+				),
+			).toBe(false);
 		} finally {
 			if (previousDir === undefined) delete process.env.PHALA_CLOUD_DIR;
 			else process.env.PHALA_CLOUD_DIR = previousDir;

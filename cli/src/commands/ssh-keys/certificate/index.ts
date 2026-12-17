@@ -6,12 +6,12 @@ import type { CommandContext } from "@/src/core/types";
 import { getClientWithAuth } from "@/src/lib/client";
 import { logger } from "@/src/utils/logger";
 import {
-	certificateExportFingerprint,
 	getOrIssueCvmSshCertificate,
 	getSshPublicKey,
-	loadSshCertificateExportFingerprints,
+	hasSshCertificateExportReceipt,
 	resolveSshIdentityPath,
-	storeSshCertificateExportFingerprints,
+	storeSshCertificateExportReceipt,
+	sshCertificateFileOption,
 	writeSshCertificateFile,
 } from "@/src/utils/ssh-certificates";
 import {
@@ -73,28 +73,20 @@ async function runSshKeysCertificateCommand(
 		const outputPath = resolveSshIdentityPath(
 			input.output ?? `${identityPath}-cert.pub`,
 		);
-		const nextFingerprint = certificateExportFingerprint(
-			issued.certificate.certificate,
-		);
-		const allowedFingerprints = [
-			...loadSshCertificateExportFingerprints(issued.cacheKey, outputPath),
-			nextFingerprint,
-		];
-		// Persist both the old and new owned contents before replacing the file.
-		// If the write or final metadata update fails, the next run can safely retry.
-		storeSshCertificateExportFingerprints(
-			issued.cacheKey,
-			outputPath,
-			allowedFingerprints,
-		);
-		writeSshCertificateFile(
-			outputPath,
-			issued.certificate.certificate,
-			allowedFingerprints,
-		);
-		storeSshCertificateExportFingerprints(issued.cacheKey, outputPath, [
-			nextFingerprint,
-		]);
+		writeSshCertificateFile(outputPath, issued.certificate.certificate, {
+			hasReceipt: (fingerprint) =>
+				hasSshCertificateExportReceipt(
+					issued.cacheKey,
+					outputPath,
+					fingerprint,
+				),
+			storeReceipt: (fingerprint) =>
+				storeSshCertificateExportReceipt(
+					issued.cacheKey,
+					outputPath,
+					fingerprint,
+				),
+		});
 
 		const gateway = parseGatewayDomain(cvmInfo.gatewayDomain);
 		const hostname = buildHostname(issued.certificate.principal, gateway.host);
@@ -103,7 +95,7 @@ async function runSshKeysCertificateCommand(
 			"-i",
 			identityPath,
 			"-o",
-			`CertificateFile=${outputPath}`,
+			sshCertificateFileOption(outputPath),
 			...buildSshOptions(false, "30", hostname),
 			"-p",
 			port,
