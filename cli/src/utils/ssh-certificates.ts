@@ -9,6 +9,8 @@ import { sshKeyFingerprint } from "./ssh-utils";
 import { getStateFilePath } from "./state";
 
 const CERTIFICATE_RENEWAL_WINDOW_MS = 5 * 60 * 1000;
+const CERTIFICATE_VALIDITY_MATCH_TOLERANCE_MS = 2_000;
+const CERTIFICATE_CLOCK_SKEW_TOLERANCE_MS = 30_000;
 
 export interface CachedSshCertificate extends CvmSshCertificateResponse {
 	readonly public_key_fingerprint: string;
@@ -94,9 +96,18 @@ export function getCertificateCachePath(cacheKey: string): string {
 	return path.join(certificateCacheDir(), `${name}.json`);
 }
 
-export function getCertificateFilePath(cacheKey: string): string {
-	const name = createHash("sha256").update(cacheKey).digest("hex");
-	return path.join(certificateCacheDir(), `${name}-cert.pub`);
+export function getCertificateFilePath(
+	cacheKey: string,
+	certificate: string,
+): string {
+	const cacheName = createHash("sha256").update(cacheKey).digest("hex");
+	const certificateName = createHash("sha256")
+		.update(certificate.trim())
+		.digest("hex");
+	return path.join(
+		certificateCacheDir(),
+		`${cacheName}-${certificateName}-cert.pub`,
+	);
 }
 
 export function loadCachedSshCertificate(
@@ -126,6 +137,14 @@ export function loadCachedSshCertificate(
 			typeof cached.public_key_fingerprint !== "string" ||
 			typeof cached.stable_cvm_id !== "string" ||
 			typeof cached.auth_scope !== "string"
+		) {
+			return undefined;
+		}
+		if (
+			!certificateMatchesResponse(cached.certificate, {
+				principal: cached.principal,
+				expires_at: cached.expires_at,
+			})
 		) {
 			return undefined;
 		}
@@ -241,6 +260,7 @@ export async function getOrIssueCvmSshCertificate(options: {
 	readonly apiBaseUrl: string;
 	readonly workspace: string;
 	readonly credential: string;
+	readonly currentInstanceId?: string;
 }): Promise<{
 	certificate: CachedSshCertificate;
 	cacheKey: string;
@@ -275,9 +295,19 @@ export async function getOrIssueCvmSshCertificate(options: {
 		current.public_key_fingerprint === publicKeyFingerprint &&
 		current.stable_cvm_id === options.stableCvmId &&
 		current.auth_scope === authScope &&
+		!(
+			options.currentInstanceId &&
+			/^[0-9a-f]{40}$/i.test(options.currentInstanceId) &&
+			current.principal_type === "instance_id" &&
+			current.principal.toLowerCase() !==
+				options.currentInstanceId.toLowerCase()
+		) &&
 		certificateMatchesPublicKey(current.certificate, options.publicKey);
 	if (currentMatchesRequest && isSshCertificateUsable(current, expected)) {
-		const certificateFile = getCertificateFilePath(cacheKey);
+		const certificateFile = getCertificateFilePath(
+			cacheKey,
+			current.certificate,
+		);
 		writeSshCertificateFile(certificateFile, current.certificate, [
 			certificateExportFingerprint(current.certificate),
 		]);
@@ -304,34 +334,35 @@ export async function getOrIssueCvmSshCertificate(options: {
 	if (!certificateMatchesPublicKey(response.certificate, options.publicKey)) {
 		throw new Error("The API returned a certificate for a different SSH key.");
 	}
+	if (!certificateMatchesResponse(response.certificate, response)) {
+		throw new Error(
+			"The API returned an SSH certificate whose principal or validity does not match its response.",
+		);
+	}
 	const issued: CachedSshCertificate = {
 		...response,
 		public_key_fingerprint: publicKeyFingerprint,
 		stable_cvm_id: options.stableCvmId,
 		auth_scope: authScope,
 	};
+	const certificateFile = getCertificateFilePath(cacheKey, issued.certificate);
+	writeSshCertificateFile(certificateFile, issued.certificate, [
+		certificateExportFingerprint(issued.certificate),
+	]);
 	storeCachedSshCertificate(cacheKey, issued);
-	const certificateFile = getCertificateFilePath(cacheKey);
-	writeSshCertificateFile(
-		certificateFile,
-		issued.certificate,
-		currentMatchesRequest && current
-			? [certificateExportFingerprint(current.certificate)]
-			: [],
-	);
 	return { certificate: issued, cacheKey, certificateFile };
 }
 
-/**
- * Write an OpenSSH user certificate. Existing files can only be replaced when
- * their exact contents match the certificate previously cached by this CLI.
- */
-export function certificateMatchesPublicKey(
+interface ParsedSshCertificate {
+	readonly publicKeyFingerprint: string;
+	readonly principals: readonly string[];
+	readonly validAfter: number;
+	readonly validBefore: number;
+}
+
+function parseSshCertificate(
 	certificate: string,
-	publicKey: string,
-): boolean {
-	const publicKeyFingerprint = sshKeyFingerprint(publicKey);
-	if (!publicKeyFingerprint) return false;
+): ParsedSshCertificate | undefined {
 	const directory = fs.mkdtempSync(
 		path.join(os.tmpdir(), "phala-ssh-cert-check-"),
 	);
@@ -341,20 +372,85 @@ export function certificateMatchesPublicKey(
 		const result = spawnSync("ssh-keygen", ["-L", "-f", certPath], {
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "ignore"],
+			env: { ...process.env, TZ: "UTC" },
 		});
 		if (
 			result.error ||
 			result.status !== 0 ||
 			!result.stdout.includes(" user certificate")
-		)
-			return false;
-		const certFingerprint = result.stdout.match(
+		) {
+			return undefined;
+		}
+		const publicKeyFingerprint = result.stdout.match(
 			/Public key:.*\b(SHA256:[A-Za-z0-9+/]+)\b/m,
 		)?.[1];
-		return certFingerprint === publicKeyFingerprint;
+		const validMatch = result.stdout.match(
+			/^\s*Valid:\s+from\s+(\S+)\s+to\s+(\S+)\s*$/m,
+		);
+		if (!publicKeyFingerprint || !validMatch) return undefined;
+		const parseUtcTime = (value: string): number => {
+			if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value)) {
+				return Number.NaN;
+			}
+			return Date.parse(`${value}Z`);
+		};
+		const validAfter = parseUtcTime(validMatch[1]);
+		const validBefore = parseUtcTime(validMatch[2]);
+		if (!Number.isFinite(validAfter) || !Number.isFinite(validBefore)) {
+			return undefined;
+		}
+		const lines = result.stdout.split(/\r?\n/);
+		const principalHeader = lines.findIndex((line) =>
+			/^\s*Principals:\s*/.test(line),
+		);
+		if (principalHeader < 0) return undefined;
+		const principals: string[] = [];
+		const inlinePrincipal = lines[principalHeader]
+			.slice(lines[principalHeader].indexOf(":") + 1)
+			.trim();
+		if (inlinePrincipal) principals.push(inlinePrincipal);
+		for (let index = principalHeader + 1; index < lines.length; index += 1) {
+			const line = lines[index];
+			if (/^\s*(Critical Options|Extensions|.*):\s*/.test(line)) break;
+			const principal = line.trim();
+			if (principal) principals.push(principal);
+		}
+		return { publicKeyFingerprint, principals, validAfter, validBefore };
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}
+}
+
+function certificateMatchesResponse(
+	certificate: string,
+	response: Pick<CvmSshCertificateResponse, "principal" | "expires_at">,
+	now = Date.now(),
+): boolean {
+	const parsed = parseSshCertificate(certificate);
+	const expiresAt = Date.parse(response.expires_at);
+	return (
+		parsed !== undefined &&
+		parsed.principals.length === 1 &&
+		parsed.principals[0] === response.principal &&
+		Number.isFinite(expiresAt) &&
+		Math.abs(parsed.validBefore - expiresAt) <=
+			CERTIFICATE_VALIDITY_MATCH_TOLERANCE_MS &&
+		parsed.validBefore > now &&
+		parsed.validAfter <= now + CERTIFICATE_CLOCK_SKEW_TOLERANCE_MS
+	);
+}
+
+/** Confirm that an OpenSSH user certificate belongs to a given public key. */
+export function certificateMatchesPublicKey(
+	certificate: string,
+	publicKey: string,
+): boolean {
+	const publicKeyFingerprint = sshKeyFingerprint(publicKey);
+	if (!publicKeyFingerprint) return false;
+	return (
+		parseSshCertificate(certificate)?.publicKeyFingerprint ===
+		publicKeyFingerprint
+	);
 }
 
 export function writeSshCertificateFile(

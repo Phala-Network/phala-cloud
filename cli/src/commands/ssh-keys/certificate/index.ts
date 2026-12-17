@@ -64,6 +64,7 @@ async function runSshKeysCertificateCommand(
 			cvmId,
 			stableCvmId: cvmInfo.stableCvmId,
 			issuanceAppId: cvmInfo.appId,
+			currentInstanceId: cvmInfo.currentInstanceId,
 			publicKey,
 			apiBaseUrl: auth.baseURL,
 			workspace: auth.workspace ?? auth.profileName,

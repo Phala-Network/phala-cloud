@@ -78,7 +78,13 @@ function makeContext(
 	return { context, readOutput: () => output, readErrors: () => errors };
 }
 
-function createApiFixture(directory: string, expirations: number[]) {
+function createApiFixture(
+	directory: string,
+	expirations: number[],
+	initialInstanceId?: string,
+	legacyDevOs = false,
+) {
+	let currentInstanceId = initialInstanceId;
 	const userKey = path.join(directory, "identity");
 	const caKey = path.join(directory, "test-ca");
 	runSshKeygen(["-q", "-t", "ed25519", "-N", "", "-f", userKey], directory);
@@ -103,9 +109,13 @@ function createApiFixture(directory: string, expirations: number[]) {
 			const request = JSON.parse(String(init?.body)) as { public_key: string };
 			uploadedPublicKeys.push(request.public_key);
 			issueCount += 1;
-			const principal = String.fromCharCode(
-				"a".charCodeAt(0) + issueCount + 1,
-			).repeat(40);
+			const principal =
+				currentInstanceId ??
+				String.fromCharCode("a".charCodeAt(0) + issueCount + 1).repeat(40);
+			const expiresAtSeconds =
+				Math.floor(Date.now() / 1000) +
+				Math.floor((expirations[issueCount - 1] ?? 3_600_000) / 1000);
+			const expiresAt = new Date(expiresAtSeconds * 1000);
 			const signingDirectory = path.join(directory, "server");
 			fs.mkdirSync(signingDirectory, { recursive: true });
 			const signingPublicKey = path.join(
@@ -123,7 +133,13 @@ function createApiFixture(directory: string, expirations: number[]) {
 					"-n",
 					principal,
 					"-V",
-					"+1h",
+					`${new Date((expiresAtSeconds - 3_600) * 1000)
+						.toISOString()
+						.replace(/[T:-]/g, "")
+						.replace(/\.\d{3}Z$/, "Z")}:${expiresAt
+						.toISOString()
+						.replace(/[T:-]/g, "")
+						.replace(/\.\d{3}Z$/, "Z")}`,
 					signingPublicKey,
 				],
 				signingDirectory,
@@ -136,9 +152,7 @@ function createApiFixture(directory: string, expirations: number[]) {
 				.trim();
 			return Response.json({
 				certificate,
-				expires_at: new Date(
-					Date.now() + (expirations[issueCount - 1] ?? 3_600_000),
-				).toISOString(),
+				expires_at: expiresAt.toISOString(),
 				app_id: APP_ID,
 				principal,
 				principal_type: "instance_id",
@@ -150,10 +164,14 @@ function createApiFixture(directory: string, expirations: number[]) {
 				id: APP_ID,
 				name: "test-cvm",
 				app_id: APP_ID,
+				instance_id: currentInstanceId,
 				vm_uuid: "vm-stable-id",
 				resource: { memory_in_mb: 1024 },
 				status: "running",
 				gateway: { base_domain: "gateway.test" },
+				...(legacyDevOs
+					? { os: { name: "dstack-dev-0.5.7", is_dev: true } }
+					: {}),
 				finality_wait: null,
 				finality_failure: null,
 			});
@@ -170,6 +188,9 @@ function createApiFixture(directory: string, expirations: number[]) {
 		publicKey,
 		uploadedPublicKeys,
 		getIssueCount: () => issueCount,
+		setCurrentInstanceId: (instanceId: string) => {
+			currentInstanceId = instanceId;
+		},
 		restoreFetch: () => {
 			globalThis.fetch = originalFetch;
 		},
@@ -215,6 +236,167 @@ describe("SSH certificate command flow", () => {
 			expect(readOutput()).toContain("CertificateFile=");
 			expect(api.uploadedPublicKeys).toEqual([api.publicKey]);
 			expect(api.uploadedPublicKeys[0]).not.toContain("PRIVATE KEY");
+		} finally {
+			api.restoreFetch();
+			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("uses a current instance principal to invalidate an older cached certificate", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-instance-id-"),
+		);
+		const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(
+			directory,
+			[3_600_000, 3_600_000],
+			"c".repeat(40),
+		);
+		try {
+			const first = makeContext(directory);
+			const firstCode = await sshCommand.run(
+				sshInput({ "--": [`-oIdentityFile=${api.userKey}`] }),
+				first.context,
+			);
+			expect(firstCode).toBe(0);
+			expect(api.uploadedPublicKeys).toEqual([api.publicKey]);
+
+			api.setCurrentInstanceId("d".repeat(40));
+			const second = makeContext(directory);
+			const secondCode = await sshCommand.run(
+				sshInput({ "--": ["-o", `IdentityFile ${api.userKey}`] }),
+				second.context,
+			);
+			expect(secondCode).toBe(0);
+			expect(api.getIssueCount()).toBe(2);
+			expect(api.uploadedPublicKeys).toEqual([api.publicKey, api.publicKey]);
+			expect(second.readOutput()).toContain(
+				`root@${"d".repeat(40)}-22.gateway.test`,
+			);
+		} finally {
+			api.restoreFetch();
+			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("uses the current instance principal when exporting a certificate", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-export-instance-id-"),
+		);
+		const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(
+			directory,
+			[3_600_000, 3_600_000],
+			"c".repeat(40),
+		);
+		try {
+			const input = {
+				keyFile: api.userKey,
+			} as Parameters<typeof sshKeysCertificateCommand.run>[0];
+			const first = makeContext(directory);
+			const firstCode = await sshKeysCertificateCommand.run(
+				input,
+				first.context,
+			);
+			expect(firstCode).toBe(0);
+
+			api.setCurrentInstanceId("d".repeat(40));
+			const second = makeContext(directory);
+			const secondCode = await sshKeysCertificateCommand.run(
+				input,
+				second.context,
+			);
+			expect(secondCode).toBe(0);
+			expect(api.getIssueCount()).toBe(2);
+			expect(second.readOutput()).toContain(
+				`root@${"d".repeat(40)}-22.gateway.test`,
+			);
+		} finally {
+			api.restoreFetch();
+			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("skips compose lookup for a clearly identified legacy dstack 0.5 dev OS", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-legacy-dev-os-"),
+		);
+		const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [], undefined, true);
+		try {
+			const result = makeContext(directory);
+			const code = await sshCommand.run(sshInput(), result.context);
+			expect(code).toBe(0);
+			expect(result.readOutput()).toContain(`root@${APP_ID}-22.gateway.test`);
+			expect(result.readOutput()).not.toContain("CertificateFile=");
+			expect(api.getIssueCount()).toBe(0);
+		} finally {
+			api.restoreFetch();
+			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("rejects explicit certificate mode for a legacy dstack 0.5 dev OS", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-legacy-cert-"),
+		);
+		const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [], undefined, true);
+		try {
+			const result = makeContext(directory);
+			const code = await sshCommand.run(
+				sshInput({ certificate: true }),
+				result.context,
+			);
+			expect(code).toBe(1);
+			expect(result.readErrors()).toContain("legacy dev OS");
+			expect(api.getIssueCount()).toBe(0);
+		} finally {
+			api.restoreFetch();
+			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("rejects a missing -i argument before issuing a certificate", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-missing-identity-"),
+		);
+		const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [3_600_000]);
+		try {
+			const result = makeContext(directory);
+			const code = await sshCommand.run(
+				sshInput({ certificate: true, "--": ["-i"] }),
+				result.context,
+			);
+			expect(code).toBe(1);
+			expect(result.readErrors()).toContain("-i requires a private-key path");
+
+			const missingIdentityFile = makeContext(directory);
+			const missingIdentityFileCode = await sshCommand.run(
+				sshInput({ certificate: true, "--": ["-o", "IdentityFile"] }),
+				missingIdentityFile.context,
+			);
+			expect(missingIdentityFileCode).toBe(1);
+			expect(missingIdentityFile.readErrors()).toContain(
+				"IdentityFile requires a private-key path",
+			);
+			expect(api.getIssueCount()).toBe(0);
 		} finally {
 			api.restoreFetch();
 			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
