@@ -1,9 +1,11 @@
 import {
 	cvmIdOption,
 	interactiveOption,
+	maxGasUsdOption,
 	privateKeyOption,
 	rpcUrlOption,
 	transactionHashOption,
+	useCloudAaOption,
 	uuidOption,
 } from "@/src/core/common-flags";
 import type { CommandMeta } from "@/src/core/types";
@@ -357,6 +359,8 @@ export const deployCommandMeta: CommandMeta = {
 		},
 		privateKeyOption,
 		rpcUrlOption,
+		useCloudAaOption,
+		maxGasUsdOption,
 		{
 			name: "wait",
 			description:
@@ -604,6 +608,8 @@ export const deployCommandSchema = z
 		noPreLaunchScript: z.boolean().default(false),
 		privateKey: z.string().optional(),
 		rpcUrl: z.string().optional(),
+		useCloudAa: z.boolean().default(false),
+		maxGasUsd: z.number().nonnegative().optional(),
 		wait: z.boolean().default(false),
 		yes: z.boolean().optional(),
 		forceStop: z.boolean().default(false),

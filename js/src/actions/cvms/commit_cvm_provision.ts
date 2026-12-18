@@ -277,6 +277,7 @@ export const CommitCvmProvisionRequestSchema = z
     kms_contract_id: z.union([z.string(), z.number()]).optional(),
     contract_address: z.string().optional(),
     deployer_address: z.string().optional(),
+    aa_op_id: z.string().optional(),
     env_keys: z.array(z.string()).optional().nullable(),
   })
   .passthrough();
