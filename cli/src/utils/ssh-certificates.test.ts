@@ -9,6 +9,7 @@ import {
 	certificateMatchesPublicKey,
 	fingerprintCredential,
 	getCertificateCachePath,
+	getCertificateFilePath,
 	getOrIssueCvmSshCertificate,
 	getSshPublicKey,
 	hasSshCertificateExportReceipt,
@@ -104,6 +105,104 @@ describe("SSH certificate files and cache invariants", () => {
 				expect(getSshPublicKey(identity)).toBe(expected);
 			}
 		} finally {
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("prunes only expired owned cache files and receipts across credentials", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-prune-"),
+		);
+		const previous = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = directory;
+		try {
+			const app = "a".repeat(40);
+			const expired = createSignedCertificate(
+				directory,
+				"user",
+				"old",
+				app,
+				"-2h:-1h",
+			);
+			const valid = createSignedCertificate(directory, "user", "current");
+			const oldExpiry = certificateExpiresAt(expired, directory);
+			const oldCache = getCertificateCachePath("previous-credential");
+			const oldFile = getCertificateFilePath("previous-credential", expired);
+			const cache = path.dirname(oldCache);
+			fs.mkdirSync(cache, { mode: 0o700 });
+			const stale = JSON.stringify({
+				certificate: expired,
+				expires_at: oldExpiry,
+			});
+			fs.writeFileSync(oldCache, stale);
+			fs.writeFileSync(oldFile, `${expired}\n`);
+			const retired = getCertificateFilePath("renewed-credential", expired);
+			fs.writeFileSync(retired, `${expired}\n`);
+			const unrelated = path.join(directory, "not-cache.json");
+			fs.writeFileSync(unrelated, stale);
+			const symlink = getCertificateCachePath("symlink");
+			fs.symlinkSync(unrelated, symlink);
+			const output = path.join(directory, "export-cert.pub");
+			const oldFingerprint = certificateExportFingerprint(expired);
+			const currentFingerprint = certificateExportFingerprint(valid);
+			storeSshCertificateExportReceipt(
+				"previous-credential",
+				output,
+				oldFingerprint,
+				oldExpiry,
+			);
+			const expiresAt = certificateExpiresAt(valid, directory);
+			storeSshCertificateExportReceipt(
+				"previous-credential",
+				output,
+				currentFingerprint,
+				expiresAt,
+			);
+
+			const client = {
+				issueCvmSshCertificate: async () => ({
+					certificate: valid,
+					expires_at: expiresAt,
+					app_id: app,
+					principal: app,
+					principal_type: "app_id",
+					key_id: "test-ca",
+				}),
+			} as unknown as Parameters<
+				typeof getOrIssueCvmSshCertificate
+			>[0]["client"];
+			const issued = await getOrIssueCvmSshCertificate({
+				client,
+				cvmId: "app_test",
+				stableCvmId: "vm-test",
+				issuanceAppId: app,
+				publicKey: getSshPublicKey(path.join(directory, "user")),
+				apiBaseUrl: "https://api.example.test",
+				workspace: "test",
+				credential: "rotated",
+			});
+			for (const file of [oldCache, oldFile, retired])
+				expect(fs.existsSync(file)).toBe(false);
+			expect(fs.lstatSync(symlink).isSymbolicLink()).toBe(true);
+			expect(fs.readFileSync(unrelated, "utf8")).toBe(stale);
+			expect(
+				hasSshCertificateExportReceipt(
+					"previous-credential",
+					output,
+					oldFingerprint,
+				),
+			).toBe(false);
+			expect(
+				hasSshCertificateExportReceipt(
+					"previous-credential",
+					output,
+					currentFingerprint,
+				),
+			).toBe(true);
+			expect(fs.existsSync(issued.certificateFile)).toBe(true);
+		} finally {
+			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previous;
 			fs.rmSync(directory, { recursive: true, force: true });
 		}
 	});

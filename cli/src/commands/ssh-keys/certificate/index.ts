@@ -9,9 +9,10 @@ import {
 	getOrIssueCvmSshCertificate,
 	getSshPublicKey,
 	hasSshCertificateExportReceipt,
+	recordPublishedCertificate,
 	resolveSshIdentityPath,
-	storeSshCertificateExportReceipt,
 	sshCertificateFileOption,
+	storeSshCertificateExportReceipt,
 	writeSshCertificateFile,
 } from "@/src/utils/ssh-certificates";
 import {
@@ -85,8 +86,14 @@ async function runSshKeysCertificateCommand(
 					issued.cacheKey,
 					outputPath,
 					fingerprint,
+					issued.certificate.expires_at,
 				),
 		});
+		recordPublishedCertificate(
+			issued.cacheKey,
+			outputPath,
+			issued.certificate.certificate,
+		);
 
 		const gateway = parseGatewayDomain(cvmInfo.gatewayDomain);
 		const hostname = buildHostname(issued.certificate.principal, gateway.host);
