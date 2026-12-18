@@ -70,9 +70,25 @@ export function resolveSshIdentityPath(identityPath: string): string {
 	return path.resolve(identityPath);
 }
 
-/** Derive a validated public key from a private key without reading it into output. */
+/** Prefer a single OpenSSH public key so only ssh needs to unlock the identity. */
 export function getSshPublicKey(privateKeyPath: string): string {
 	const resolvedPath = resolveSshIdentityPath(privateKeyPath);
+	try {
+		const line = fs.readFileSync(`${resolvedPath}.pub`, "utf8").trim();
+		if (
+			!/[\r\n\0]/.test(line) &&
+			!line.split(/\s+/, 1)[0].endsWith("-cert-v01@openssh.com") &&
+			sshKeyFingerprint(line)
+		) {
+			const check = spawnSync("ssh-keygen", ["-l", "-f", "-"], {
+				input: `${line}\n`,
+				stdio: ["pipe", "ignore", "ignore"],
+			});
+			if (check.status === 0) return line;
+		}
+	} catch {
+		// Missing or unreadable companion file: derive the public key below.
+	}
 	const result = spawnSync("ssh-keygen", ["-y", "-f", resolvedPath], {
 		encoding: "utf8",
 		stdio: ["inherit", "pipe", "inherit"],

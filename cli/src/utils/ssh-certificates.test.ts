@@ -80,6 +80,34 @@ function certificateExpiresAt(certificate: string, directory: string): string {
 }
 
 describe("SSH certificate files and cache invariants", () => {
+	test("uses a protected identity's public companion and rejects malformed or multiple keys", () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "phala-ssh-pub-"));
+		try {
+			const identity = path.join(directory, "identity");
+			sshKeygen(
+				["-q", "-t", "ed25519", "-N", "test-only", "-f", identity],
+				directory,
+			);
+			const publicKey = fs.readFileSync(`${identity}.pub`, "utf8").trim();
+			// No private key is available to ssh-keygen -y, just as with an agent.
+			fs.renameSync(identity, path.join(directory, "protected"));
+			expect(getSshPublicKey(identity)).toBe(publicKey);
+
+			fs.unlinkSync(`${identity}.pub`);
+			sshKeygen(["-q", "-t", "ed25519", "-N", "", "-f", identity], directory);
+			const expected = fs.readFileSync(`${identity}.pub`, "utf8").trim();
+			for (const invalid of [
+				`${publicKey}\n${expected}`,
+				"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5",
+			]) {
+				fs.writeFileSync(`${identity}.pub`, invalid);
+				expect(getSshPublicKey(identity)).toBe(expected);
+			}
+		} finally {
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
 	test("derives only a validated public key from a real local private key", () => {
 		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "phala-ssh-key-"));
 		try {
