@@ -16,6 +16,7 @@ export interface CachedSshCertificate extends CvmSshCertificateResponse {
 	readonly public_key_fingerprint: string;
 	readonly stable_cvm_id: string;
 	readonly auth_scope: string;
+	readonly received_at_ms?: number;
 }
 
 function phalaCloudDir(): string {
@@ -264,13 +265,19 @@ export function isSshCertificateUsable(
 	const expiresAt = certificate
 		? Date.parse(certificate.expires_at)
 		: Number.NaN;
+	// The signed start time includes a clock-skew allowance, not usable TTL.
+	const receivedAt = certificate?.received_at_ms;
+	const renewalWindow =
+		typeof receivedAt === "number" && receivedAt < expiresAt
+			? Math.min(CERTIFICATE_RENEWAL_WINDOW_MS, (expiresAt - receivedAt) / 4)
+			: CERTIFICATE_RENEWAL_WINDOW_MS;
 	return (
 		certificate !== undefined &&
 		certificate.public_key_fingerprint === expected.publicKeyFingerprint &&
 		certificate.stable_cvm_id === expected.stableCvmId &&
 		certificate.auth_scope === expected.authScope &&
 		Number.isFinite(expiresAt) &&
-		expiresAt > (expected.now ?? Date.now()) + CERTIFICATE_RENEWAL_WINDOW_MS
+		expiresAt > (expected.now ?? Date.now()) + renewalWindow
 	);
 }
 
@@ -531,6 +538,7 @@ export async function getOrIssueCvmSshCertificate(options: {
 	}
 	const issued: CachedSshCertificate = {
 		...response,
+		received_at_ms: Date.now(),
 		public_key_fingerprint: publicKeyFingerprint,
 		stable_cvm_id: options.stableCvmId,
 		auth_scope: authScope,

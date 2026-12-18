@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -136,7 +136,7 @@ function createApiFixture(
 					"-n",
 					principal,
 					"-V",
-					`${new Date((expiresAtSeconds - 3_600) * 1000)
+					`${new Date(Date.now() - 300_000)
 						.toISOString()
 						.replace(/[T:-]/g, "")
 						.replace(/\.\d{3}Z$/, "Z")}:${expiresAt
@@ -324,6 +324,51 @@ describe("SSH certificate command flow", () => {
 			api.restoreFetch();
 			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
 			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("connects twice with a single five-minute certificate", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-short-"),
+		);
+		const previous = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [300_000]);
+		const previousPath = process.env.PATH;
+		try {
+			const calls = path.join(directory, "ssh.calls");
+			fs.writeFileSync(
+				path.join(directory, "ssh"),
+				'#!/bin/sh\nprintf "%s\\n" "$@" >> "$0.calls"\n',
+				{ mode: 0o700 },
+			);
+			process.env.PATH = `${directory}${path.delimiter}${previousPath}`;
+			const start = Date.now();
+			using clock = spyOn(Date, "now").mockReturnValue(start);
+			for (const elapsed of [0, 60_000]) {
+				clock.mockReturnValue(start + elapsed);
+				const result = makeContext(directory);
+				const code = await sshCommand.run(
+					sshInput({ dryRun: false, "--": ["-i", api.userKey] }),
+					result.context,
+				);
+				if (code !== 0) throw new Error(result.readErrors());
+				expect(api.getIssueCount()).toBe(1);
+			}
+			const args = fs.readFileSync(calls, "utf8").split("\n");
+			const files = args.filter((arg) => arg.startsWith("CertificateFile="));
+			expect(files).toHaveLength(2);
+			expect(files[0]).toBe(files[1]);
+			expect(
+				args.filter((arg) => arg === `root@${"c".repeat(40)}-22.gateway.test`),
+			).toHaveLength(2);
+		} finally {
+			if (previousPath === undefined) delete process.env.PATH;
+			else process.env.PATH = previousPath;
+			api.restoreFetch();
+			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previous;
 			fs.rmSync(directory, { recursive: true, force: true });
 		}
 	});
@@ -599,7 +644,7 @@ describe("SSH certificate command flow", () => {
 		}
 	});
 
-	test("auto-renews at the 300-second boundary and safely updates its own exported file afterward", async () => {
+	test("renews near expiry and safely updates its own exported file afterward", async () => {
 		const directory = fs.mkdtempSync(
 			path.join(os.tmpdir(), "phala-ssh-renew-"),
 		);
@@ -619,6 +664,8 @@ describe("SSH certificate command flow", () => {
 			if (firstCode !== 0) throw new Error(readNativeErrors());
 			const nativeCertificatePath = `${api.userKey}-cert.pub`;
 			const firstExport = fs.readFileSync(nativeCertificatePath, "utf8");
+			const nearExpiry = Date.now() + 240_000;
+			using _clock = spyOn(Date, "now").mockReturnValue(nearExpiry);
 
 			const { context: sshContext, readOutput: readSshOutput } =
 				makeContext(directory);

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -796,6 +796,8 @@ describe("SSH certificate files and cache invariants", () => {
 				credential: "retry-token",
 			};
 			const first = await getOrIssueCvmSshCertificate(options);
+			const nearExpiry = Date.parse(oldResponse.expires_at) - 30_000;
+			using _clock = spyOn(Date, "now").mockReturnValue(nearExpiry);
 			await expect(getOrIssueCvmSshCertificate(options)).rejects.toThrow(
 				"temporary issuance failure",
 			);
