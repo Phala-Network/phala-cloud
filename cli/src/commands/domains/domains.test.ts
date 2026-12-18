@@ -705,6 +705,18 @@ describe("domains setup", () => {
 		});
 	});
 
+	test("forwards --acme-profile when specified and omits it otherwise", async () => {
+		const { promise } = run({ yes: true, acmeProfile: "tlsserver" }, false);
+		expect(await promise).toBe(0);
+		expect(post).toHaveBeenCalledWith(`/apps/${APP_A}/domains/ingress-merge`, {
+			domain: "app.example.com",
+			port: 443,
+			dns_provider: "cloudflare",
+			acme_profile: "tlsserver",
+			docker_compose_file: compose,
+		});
+	});
+
 	test("--yes writes the sidecar, keeps comments, and prints the diff and env keys", async () => {
 		const { promise, out } = run({ yes: true }, false);
 		expect(await promise).toBe(0);

@@ -154,15 +154,18 @@ Add the dstack-ingress sidecar for a domain to your local compose file. The serv
 
 #### Options
 
-| Flag                    | Short | Default                                                   | Description                                    |
-| ----------------------- | ----- | --------------------------------------------------------- | ---------------------------------------------- |
-| `--app-id <id>`         |       | `phala.toml`                                              | App the domain belongs to                      |
-| `--cvm-id <cvm>`        |       |                                                           | CVM whose app to use instead of `--app-id`     |
-| `--port <n>`            |       | 443                                                       | External HTTPS port the domain is served on    |
-| `--dns-provider <name>` |       | cloudflare                                                | DNS provider the ingress uses for certificates |
-| `--compose <file>`      | `-c`  | `compose_file` in `phala.toml`, then `docker-compose.yml` | Compose file to edit                           |
-| `--yes`                 | `-y`  | false                                                     | Write without asking                           |
-| `--json`                | `-j`  | false                                                     | Output in JSON format                          |
+| Flag                     | Short | Default                                                   | Description                                                                                            |
+| ------------------------ | ----- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `--app-id <id>`          |       | `phala.toml`                                              | App the domain belongs to                                                                              |
+| `--cvm-id <cvm>`         |       |                                                           | CVM whose app to use instead of `--app-id`                                                             |
+| `--port <n>`             |       | 443                                                       | External HTTPS port the domain is served on                                                            |
+| `--dns-provider <name>`  |       | cloudflare                                                | DNS provider the ingress uses for certificates                                                         |
+| `--acme-profile <name>`  |       | `shortlived` (server default)                             | ACME certificate profile (`shortlived`, `tlsserver`, `classic`, `preferred:<name>`)                    |
+| `--compose <file>`       | `-c`  | `compose_file` in `phala.toml`, then `docker-compose.yml` | Compose file to edit                                                                                   |
+| `--yes`                  | `-y`  | false                                                     | Write without asking                                                                                   |
+| `--json`                 | `-j`  | false                                                     | Output in JSON format                                                                                  |
+
+`dstack-ingress` v2.9 defaults to `ACME_PROFILE=shortlived` (~6-day certificates) with hybrid PQC TLS enabled by default.
 
 If the compose already has the ingress for this domain, nothing changes. Without a terminal and without `--yes`, the command prints the diff, leaves the file alone and exits non-zero.
 
@@ -180,7 +183,7 @@ If the compose already has the ingress for this domain, nothing changes. Without
          ports:
            - "8080:80"
     +  dstack-ingress:
-    +    image: dstacktee/dstack-ingress:latest
+    +    image: ghcr.io/dstack-tee/dstack-ingress:2.9@sha256:79c6db14c7e90e91b15f1fd2d48bb0789915945e6abb8b32b6c75a95056a221a
     +    ports:
     +      - 443:443
     +    environment:

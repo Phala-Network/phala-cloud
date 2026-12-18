@@ -243,7 +243,7 @@ Custom domains of the workspace. Commands that need an app use `--app-id`, `--cv
     phala domains add <domain> (--app-id <id> | --cvm-id <cvm>) [--port 443] [-j]
     phala domains verify <domain> [--app-id <id> | --cvm-id <cvm>] [-j]
     phala domains rm <domain> [--app-id <id> | --cvm-id <cvm>] [-y] [-j]
-    phala domains setup <domain> (--app-id <id> | --cvm-id <cvm>) [--port 443] [--dns-provider cloudflare] [-c <file>] [-y] [-j]
+    phala domains setup <domain> (--app-id <id> | --cvm-id <cvm>) [--port 443] [--dns-provider cloudflare] [--acme-profile shortlived] [-c <file>] [-y] [-j]
 
 | Subcommand | What it does |
 |------------|--------------|

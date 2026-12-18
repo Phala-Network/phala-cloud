@@ -19,7 +19,7 @@
 This template deploys Discourse with versions locked for reproducibility:
 
 - `proxy`: Caddy `2.10.2` public HTTPS-gateway adapter on port `80`.
-- `dstack-ingress`: official `dstack-ingress` `2.8` on port `443` for an optional custom domain and Let's Encrypt certificate.
+- `dstack-ingress`: official `dstack-ingress` `2.9` on port `443` for an optional custom domain and Let's Encrypt certificate (with hybrid PQC TLS enabled by default).
 - `discourse`: official Discourse web image `discourse/discourse:2026.11.0-latest.2` (Nginx, Unicorn, Sidekiq) on the internal port `80`.
 - `postgres`: Discourse PostgreSQL 18 with `hstore`, `pg_trgm`, and `vector`, `discourse/postgres:pg18`.
 - `redis`: Redis persistence and job queue, `redis:7.4.12-alpine`.
@@ -48,6 +48,7 @@ Optional settings:
 | `CERTBOT_EMAIL` | empty | Optional ACME contact address. Published in ingress evidence if set. |
 | `SET_CAA` | `true` | Publish a Let's Encrypt CAA record for the custom domain. |
 | `CHALLENGE_TYPE` | `dns-01` | `dns-01` (DNS API token) or `tls-alpn-01` (create DNS records by hand). |
+| `ACME_PROFILE` | `shortlived` | ACME certificate profile: `shortlived` (~6d), `tlsserver` (45d), `classic` (90d), or `preferred:<name>`. |
 | `DISCOURSE_NOTIFICATION_EMAIL` | `noreply@example.com` | Address used as the sender for forum notifications. |
 | `DISCOURSE_SMTP_ADDRESS` | empty | SMTP server hostname. |
 | `DISCOURSE_SMTP_PORT` | `587` | SMTP server port. |
@@ -112,7 +113,7 @@ This template starts at Discourse `2026.11.0-latest.2`. PostgreSQL and Redis ver
 - Official PostgreSQL image: [discourse/postgres](https://github.com/discourse/discourse-postgres)
 - Official cloud install guide: [INSTALL-cloud.md](https://github.com/discourse/discourse/blob/main/docs/INSTALL-cloud.md)
 - Official web-only launcher sample: [`samples/web_only.yml`](https://github.com/discourse/discourse_docker/blob/main/samples/web_only.yml)
-- Custom domain ingress: [dstack-ingress](https://github.com/Dstack-TEE/dstack-examples/tree/main/custom-domain/dstack-ingress)
+- Custom domain ingress: [dstack-ingress](https://github.com/Dstack-TEE/dstack-examples/tree/main/custom-domain/dstack-ingress) ([`docs/`](https://github.com/Dstack-TEE/dstack-examples/tree/main/custom-domain/dstack-ingress/docs))
 - Template icon: Discourse GitHub organization avatar
 
 ## Security and production notes
@@ -121,6 +122,6 @@ This template starts at Discourse `2026.11.0-latest.2`. PostgreSQL and Redis ver
 - SMTP credentials are added by the deployer after first boot.
 - Keep Discourse, PostgreSQL, and Redis private. This template publishes Caddy on port `80` and `dstack-ingress` on port `443`.
 - Do not enable Let's Encrypt inside the Discourse container. The Phala gateway terminates TLS for the default app domain; `dstack-ingress` terminates TLS for a custom domain.
-- For a custom domain, set `DOMAIN` and `DISCOURSE_HOSTNAME` to the same hostname, and provide the matching DNS provider token. See the [custom domain guide](https://github.com/Dstack-TEE/dstack-examples/tree/main/custom-domain/dstack-ingress).
+- For a custom domain, set `DOMAIN` and `DISCOURSE_HOSTNAME` to the same hostname, and provide the matching DNS provider token. See the [custom domain guide](https://github.com/Dstack-TEE/dstack-examples/tree/main/custom-domain/dstack-ingress) and its [`docs/`](https://github.com/Dstack-TEE/dstack-examples/tree/main/custom-domain/dstack-ingress/docs) directory.
 - Changing `DISCOURSE_DB_PASSWORD` after the first boot does not rotate the PostgreSQL role password. Set it once and keep it.
 - Size resources according to traffic and Sidekiq load. The default allocation prioritizes a reliable first deployment over minimum memory usage.
