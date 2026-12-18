@@ -140,10 +140,7 @@ export function gpuPolicyEquals(
 }
 
 export type GpuPolicyConfiguration =
-	| "default"
-	| "attestation-off"
-	| "devtools"
-	| "custom";
+	"default" | "attestation-off" | "devtools" | "custom";
 
 export function gpuPolicyConfiguration(
 	policy: GpuPolicy | undefined,

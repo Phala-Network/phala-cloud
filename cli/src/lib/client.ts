@@ -188,10 +188,7 @@ export async function getClientWithKey(
 }
 
 export type RevokeTokenOutcome =
-	| "revoked"
-	| "already-invalid"
-	| "unsupported"
-	| "failed";
+	"revoked" | "already-invalid" | "unsupported" | "failed";
 
 export interface RevokeTokenResult {
 	readonly outcome: RevokeTokenOutcome;

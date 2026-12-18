@@ -48,8 +48,7 @@ export type SafeError = PhalaCloudError | z.ZodError;
  * Enhanced to handle both HTTP and validation errors by default
  */
 export type SafeResult<T, E = SafeError> =
-  | { success: true; data: T; error?: never }
-  | { success: false; data?: never; error: E };
+  { success: true; data: T; error?: never } | { success: false; data?: never; error: E };
 
 /**
  * Client configuration - extends FetchOptions and adds predefined API-specific options
