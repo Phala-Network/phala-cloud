@@ -203,8 +203,7 @@ interface RequestError {
 
 // SafeResult is a discriminated union
 type SafeResult<T, E = RequestError> =
-  | { success: true; data: T; error?: never }
-  | { success: false; data?: never; error: E };
+  { success: true; data: T; error?: never } | { success: false; data?: never; error: E };
 ```
 
 ## Advanced Usage

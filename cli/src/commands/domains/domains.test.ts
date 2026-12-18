@@ -525,7 +525,8 @@ describe("domains verify", () => {
 			...verified,
 			dns_verified_at: null,
 			dns_setup_step: "cname",
-			dns_error: "The CNAME record for app.example.com does not point to gateway.dstack.example.net yet",
+			dns_error:
+				"The CNAME record for app.example.com does not point to gateway.dstack.example.net yet",
 		});
 		const { context, out } = makeContext();
 		const code = await domainsVerifyCommand.run(
@@ -533,7 +534,9 @@ describe("domains verify", () => {
 			context,
 		);
 		expect(code).toBe(0);
-		expect(out.stdout).toContain("The TXT record is in place. Add the CNAME next.");
+		expect(out.stdout).toContain(
+			"The TXT record is in place. Add the CNAME next.",
+		);
 	});
 
 	test("no binding: fails without calling verify", async () => {

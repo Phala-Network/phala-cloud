@@ -5,10 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 
-import {
-	migrateStorage,
-	shouldSkipStorageMigration,
-} from "./migrate-storage";
+import { migrateStorage, shouldSkipStorageMigration } from "./migrate-storage";
 import {
 	type CredentialsFileV1,
 	getCredentialsFilePath,

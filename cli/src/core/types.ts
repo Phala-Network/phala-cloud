@@ -15,11 +15,7 @@ export interface CommandArgument {
 }
 
 export type CommandOptionValueType =
-	| "string"
-	| "number"
-	| "boolean"
-	| "string[]"
-	| "number[]";
+	"string" | "number" | "boolean" | "string[]" | "number[]";
 
 export interface CommandOption {
 	readonly name: string;

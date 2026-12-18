@@ -1576,8 +1576,7 @@ async function waitForGpuRentalPayment(
 }
 
 type PlacedGpuRentalOrder =
-	| CreatedGpuRentalOrder
-	| (GpuRentalStageStatus & { order_id: string });
+	CreatedGpuRentalOrder | (GpuRentalStageStatus & { order_id: string });
 
 function printGpuRentalOrder(
 	stdout: NodeJS.WriteStream,

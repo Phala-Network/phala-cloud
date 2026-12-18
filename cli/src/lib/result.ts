@@ -6,8 +6,7 @@ export interface ResultError {
 }
 
 export type Result<T> =
-	| { success: true; data: T }
-	| { success: false; error: ResultError };
+	{ success: true; data: T } | { success: false; error: ResultError };
 
 export function isOk<T>(
 	result: Result<T>,

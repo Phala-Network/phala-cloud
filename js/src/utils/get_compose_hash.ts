@@ -1,13 +1,7 @@
 import crypto from "crypto";
 
 export type SortableValue =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | SortableObject
-  | SortableArray;
+  string | number | boolean | null | undefined | SortableObject | SortableArray;
 
 export interface SortableObject {
   [key: string]: SortableValue;
