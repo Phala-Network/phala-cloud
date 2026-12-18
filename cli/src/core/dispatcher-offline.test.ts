@@ -7,30 +7,12 @@
  * mode. Everything else (parser, schema input builder, dispatch flow) is real.
  */
 
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
-
-const realUpdateCheck = await import(
-	`${require.resolve("./update-check")}?dispatcher-offline-real`
-);
-
-const checkForUpdates = mock(() => Promise.resolve(null));
-mock.module("./update-check", () => ({
-	...realUpdateCheck,
-	checkForUpdates,
-}));
-
-const { dispatchCommand } = await import("./dispatcher");
-const { CommandRegistry } = await import("./registry");
-const { z } = await import("zod");
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { z } from "zod";
+import { dispatchCommand } from "./dispatcher";
+import { CommandRegistry } from "./registry";
 import type { CommandDefinition } from "./types";
-
-afterAll(() => {
-	mock.module("./update-check", () => ({ ...realUpdateCheck }));
-});
-
-beforeEach(() => {
-	checkForUpdates.mockClear();
-});
+import * as updateCheck from "./update-check";
 
 function makeOfflineDefinition(): CommandDefinition {
 	return {
@@ -87,6 +69,18 @@ async function dispatchOffline(argv: string[]) {
 }
 
 describe("dispatchCommand offlineWhenOption update check", () => {
+	const spyOnUpdateCheck = () =>
+		spyOn(updateCheck, "checkForUpdates").mockResolvedValue(null);
+	let checkForUpdates: ReturnType<typeof spyOnUpdateCheck>;
+
+	beforeEach(() => {
+		checkForUpdates = spyOnUpdateCheck();
+	});
+
+	afterEach(() => {
+		checkForUpdates.mockRestore();
+	});
+
 	test("does not start the update check when the offline option is present", async () => {
 		const result = await dispatchOffline(["demo", "--pubkey", "ab".repeat(32)]);
 
