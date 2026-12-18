@@ -1,30 +1,15 @@
 import { spawn } from "node:child_process";
 import { CvmIdSchema } from "@phala/cloud";
 import chalk from "chalk";
-import { composeHasSshUserCaKeys } from "@/src/commands/deploy/dev-box";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
-import { getClientWithAuth } from "@/src/lib/client";
 import { logger } from "@/src/utils/logger";
+import { resolveSshIdentityPath } from "@/src/utils/ssh-certificates";
+import { resolveSshConnection } from "@/src/utils/ssh-connection";
 import {
-	getOrIssueCvmSshCertificate,
-	getSshPublicKey,
-	resolveSshIdentityPath,
-	sshCertificateFileOption,
-} from "@/src/utils/ssh-certificates";
-import {
-	buildHostname,
 	buildSshOptions,
 	CvmNotRunningError,
 	checkLibreSSLEd25519Compatibility,
-	fetchCvmInfo,
-	findDefaultSshKey,
-	hasSshAccess,
-	isLegacyDevOs,
-	NoGatewayError,
-	normalizeCvmInfo,
-	parseGatewayDomain,
-	selectPort,
 	shellEscape,
 } from "@/src/utils/ssh-utils";
 import {
@@ -51,7 +36,6 @@ async function runSshCommand(
 		// Check for blocked options in pass-through args
 		const passThroughArgs = input["--"] ?? [];
 		const parsedPassThrough = splitPassThroughArgs(passThroughArgs);
-		let selectedIdentity = parsedPassThrough.identities[0];
 		if (parsedPassThrough.blockedOption) {
 			logger.error(
 				`${parsedPassThrough.blockedOption} is not allowed as it would break the TLS gateway connection.`,
@@ -59,135 +43,36 @@ async function runSshCommand(
 			return 1;
 		}
 
-		// Resolve gateway domain and port from config hierarchy
-		const configGatewayDomain =
-			input.gatewayDomain ?? context.projectConfig.gateway_domain;
-		const requestedPort =
-			input.port !== "443"
-				? input.port
-				: (context.projectConfig.gateway_port?.toString() ?? "443");
-
-		let instanceId = cvmId.startsWith("app_") ? cvmId.slice(4) : cvmId;
-		let gatewayDomain = configGatewayDomain;
-		let stableCvmId = instanceId;
-		let certificateFile: string | undefined;
-		let certificatePrincipal: string | undefined;
-		let currentInstanceId: string | undefined;
-		let legacyDevOs = false;
-
-		// Preserve the no-API gateway override for legacy CVMs. Automatic
-		// certificate detection needs the deployed compose; --certificate opts
-		// into that API lookup even when --gateway is supplied.
-		if (!configGatewayDomain || input.certificate) {
-			try {
-				const { client, auth } = await getClientWithAuth(context);
-				if (!configGatewayDomain) {
-					const cvmInfo = await fetchCvmInfo(client, cvmId);
-					instanceId = cvmInfo.appId;
-					stableCvmId = cvmInfo.stableCvmId;
-					currentInstanceId = cvmInfo.currentInstanceId;
-					legacyDevOs = isLegacyDevOs(cvmInfo);
-					gatewayDomain = cvmInfo.gatewayDomain;
-					if (!hasSshAccess(cvmInfo)) {
-						logger.warn(
-							"This CVM has no SSH access enabled. SSH access may not be available.",
-						);
-					}
-				} else {
-					const cvmInfo = normalizeCvmInfo(
-						await client.getCvmInfo({ id: cvmId }),
-						cvmId,
-					);
-					if (cvmInfo.status !== "running") {
-						throw new CvmNotRunningError(cvmInfo.status ?? "unknown", cvmId);
-					}
-					stableCvmId = cvmInfo.stableCvmId;
-					instanceId = cvmInfo.appId;
-					currentInstanceId = cvmInfo.currentInstanceId;
-					legacyDevOs = isLegacyDevOs(cvmInfo);
-				}
-
-				if (legacyDevOs && input.certificate) {
-					throw new Error(
-						"SSH certificates are not supported by the dstack 0.5 legacy dev OS.",
-					);
-				}
-				const certificateMode = legacyDevOs
-					? false
-					: composeHasSshUserCaKeys(
-							(await client.getCvmComposeFile({ id: cvmId }))
-								.docker_compose_file ?? "",
-						);
-
-				if (input.certificate && !certificateMode) {
-					throw new Error(
-						"This CVM compose does not declare SSH_USER_CA_KEYS on a dev-box service.",
-					);
-				}
-				if (certificateMode) {
-					if (parsedPassThrough.requiredValueError) {
-						throw new Error(parsedPassThrough.requiredValueError);
-					}
-					if (parsedPassThrough.identities.length > 1) {
-						throw new Error(
-							"Certificate mode supports one SSH identity per connection.",
-						);
-					}
-					selectedIdentity ??= findDefaultSshKey();
-					if (!selectedIdentity) {
-						throw new Error(
-							"No SSH private key found. Specify one with -- -i <private-key> or generate one with ssh-keygen.",
-						);
-					}
-					const identityPath = resolveSshIdentityPath(selectedIdentity);
-					const publicKey = getSshPublicKey(identityPath);
-					const credential = auth.apiKey ?? auth.bearerToken;
-					if (!credential) throw new Error("No API credential is available.");
-					const issued = await getOrIssueCvmSshCertificate({
-						client,
-						cvmId,
-						stableCvmId,
-						issuanceAppId: instanceId,
-						currentInstanceId,
-						publicKey,
-						apiBaseUrl: auth.baseURL,
-						workspace: auth.workspace ?? auth.profileName,
-						credential,
-					});
-					certificateFile = issued.certificateFile;
-					certificatePrincipal = issued.certificate.principal;
-				}
-			} catch (error) {
-				context.failWithError(error, {
-					operation: input.certificate
-						? "SSH certificate connect"
-						: "SSH connect",
-					debug: Boolean((input as { debug?: boolean }).debug),
-					guidance:
-						error instanceof CvmNotRunningError
-							? "Please start the CVM first using: phala cvms start"
-							: undefined,
-				});
-				return 1;
-			}
-		}
-
-		if (!gatewayDomain) {
-			context.failWithError(new NoGatewayError(cvmId), {
-				operation: "SSH connect",
+		let connection: Awaited<ReturnType<typeof resolveSshConnection>>;
+		try {
+			connection = await resolveSshConnection({
+				context,
+				cvmId,
+				gatewayDomain: input.gatewayDomain,
+				port: input.port,
+				certificate: input.certificate,
+				identities: parsedPassThrough.identities,
+				requiredValueError: parsedPassThrough.requiredValueError,
+			});
+		} catch (error) {
+			context.failWithError(error, {
+				operation: input.certificate
+					? "SSH certificate connect"
+					: "SSH connect",
 				debug: Boolean((input as { debug?: boolean }).debug),
+				guidance:
+					error instanceof CvmNotRunningError
+						? "Please start the CVM first using: phala cvms start"
+						: undefined,
 			});
 			return 1;
 		}
-
-		const gateway = parseGatewayDomain(gatewayDomain);
-		const port = selectPort(requestedPort, gateway.port);
-		const hostname = buildHostname(
-			certificatePrincipal ?? instanceId,
-			gateway.host,
-		);
-
-		selectedIdentity ??= findDefaultSshKey();
+		const {
+			hostname,
+			port,
+			identity: selectedIdentity,
+			certificateOptions,
+		} = connection;
 		if (selectedIdentity) {
 			checkLibreSSLEd25519Compatibility(
 				resolveSshIdentityPath(selectedIdentity),
@@ -209,17 +94,14 @@ async function runSshCommand(
 			finalArgs.push("-v");
 		}
 		finalArgs.push(...sshOptions);
-		if (certificateFile) {
-			if (parsedPassThrough.identities.length === 0 && selectedIdentity) {
-				finalArgs.push("-i", resolveSshIdentityPath(selectedIdentity));
-			}
-			finalArgs.push(
-				"-o",
-				sshCertificateFileOption(certificateFile),
-				"-o",
-				"IdentitiesOnly=yes",
-			);
+		if (
+			certificateOptions.length &&
+			!parsedPassThrough.identities.length &&
+			selectedIdentity
+		) {
+			finalArgs.push("-i", selectedIdentity);
 		}
+		finalArgs.push(...certificateOptions);
 		finalArgs.push("-p", port, ...ptOptions, `root@${hostname}`, ...ptCommand);
 
 		// Dry run: print the command and exit
@@ -256,7 +138,7 @@ async function runSshCommand(
 							context.cvmId?.name ??
 							"<cvm-id>";
 						logger.info(
-							`If this was an authentication failure, check authorized keys with: phala ssh-keys show ${shownId}`,
+							`If you saw Permission denied (publickey), check authorized keys with: phala ssh-keys show ${shownId}. Certificate dev boxes require --certificate when you set --gateway or gateway_domain in phala.toml. Older CLI versions cannot sign in to certificate dev boxes; update the CLI.`,
 						);
 					}
 					resolve(code ?? 1);

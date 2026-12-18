@@ -3,9 +3,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { cpCommand } from "@/src/commands/cp";
 import { sshKeysCertificateCommand } from "@/src/commands/ssh-keys/certificate";
 import type { CommandContext } from "@/src/core/types";
+import { logger } from "@/src/utils/logger";
 import { sshCertificateFileOption } from "@/src/utils/ssh-certificates";
+import * as sshUtils from "@/src/utils/ssh-utils";
 import { sshCommand } from "./index";
 
 const APP_ID = "a".repeat(40);
@@ -92,6 +95,8 @@ function createApiFixture(
 	runSshKeygen(["-q", "-t", "ed25519", "-N", "", "-f", caKey], directory);
 	const publicKey = fs.readFileSync(`${userKey}.pub`, "utf8").trim();
 	let issueCount = 0;
+	let composeDenied = false;
+	let rejectedKey: string | undefined;
 	const uploadedPublicKeys: string[] = [];
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = (async (input, init) => {
@@ -104,11 +109,22 @@ function createApiFixture(
 		);
 		const method = init?.method ?? "GET";
 		if (url.pathname.endsWith(`/cvms/${CVM_API_ID}/compose_file`)) {
+			if (composeDenied)
+				return Response.json({ message: "Forbidden" }, { status: 403 });
 			return Response.json({ docker_compose_file: CERTIFICATE_MODE_COMPOSE });
 		}
 		if (url.pathname.endsWith(`/cvms/${CVM_API_ID}/ssh-certificates`)) {
 			const request = JSON.parse(String(init?.body)) as { public_key: string };
 			uploadedPublicKeys.push(request.public_key);
+			if (request.public_key === rejectedKey) {
+				return Response.json(
+					{
+						error_code: "ERR-21-002",
+						message: "SSH public key not authorized",
+					},
+					{ status: 403 },
+				);
+			}
 			issueCount += 1;
 			const principal =
 				currentInstanceId ??
@@ -191,6 +207,12 @@ function createApiFixture(
 		publicKey,
 		uploadedPublicKeys,
 		getIssueCount: () => issueCount,
+		denyCompose: () => {
+			composeDenied = true;
+		},
+		rejectKey: (key: string) => {
+			rejectedKey = key;
+		},
 		setCurrentInstanceId: (instanceId: string) => {
 			currentInstanceId = instanceId;
 		},
@@ -214,6 +236,54 @@ function sshInput(
 }
 
 describe("SSH certificate command flow", () => {
+	test("SCP detects certificate mode and reuses the signed identity with a gateway override", async () => {
+		const directory = fs.mkdtempSync(path.join(os.tmpdir(), "phala-scp-"));
+		const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [3_600_000]);
+		try {
+			const remote = `${CVM_API_ID}:/root/file.txt`;
+			const input = cpCommand.schema.parse({
+				source: "./file.txt",
+				destination: remote,
+				identity: api.userKey,
+				dryRun: true,
+			});
+			const upload = makeContext(directory);
+			const code = await cpCommand.run(input, upload.context);
+			if (code !== 0) throw new Error(upload.readErrors());
+			expect(upload.readOutput()).toContain(`-i ${api.userKey}`);
+			expect(upload.readOutput()).toContain("CertificateFile=");
+			expect(upload.readOutput()).toContain("-o IdentitiesOnly=yes");
+			expect(upload.readOutput()).toContain(
+				`./file.txt root@${"c".repeat(40)}-22.gateway.test:/root/file.txt`,
+			);
+			const download = makeContext(directory);
+			const downloadCode = await cpCommand.run(
+				{
+					...input,
+					source: remote,
+					destination: "./file.txt",
+					certificate: true,
+					gatewayDomain: "manual.gateway.test:8443",
+				},
+				download.context,
+			);
+			if (downloadCode !== 0) throw new Error(download.readErrors());
+			expect(download.readOutput()).toContain("-P 8443");
+			expect(download.readOutput()).toContain("CertificateFile=");
+			expect(download.readOutput()).toContain(
+				`root@${"c".repeat(40)}-22.manual.gateway.test:/root/file.txt ./file.txt`,
+			);
+			expect(api.uploadedPublicKeys).toEqual([api.publicKey]);
+		} finally {
+			api.restoreFetch();
+			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
 	test("explicit certificate mode honors the gateway override, signs only -i public key, and routes by returned principal", async () => {
 		const directory = fs.mkdtempSync(
 			path.join(os.tmpdir(), "phala-ssh-command-"),
@@ -324,6 +394,93 @@ describe("SSH certificate command flow", () => {
 			api.restoreFetch();
 			if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
 			else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("falls back to plain SSH with a warning when compose access is denied", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-plain-"),
+		);
+		const api = createApiFixture(directory, []);
+		using warning = spyOn(logger, "warn").mockImplementation(() => {});
+		try {
+			api.denyCompose();
+			const result = makeContext(directory);
+			expect(await sshCommand.run(sshInput(), result.context)).toBe(0);
+			expect(result.readOutput()).toContain(`root@${APP_ID}-22.gateway.test`);
+			expect(result.readOutput()).not.toContain("CertificateFile=");
+			expect(warning).toHaveBeenCalledWith(
+				expect.stringContaining("Trying plain SSH"),
+			);
+			expect(api.getIssueCount()).toBe(0);
+		} finally {
+			api.restoreFetch();
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("tries the next default identity only after a key-specific 403", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-default-"),
+		);
+		const previous = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [3_600_000]);
+		const first = path.join(directory, "id_rsa");
+		using _defaults = spyOn(sshUtils, "findDefaultSshKeys").mockReturnValue([
+			first,
+			api.userKey,
+		]);
+		try {
+			runSshKeygen(
+				["-q", "-t", "rsa", "-b", "2048", "-N", "", "-f", first],
+				directory,
+			);
+			const unauthorized = fs.readFileSync(`${first}.pub`, "utf8").trim();
+			api.rejectKey(unauthorized);
+			const result = makeContext(directory);
+			const code = await sshCommand.run(sshInput(), result.context);
+			if (code !== 0) throw new Error(result.readErrors());
+			expect(api.uploadedPublicKeys).toEqual([unauthorized, api.publicKey]);
+			expect(result.readOutput()).toContain(`-i ${api.userKey}`);
+			expect(result.readOutput()).toContain("CertificateFile=");
+			expect(result.readOutput()).not.toContain(first);
+		} finally {
+			api.restoreFetch();
+			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previous;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("explains certificate login after SSH reports a publickey failure", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-denied-"),
+		);
+		const previous = process.env.PATH;
+		using info = spyOn(logger, "info").mockImplementation(() => {});
+		try {
+			fs.writeFileSync(
+				path.join(directory, "ssh"),
+				"#!/bin/sh\necho 'Permission denied (publickey)' >&2\nexit 255\n",
+				{ mode: 0o700 },
+			);
+			process.env.PATH = `${directory}${path.delimiter}${previous}`;
+			const result = makeContext(directory);
+			const code = await sshCommand.run(
+				sshInput({ gatewayDomain: "manual.gateway.test", dryRun: false }),
+				result.context,
+			);
+			expect(code).toBe(255);
+			expect(info).toHaveBeenCalledWith(
+				expect.stringMatching(
+					/ssh-keys show.*--certificate.*--gateway.*gateway_domain.*phala\.toml.*Older CLI versions/,
+				),
+			);
+		} finally {
+			if (previous === undefined) delete process.env.PATH;
+			else process.env.PATH = previous;
 			fs.rmSync(directory, { recursive: true, force: true });
 		}
 	});
@@ -558,7 +715,8 @@ describe("SSH certificate command flow", () => {
 					sshInput({ certificate: true, "--": args }),
 					result.context,
 				);
-				if (code !== 0) throw new Error(`${args.join(" ")}: ${result.readErrors()}`);
+				if (code !== 0)
+					throw new Error(`${args.join(" ")}: ${result.readErrors()}`);
 				expect(result.readErrors()).toBe("");
 				expect(api.uploadedPublicKeys.slice(uploadedBefore)).toEqual([
 					publicKey,

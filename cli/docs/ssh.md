@@ -16,14 +16,18 @@ You need `ssh-keygen`, a public key already authorized on the CVM, and
 permission to manage that CVM's SSH keys. Run `phala ssh-keys show` to check
 which keys the CVM authorizes.
 
-For certificate-mode dev boxes, `phala ssh` reads the deployed compose and
-requests a short-lived certificate for the selected local private key. The
-private key stays on your computer; only its derived OpenSSH public key is sent
-to Phala Cloud. The certificate is cached under `~/.phala-cloud/ssh-certificates`
-and renewed shortly before expiry. `phala ssh --certificate` explicitly
-requires certificate mode and can be combined with `--gateway` when you need to
-provide the gateway yourself. When using `--gateway` without `--certificate`,
-the CLI keeps the legacy offline behavior and does not query the API.
+`phala ssh` and `phala cp` read the deployed compose to detect certificate
+mode. If the CLI cannot read it, it warns you and tries plain SSH. Use
+`--certificate` to require certificate mode. You also need this flag for a
+certificate dev box when you set `--gateway` or `gateway_domain` in
+`phala.toml`; otherwise the CLI skips the API lookup.
+
+If you don't specify an identity, the CLI tries existing keys in `~/.ssh` in
+this order: `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`. It moves on only
+when the CVM doesn't authorize that key. Only the public key goes to Phala
+Cloud. The CLI caches certificates under `~/.phala-cloud/ssh-certificates`
+and renews them when a quarter of their original lifetime remains, up to
+five minutes before expiry.
 
 ## Usage
 
@@ -116,7 +120,9 @@ the principal returned by the certificate API for gateway routing. A later run
 can renew that exact file; unrelated files are never overwritten.
 
 Certificates last one hour by default. Workspace owners and admins can set the
-lifetime to any duration from 5 minutes to 24 hours. Revoking an SSH key stops
+lifetime to any duration from 5 minutes to 24 hours. The lifetime starts at
+issuance. The certificate's start time is five minutes earlier to allow for
+a slow guest clock. Revoking an SSH key stops
 new certificates from being issued. A certificate you already have still works
 until it expires, and revocation does not disconnect an existing SSH session.
 
