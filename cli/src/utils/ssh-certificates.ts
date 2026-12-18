@@ -107,6 +107,88 @@ export function getSshPublicKey(privateKeyPath: string): string {
 	return publicKey;
 }
 
+function ownedPath(file: string, directory = false): fs.Stats | undefined {
+	const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+	if (
+		!stat ||
+		stat.isSymbolicLink() ||
+		(process.getuid && stat.uid !== process.getuid()) ||
+		(directory ? !stat.isDirectory() : !stat.isFile())
+	)
+		return undefined;
+	return stat;
+}
+
+function cacheEntries(directory: string): string[] {
+	try {
+		return ownedPath(directory, true) ? fs.readdirSync(directory) : [];
+	} catch {
+		return [];
+	}
+}
+
+function pruneFile(file: string, expired: (contents: string) => boolean): void {
+	try {
+		const before = ownedPath(file);
+		if (!before || !expired(fs.readFileSync(file, "utf8"))) return;
+		// A concurrent renewal may have atomically replaced the cache pointer.
+		const after = ownedPath(file);
+		if (after && after.dev === before.dev && after.ino === before.ino) {
+			fs.unlinkSync(file);
+		}
+	} catch {
+		// Cache housekeeping must not prevent a connection.
+	}
+}
+
+function expiredRecord(contents: string, now: number): boolean {
+	const value: unknown = JSON.parse(contents);
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"expires_at" in value &&
+		typeof value.expires_at === "string" &&
+		Date.parse(value.expires_at) <= now
+	);
+}
+
+/** Only inspect CLI-owned names. Never follow a cache symlink or delete an export. */
+function pruneExpiredCertificates(now: number): void {
+	const directory = certificateCacheDir();
+	const entries = cacheEntries(directory);
+	const expiredFingerprints = new Set<string>();
+	for (const name of entries) {
+		const file = path.join(directory, name);
+		if (/^[a-f0-9]{64}\.json$/.test(name)) {
+			pruneFile(file, (contents) => expiredRecord(contents, now));
+		} else if (/^[a-f0-9]{64}-[a-f0-9]{64}-cert\.pub$/.test(name)) {
+			pruneFile(file, (contents) => {
+				const parsed = parseSshCertificate(contents);
+				if (!parsed || parsed.validBefore > now) return false;
+				expiredFingerprints.add(certificateExportFingerprint(contents));
+				return true;
+			});
+		}
+	}
+	if (!entries.includes("exports")) return;
+	const exportsDir = path.join(directory, "exports");
+	for (const scope of cacheEntries(exportsDir)) {
+		if (!/^[a-f0-9]{64}$/.test(scope)) continue;
+		const dir = path.join(exportsDir, scope);
+		for (const name of cacheEntries(dir)) {
+			if (/^[a-f0-9]{64}\.json$/.test(name)) {
+				// Earlier receipts only recorded the certificate fingerprint.
+				pruneFile(
+					path.join(dir, name),
+					(contents) =>
+						expiredRecord(contents, now) ||
+						expiredFingerprints.has(name.slice(0, -5)),
+				);
+			}
+		}
+	}
+}
+
 export function getCertificateCachePath(cacheKey: string): string {
 	const name = createHash("sha256").update(cacheKey).digest("hex");
 	return path.join(certificateCacheDir(), `${name}.json`);
@@ -260,25 +342,24 @@ export function hasSshCertificateExportReceipt(
 		fingerprint,
 	);
 	try {
-		const directoryStat = fs.lstatSync(directory);
-		const receiptStat = fs.lstatSync(receiptPath);
 		if (
-			!directoryStat.isDirectory() ||
-			directoryStat.isSymbolicLink() ||
-			(process.getuid && directoryStat.uid !== process.getuid()) ||
-			!receiptStat.isFile() ||
-			receiptStat.isSymbolicLink() ||
-			(process.getuid && receiptStat.uid !== process.getuid())
-		) {
+			!ownedPath(certificateCacheDir(), true) ||
+			!ownedPath(path.dirname(directory), true) ||
+			!ownedPath(directory, true)
+		)
 			return false;
+		for (const file of [receiptPath, path.join(directory, "published")]) {
+			if (!ownedPath(file)) continue;
+			const receipt: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+			if (
+				typeof receipt === "object" &&
+				receipt !== null &&
+				"fingerprint" in receipt &&
+				receipt.fingerprint === fingerprint
+			)
+				return true;
 		}
-		const receipt: unknown = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
-		return (
-			typeof receipt === "object" &&
-			receipt !== null &&
-			"fingerprint" in receipt &&
-			receipt.fingerprint === fingerprint
-		);
+		return false;
 	} catch {
 		return false;
 	}
@@ -289,11 +370,14 @@ export function storeSshCertificateExportReceipt(
 	cacheKey: string,
 	outputPath: string,
 	fingerprint: string,
+	expiresAt?: string,
 ): void {
 	if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
 		throw new Error("Invalid SSH certificate export fingerprint.");
 	}
 	const directory = certificateExportDirectory(cacheKey, outputPath);
+	ensurePrivateDirectory(certificateCacheDir());
+	ensurePrivateDirectory(path.dirname(directory));
 	ensurePrivateDirectory(directory);
 	const receiptPath = certificateExportReceiptPath(
 		cacheKey,
@@ -305,11 +389,15 @@ export function storeSshCertificateExportReceipt(
 		`.${fingerprint}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`,
 	);
 	try {
-		fs.writeFileSync(temporaryPath, `${JSON.stringify({ fingerprint })}\n`, {
-			encoding: "utf8",
-			mode: 0o600,
-			flag: "wx",
-		});
+		fs.writeFileSync(
+			temporaryPath,
+			`${JSON.stringify({ fingerprint, expires_at: expiresAt })}\n`,
+			{
+				encoding: "utf8",
+				mode: 0o600,
+				flag: "wx",
+			},
+		);
 		fs.linkSync(temporaryPath, receiptPath);
 	} catch (error) {
 		if (
@@ -327,6 +415,22 @@ export function storeSshCertificateExportReceipt(
 	} finally {
 		if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
 	}
+}
+
+/** Keep one path- and context-bound proof for renewal after the certificate expires. */
+export function recordPublishedCertificate(
+	cacheKey: string,
+	outputPath: string,
+	certificate: string,
+): void {
+	const directory = certificateExportDirectory(cacheKey, outputPath);
+	const fingerprint = certificateExportFingerprint(certificate);
+	ensurePrivateDirectory(certificateCacheDir());
+	ensurePrivateDirectory(path.dirname(directory));
+	atomicWritePrivateFile(
+		path.join(directory, "published"),
+		JSON.stringify({ fingerprint }),
+	);
 }
 
 /** Format a path as an OpenSSH config value for the CertificateFile option. */
@@ -368,6 +472,7 @@ export async function getOrIssueCvmSshCertificate(options: {
 		issuanceAppId: options.issuanceAppId,
 		publicKeyFingerprint,
 	});
+	pruneExpiredCertificates(Date.now());
 	const current = loadCachedSshCertificate(cacheKey);
 	const expected = {
 		publicKeyFingerprint,
