@@ -87,24 +87,18 @@ export function parseGatewayDomain(gatewayDomain: string): Gateway {
 	return { host: gatewayDomain };
 }
 
-/**
- * Find default SSH private key file
- */
-export function findDefaultSshKey(): string | undefined {
-	const defaultKeys = [
+/** Existing default identities, in the order used by SSH and SCP. */
+export function findDefaultSshKeys(): string[] {
+	return [
 		join(homedir(), ".ssh", "id_rsa"),
 		join(homedir(), ".ssh", "id_ed25519"),
 		join(homedir(), ".ssh", "id_ecdsa"),
 		join(homedir(), ".ssh", "id_dsa"),
-	];
+	].filter((file) => existsSync(file));
+}
 
-	for (const key of defaultKeys) {
-		if (existsSync(key)) {
-			return key;
-		}
-	}
-
-	return undefined;
+export function findDefaultSshKey(): string | undefined {
+	return findDefaultSshKeys()[0];
 }
 
 /**

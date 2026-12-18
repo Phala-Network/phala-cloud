@@ -59,8 +59,16 @@ export const cpCommandMeta: CommandMeta = {
 			target: "verbose",
 		},
 		{
+			name: "certificate",
+			description:
+				"Require certificate authentication (also enables certificate mode with --gateway)",
+			type: "boolean",
+			target: "certificate",
+		},
+		{
 			name: "dry-run",
-			description: "Print SCP command without executing",
+			description:
+				"Print SCP command without copying files; certificate mode may issue and cache a certificate",
 			type: "boolean",
 			target: "dryRun",
 		},
@@ -92,6 +100,11 @@ export const cpCommandMeta: CommandMeta = {
 			value: "phala cp -i ~/.ssh/custom_key app_123:/root/file.txt ./file.txt",
 		},
 		{
+			name: "Require a certificate with a custom gateway",
+			value:
+				"phala cp --certificate --gateway dstack-pha-prod7.phala.network ./file.txt app_123:/root/",
+		},
+		{
 			name: "Print the SCP command without executing",
 			value: "phala cp ./local.txt app_123:/root/remote.txt --dry-run",
 		},
@@ -106,6 +119,7 @@ export const cpCommandSchema = z.object({
 	gatewayDomain: z.string().optional(),
 	recursive: z.boolean().default(false),
 	verbose: z.boolean().default(false),
+	certificate: z.boolean().default(false),
 	dryRun: z.boolean().default(false),
 });
 

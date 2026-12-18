@@ -6,6 +6,10 @@ SCP needs the CVM to serve SSH: a dev OS image (dstack 0.5 and older) or a
 `dev-box` container in its compose (dstack 0.6 and newer, added by
 `phala deploy --dev`).
 
+For certificate dev boxes, `phala cp` uses the same [SSH certificates](ssh.md#what-do-i-need-for-a-certificate)
+as `phala ssh`. Add `--certificate` when you set `--gateway` or configure
+`gateway_domain` in `phala.toml`.
+
 ## Usage
 
     phala cp <source> <destination> [options]
@@ -24,9 +28,10 @@ SCP needs the CVM to serve SSH: a dev OS image (dstack 0.5 and older) or a
 | `--identity <file>`  | `-i`  |         | SSH identity file                                 |
 | `--port <port>`      | `-p`  | 443     | SSH port (priority: CLI > phala.toml > 443)       |
 | `--gateway <domain>` | `-g`  |         | Gateway domain (priority: CLI > phala.toml > API) |
+| `--certificate`      |       | false   | Require certificate mode, even with `--gateway`   |
 | `--recursive`        | `-r`  | false   | Copy directories recursively                      |
 | `--verbose`          | `-v`  | false   | Verbose SCP details                               |
-| `--dry-run`          |       | false   | Print SCP command without executing               |
+| `--dry-run`          |       | false   | Print the command; may issue and cache a certificate |
 
 ## Path Format
 
