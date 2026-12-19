@@ -1,6 +1,6 @@
 services:
   dstack-ingress:
-    image: ghcr.io/dstack-tee/dstack-ingress:2.8@sha256:60e682449534715a2f2e5b72326ca4229209c8e26c931c6f34d27e02200ac086
+    image: ghcr.io/dstack-tee/dstack-ingress:2.9@sha256:79c6db14c7e90e91b15f1fd2d48bb0789915945e6abb8b32b6c75a95056a221a
     restart: unless-stopped
     ports:
       - "443:443"
@@ -21,6 +21,7 @@ services:
       CERTBOT_EMAIL: ${CERTBOT_EMAIL:-}
       SET_CAA: ${SET_CAA:-true}
       CHALLENGE_TYPE: ${CHALLENGE_TYPE:-dns-01}
+      ACME_PROFILE: ${ACME_PROFILE:-shortlived}
     volumes:
       - /var/run/dstack.sock:/var/run/dstack.sock
       - /var/run/tappd.sock:/var/run/tappd.sock

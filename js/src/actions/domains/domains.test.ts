@@ -248,6 +248,47 @@ describe("domain actions", () => {
         port: 443,
       });
       expect(result.already_configured).toBe(true);
+      expect(client.post).toHaveBeenCalledWith(`/apps/${APP_ID}/domains/ingress-merge`, {
+        domain: "app.example.com",
+        port: 443,
+      });
+    });
+
+    it("forwards acme_profile when specified (including null)", async () => {
+      const response = {
+        docker_compose_file: "x",
+        already_configured: false,
+        required_env_keys: [],
+        warnings: [],
+        ingress_service_name: "dstack-ingress",
+        ingress_service: { image: "ghcr.io/dstack-tee/dstack-ingress:2.9" },
+        top_level_volumes: {},
+      };
+      client.post.mockResolvedValue(response);
+
+      await mergeAppDomainIngress(mockClient, {
+        appId: APP_ID,
+        domain: "app.example.com",
+        port: 443,
+        acme_profile: "tlsserver",
+      });
+      expect(client.post).toHaveBeenLastCalledWith(`/apps/${APP_ID}/domains/ingress-merge`, {
+        domain: "app.example.com",
+        port: 443,
+        acme_profile: "tlsserver",
+      });
+
+      await mergeAppDomainIngress(mockClient, {
+        appId: APP_ID,
+        domain: "app.example.com",
+        port: 443,
+        acme_profile: null,
+      });
+      expect(client.post).toHaveBeenLastCalledWith(`/apps/${APP_ID}/domains/ingress-merge`, {
+        domain: "app.example.com",
+        port: 443,
+        acme_profile: null,
+      });
     });
   });
 });

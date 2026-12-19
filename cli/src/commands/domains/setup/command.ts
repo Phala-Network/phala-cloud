@@ -36,6 +36,13 @@ export const domainsSetupCommandMeta: CommandMeta = {
 			target: "dnsProvider",
 		},
 		{
+			name: "acme-profile",
+			description:
+				"ACME certificate profile (default shortlived; e.g. shortlived, tlsserver, classic, preferred:<name>).",
+			type: "string",
+			target: "acmeProfile",
+		},
+		{
 			name: "compose",
 			shorthand: "c",
 			description:
@@ -63,6 +70,11 @@ export const domainsSetupCommandMeta: CommandMeta = {
 			value:
 				"phala domains setup app.example.com --app-id <app-id> -c ./compose.prod.yml --yes",
 		},
+		{
+			name: "Use a specific ACME certificate profile",
+			value:
+				"phala domains setup app.example.com --app-id <app-id> --acme-profile tlsserver",
+		},
 	],
 };
 
@@ -72,6 +84,7 @@ export const domainsSetupCommandSchema = z.object({
 	cvmId: z.string().optional(),
 	port: z.number().int().min(1).max(65535).default(DEFAULT_DOMAIN_PORT),
 	dnsProvider: z.string().min(1).default("cloudflare"),
+	acmeProfile: z.string().min(1).optional(),
 	compose: z.string().optional(),
 	yes: z.boolean().default(false),
 	json: z.boolean().default(false),

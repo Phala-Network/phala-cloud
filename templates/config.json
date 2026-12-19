@@ -66,6 +66,12 @@
         "description": "ACME challenge for the custom domain: dns-01 or tls-alpn-01."
       },
       {
+        "key": "ACME_PROFILE",
+        "required": false,
+        "default": "shortlived",
+        "description": "ACME certificate profile for the custom domain: shortlived (~6d), tlsserver (45d), classic (90d), or preferred:<name>."
+      },
+      {
         "key": "DISCOURSE_NOTIFICATION_EMAIL",
         "required": false,
         "default": "noreply@example.com",

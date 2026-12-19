@@ -9,6 +9,12 @@ export const MergeAppDomainIngressRequestSchema = z
     port: DomainPortSchema,
     dns_provider: z.string().min(1).optional(),
     include_certbot_email: z.boolean().optional(),
+    /**
+     * ACME certificate profile (server default `"shortlived"`, e.g.
+     * `"shortlived"`, `"tlsserver"`, `"classic"`, `"preferred:<name>"`, or
+     * `null` to omit).
+     */
+    acme_profile: z.string().min(1).nullable().optional(),
     /** Merge into this compose text instead of the app's stored compose. */
     docker_compose_file: z.string().optional(),
   })

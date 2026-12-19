@@ -61,6 +61,9 @@ async function runDomainsSetupCommand(
 			domain,
 			port: input.port,
 			dns_provider: input.dnsProvider,
+			...(input.acmeProfile !== undefined
+				? { acme_profile: input.acmeProfile }
+				: {}),
 			docker_compose_file: original,
 		});
 		const write = (text: string) => context.stdout.write(text);
