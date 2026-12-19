@@ -309,22 +309,35 @@ image. Pass `--image` to choose the release yourself; run `phala os-images` to
 list the available images. With `--image`, deploy fails instead of guessing when
 the image is unknown.
 
-On dstack 0.6 and newer there is no dev OS image. `--dev` instead adds a
-`dev-box` service to your compose: a privileged container that runs sshd on port
-22 and shares the host's PID, network and UTS namespaces, so `phala ssh` and
-`phala cp` keep working through `<app-id>-22.<gateway>`. The service mounts two
-named volumes, `ssh-host-keys` and `home`, which keep host keys and `/root`
-across redeploys; `docker_cleanup` prunes volumes and wipes both, so it cannot
-be combined with SSH access. The CLI refuses compose files it would have to
-overwrite: a service already using the dev-box image, a service named `dev-box`
-that is something else, the four dev-box keys on another service, or a top-level
-volume named `ssh-host-keys` or `home`. A compose that already declares a
-usable dev box — the image this CLI injects, the four keys, the
-`SSH_AUTHORIZED_KEYS` template and the host, host-keys and home mounts, with no
-`command`, `profiles` or `entrypoint` replacing the server — is left untouched,
-whichever way it is written (anchors, merge keys, flow mappings and inline
-comments included). Compose files the CLI cannot read as YAML are refused
-instead of extended, so a file never ends up with two dev boxes.
+On dstack 0.6 and newer there is no dev OS image. `--dev` adds the
+certificate-only `dev-box` service to your compose. This privileged container
+shares the host PID, network and UTS namespaces. It mounts the host filesystem,
+Docker socket, guest-agent socket, shared terminals, and persistent host-key and
+home volumes. Do not combine it with `docker_cleanup`, which removes those volumes.
+
+The gateway sends the client address over PROXY protocol v2 to `go-mmproxy`
+on port 22. The proxy forwards the connection to a separate local SSH server.
+Phala Cloud enables this protocol for port 22 in your existing or default port
+policy, preserving the other ports and the restriction mode.
+
+A certificate-only dev box requires at least one registered SSH account key on
+a new deployment, or at least one key already authorized for the CVM on an
+update. Add a key with `phala ssh-keys add` and, for an existing CVM, authorize
+it with `phala ssh-keys grant` before deploying. The CLI refuses certificate
+mode when the required key is missing. `--ssh-pubkey` and environment values
+cannot register or authorize a key and are not used by this dev box. Use
+`phala ssh` to connect; it requests and renews a certificate for an authorized
+local identity.
+
+The CLI refuses compose files it would have to overwrite: a conflicting
+service using the dev-box image, a service named `dev-box` that is something
+else, the four dev-box keys on another service, or a top-level volume named
+`ssh-host-keys` or `home`. A compose that already declares a usable platform
+service is left untouched, whichever way it is written (anchors, merge keys,
+flow mappings and inline comments included). Compose files the CLI cannot read
+as YAML are refused instead of extended, so a file never ends up with duplicate
+dev-box services. Existing 0.5 dev images, previously deployed legacy dev boxes,
+and custom dev-box images are not rewritten automatically.
 
 Below 0.6 sshd lives in the image, so `--dev --image <slug>` deploys the dev variant of the
 release you named. The backend ignores `prefer_dev` when the request names an
@@ -335,11 +348,14 @@ catalog, when that release has none.
 `--dev` edits your local compose file. When it adds the dev box, the CLI
 writes the new compose back to the file you passed with `-c` (or that
 `phala.toml` names) before deploying, prints a unified diff of the change on
-stderr, and deploys exactly the content it wrote. The flag is the consent, so
-there is no confirmation prompt. The file is replaced atomically and keeps its
-line endings and trailing newline; a symlink is followed, so the link stays. The
-file you review, commit or register on-chain is therefore the compose that runs,
-and its hash matches. With `--json`, stdout stays a single JSON document and the
+stderr, and submits the file for preparation. There is no confirmation prompt.
+The file is replaced atomically and keeps its line endings and trailing newline;
+a symlink is followed, so the link stays. The local service has no `environment`
+block. Phala Cloud adds the SSH CA public keys and prepares the port policy
+before computing the final app compose hash. Review the prepared manifest and
+use its hash for on-chain authorization, not a hash of the local file.
+
+With `--json`, stdout stays a single JSON document and the
 result carries `compose_file_updated` with the path that was written. A compose
 that already has the dev box is not touched. Nothing is written for a pre-0.6
 dev image, for an `--app-compose` document, or when the compose file is not a
@@ -347,32 +363,27 @@ regular file (for example a pipe); in the last two cases the CLI deploys the
 compose with the dev box and notes that it is not in your local file.
 
 A create records how `--dev` was satisfied in
-`~/.phala-cloud/state.json`, keyed by the CVM's `vm_uuid`, and a later update
-without the flag re-adds the dev box, so a redeploy keeps SSH access.
-`--dev` on an update sets the choice explicitly, and `--no-dev-os` drops it and clears the record. Records
-are committed only after the API accepts the change: a failed deploy never
-changes what the next one does.
+`~/.phala-cloud/state.json`, keyed by the CVM's `vm_uuid`. On a later update,
+the CLI keeps a dev-box service already present in the compose being submitted.
+If the record says a dev box exists but the local compose omits that service,
+the CLI refuses to reconstruct it from a different template: add the exact
+deployed service to the compose, pass `--dev` to explicitly choose the current
+dev configuration for this OS image, or pass `--no-dev-os` to remove dev-box
+access. Records are committed only
+after the API accepts the change: a failed deploy never changes what the next
+one does.
 
 A missing record is not read as "turn SSH off". When the CVM was deployed from
-another machine, or before this CLI kept records, the update asks the deployed
-compose instead: a dev box there is kept (and recorded), and when the server
-does not return the compose while reporting SSH access, the CLI says so and
-asks you to pass `--dev` or `--no-dev-os` rather than silently dropping it.
+another machine, or before this CLI kept records, the update checks the deployed
+compose. If it finds a dev-box service missing from the local compose, the CLI
+requires you to add that service or explicitly choose `--dev` or `--no-dev-os`;
+it will not substitute a new service silently. When the server does not return
+the compose while reporting SSH access, the CLI also requires an explicit
+choice rather than silently dropping it.
 
-The SSH key channel follows the backend's own rule: any service carrying the
-four dev-box markers (`privileged: true` and `pid`, `network_mode`, `uts` set to
-`host`) is a dev box, whatever image, volume names or environment you gave it.
-A dev box written by hand with its own volumes, or one inside an `--app-compose`
-file, therefore also stops the CLI from reading a local key into
-`DSTACK_AUTHORIZED_KEYS`; only an explicit `--ssh-pubkey` is sent, and revoking
-a key removes it.
-
-SSH keys reach a 0.6 CVM two ways. Your account keys are the managed channel:
-Phala Cloud writes them into the CVM's `user_config` on every boot, so
-`phala ssh-keys add` plus a restart is enough, and revoking a key removes it.
-`--ssh-pubkey` is the other channel and only applies when you pass it: the key
-goes into the dev box's environment, frozen at deploy time, so revoking it in
-the account does not remove it from the container.
+Legacy SSH behavior remains for pre-0.6 dev images and previously deployed
+legacy dev boxes. Their existing authorized-key and environment settings are
+not rewritten by this CLI.
 
 ```bash
 $ phala deploy --dev
