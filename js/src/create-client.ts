@@ -371,6 +371,8 @@ const additionalActions = {
   safeCancelAppLaunchTokenChange: actions.safeCancelAppLaunchTokenChange,
   getCvmSshKeys: actions.getCvmSshKeys,
   safeGetCvmSshKeys: actions.safeGetCvmSshKeys,
+  issueCvmSshCertificate: actions.issueCvmSshCertificate,
+  safeIssueCvmSshCertificate: actions.safeIssueCvmSshCertificate,
   updateCvmSshKeys: actions.updateCvmSshKeys,
   safeUpdateCvmSshKeys: actions.safeUpdateCvmSshKeys,
   revokeCurrentApiToken: actions.revokeCurrentApiToken,
@@ -492,6 +494,8 @@ type SchemaAction =
   | "safeCancelAppLaunchTokenChange"
   | "getCvmSshKeys"
   | "safeGetCvmSshKeys"
+  | "issueCvmSshCertificate"
+  | "safeIssueCvmSshCertificate"
   | "updateCvmSshKeys"
   | "safeUpdateCvmSshKeys"
   | "checkAppIsAllowed"
