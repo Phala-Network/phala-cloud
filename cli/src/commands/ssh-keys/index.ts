@@ -1,4 +1,5 @@
 import { sshKeysAddCommand } from "./add";
+import { sshKeysCertificateCommand } from "./certificate";
 import { sshKeysGroup } from "./command";
 import { sshKeysGrantCommand } from "./grant";
 import { sshKeysImportGithubCommand } from "./import-github";
@@ -12,6 +13,7 @@ export const sshKeysCommands = {
 	commands: [
 		sshKeysListCommand,
 		sshKeysAddCommand,
+		sshKeysCertificateCommand,
 		sshKeysRemoveCommand,
 		sshKeysImportGithubCommand,
 		sshKeysShowCommand,

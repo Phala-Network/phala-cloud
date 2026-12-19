@@ -2,7 +2,7 @@
 
 Manage SSH keys associated with your Phala Cloud account, and which of those keys a CVM authorizes.
 
-Account commands (`list` / `add` / `rm` / `import-github`) change the keys on your account. CVM commands (`show` / `grant` / `revoke`) change which existing workspace-member keys a CVM boots with. They are different objects: revoking an authorization leaves the account key intact.
+Account commands (`list` / `add` / `rm` / `import-github`) change the keys on your account. CVM commands (`show` / `grant` / `revoke`) change which existing workspace-member keys a CVM boots with. They are different objects: revoking an authorization leaves the account key intact. Certificate-mode dev boxes also accept short-lived SSH user certificates; `phala ssh` obtains these automatically, or you can write one for native SSH with `phala ssh-keys certificate`.
 
 ## Usage
 
@@ -135,6 +135,31 @@ Authorize a workspace member's keys on a CVM. The nickname is resolved server-si
     $ phala ssh-keys grant app_123 alice
     $ phala ssh-keys grant app_123 --id sshkey_abc
     $ phala ssh-keys grant app_123 alice --apply-now
+
+---
+
+### ssh-keys certificate
+
+Issue an OpenSSH user certificate for an authorized key on a certificate-mode dev box. The command reads the private key locally with `ssh-keygen` to derive its public key; only the public key is sent to Phala Cloud. By default it writes `<private-key>-cert.pub`, the filename OpenSSH recognizes beside an identity file, with mode `0600`.
+
+A later invocation can renew the certificate file previously written by this command. Existing files are replaced only when they are the exact certificate previously cached for that key, CVM and API workspace. Other files, symbolic links and files owned by another user are refused. The command prints an SSH command using the returned certificate principal for gateway routing.
+
+#### Usage
+
+    phala ssh-keys certificate [cvm_id] [options]
+
+#### Options
+
+| Flag | Default | Description |
+| ---- | ------- | ----------- |
+| `--key-file <path>` | Auto-detected | SSH private key to certify |
+| `--output <path>` | `<key-file>-cert.pub` | Certificate file path |
+
+#### Examples
+
+    $ phala ssh-keys certificate app_123
+    $ phala ssh-keys certificate app_123 --key-file ~/.ssh/work
+    $ phala ssh-keys certificate app_123 --key-file ~/.ssh/work --output ~/.ssh/work-cert.pub
 
 ---
 

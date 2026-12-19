@@ -3,11 +3,10 @@
  *
  * Older dstack releases ship a dev OS image with sshd built in, so `--dev-os`
  * only had to ask the backend to pick that image (`prefer_dev`). dstack 0.6
- * dropped the dev image: SSH access now comes from a `dev-box` container that
- * joins the app's docker compose, runs sshd on port 22 and shares the host
- * PID, network and UTS namespaces. That keeps the existing
- * `<app-id>-22.<gateway>` connection path working, so `phala ssh` and
- * `phala cp` are unaffected.
+ * dropped the dev image: SSH access comes from a certificate-only `dev-box`
+ * container that joins the app compose and runs go-mmproxy in the host PID,
+ * network and UTS namespaces. Legacy dev images and previously deployed
+ * dev-box services keep their existing key and connection behavior.
  *
  * Everything here is pure: the OS image catalog is fetched by the caller and
  * passed in.
@@ -48,7 +47,8 @@ const DEV_BOX_MARKERS: ReadonlyArray<readonly [string, boolean | string]> = [
 
 export const DEV_BOX_SERVICE_NAME = "dev-box";
 const DEV_BOX_IMAGE_REPOSITORY = "ghcr.io/dstack-tee/dstack-dev-box";
-export const DEV_BOX_IMAGE = `${DEV_BOX_IMAGE_REPOSITORY}:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291`;
+export const DEV_BOX_IMAGE = `${DEV_BOX_IMAGE_REPOSITORY}:sha-3dfef0b@sha256:2d181a490847be88f21fd83f7d6eea50236a3b2e572a00244ab5fa9a63da5d67`;
+const LEGACY_DEV_BOX_IMAGE = `${DEV_BOX_IMAGE_REPOSITORY}:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291`;
 
 /**
  * The image references a compose must use to count as the CLI's dev box.
@@ -58,10 +58,13 @@ export const DEV_BOX_IMAGE = `${DEV_BOX_IMAGE_REPOSITORY}:sha-7725235@sha256:0dc
  * SSH access to the whole host. When the injection pin above moves, update this
  * list in the same commit.
  */
-const DEV_BOX_IMAGE_PINS: readonly string[] = [DEV_BOX_IMAGE];
+const DEV_BOX_IMAGE_PINS: readonly string[] = [
+	DEV_BOX_IMAGE,
+	LEGACY_DEV_BOX_IMAGE,
+];
 
 /** The env var the dev box's entrypoint merges the user_config keys with. */
-const DEV_BOX_ENV_KEY = "SSH_AUTHORIZED_KEYS";
+const LEGACY_DEV_BOX_ENV_KEY = "SSH_AUTHORIZED_KEYS";
 
 /**
  * Named volumes the dev box owns, as `[name, mount path]`. They keep host keys
@@ -80,11 +83,29 @@ const DEV_BOX_VOLUME_NAMES = DEV_BOX_NAMED_VOLUMES.map(([name]) => name);
  * filesystem and keeps its host keys and `/root` on named volumes, so a
  * service without them cannot be the SSH server the platform relies on.
  */
-const DEV_BOX_REQUIRED_MOUNTS: ReadonlyArray<readonly [string, string]> = [
-	["/", "/host"],
-	["ssh-host-keys", "/etc/ssh/host-keys"],
-	["home", "/root"],
-];
+const LEGACY_DEV_BOX_REQUIRED_MOUNTS: ReadonlyArray<readonly [string, string]> =
+	[
+		["/", "/host"],
+		["ssh-host-keys", "/etc/ssh/host-keys"],
+		["home", "/root"],
+	];
+
+const CERTIFICATE_DEV_BOX_VOLUMES = [
+	"/:/host:rslave",
+	"/var/run/docker.sock:/var/run/docker.sock",
+	"/var/run/dstack.sock:/var/run/dstack.sock",
+	"/dev/pts:/dev/pts",
+	"ssh-host-keys:/etc/ssh/host-keys",
+	"home:/root",
+] as const;
+
+const CERTIFICATE_DEV_BOX_SERVICE: Readonly<Record<string, unknown>> =
+	Object.freeze({
+		image: DEV_BOX_IMAGE,
+		restart: "unless-stopped",
+		...Object.fromEntries(DEV_BOX_MARKERS),
+		volumes: CERTIFICATE_DEV_BOX_VOLUMES,
+	});
 
 /**
  * Fields that replace or delay the entrypoint, or park the service behind a
@@ -438,9 +459,57 @@ function serviceEnvironment(
 function bindsAuthorizedKeys(service: YamlMapping): boolean {
 	return serviceEnvironment(service).some(
 		(entry) =>
-			entry.name === DEV_BOX_ENV_KEY &&
+			entry.name === LEGACY_DEV_BOX_ENV_KEY &&
 			entry.value !== null &&
 			AUTHORIZED_KEYS_REFERENCE.test(entry.value),
+	);
+}
+
+/** The complete canonical certificate service, optionally with injected CA keys. */
+function isCanonicalCertificateDevBoxService(service: YamlMapping): boolean {
+	const hasEnvironment = Object.hasOwn(service, "environment");
+	const expectedKeys = new Set(Object.keys(CERTIFICATE_DEV_BOX_SERVICE));
+	if (hasEnvironment) expectedKeys.add("environment");
+	const actualKeys = Object.keys(service);
+	if (
+		actualKeys.length !== expectedKeys.size ||
+		actualKeys.some((key) => !expectedKeys.has(key))
+	) {
+		return false;
+	}
+	if (
+		service.image !== CERTIFICATE_DEV_BOX_SERVICE.image ||
+		service.restart !== CERTIFICATE_DEV_BOX_SERVICE.restart ||
+		!hasDevBoxMarkers(service)
+	) {
+		return false;
+	}
+
+	const volumes = service.volumes;
+	const expectedVolumes = new Set<string>(CERTIFICATE_DEV_BOX_VOLUMES);
+	if (
+		!Array.isArray(volumes) ||
+		volumes.length !== expectedVolumes.size ||
+		volumes.some(
+			(volume) => typeof volume !== "string" || !expectedVolumes.has(volume),
+		) ||
+		new Set(volumes).size !== expectedVolumes.size
+	) {
+		return false;
+	}
+
+	if (!hasEnvironment) return true;
+	const environment = asMapping(service.environment);
+	if (!environment || Object.keys(environment).length !== 1) return false;
+	const caKeys = environment.SSH_USER_CA_KEYS;
+	return (
+		typeof caKeys === "string" &&
+		caKeys.trim().length > 0 &&
+		caKeys
+			.split(/\r?\n/)
+			.every((key) =>
+				/^ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?: [a-z0-9-]{1,16})?$/.test(key),
+			)
 	);
 }
 
@@ -471,26 +540,28 @@ function serviceMounts(service: YamlMapping): Array<{
 /**
  * Whether a service is the dev box the platform can rely on.
  *
- * The marks: the exact image this CLI injects, all four markers, nothing that
- * replaces or delays the entrypoint (`command`, `profiles`, `entrypoint`), an
- * `SSH_AUTHORIZED_KEYS` value that is the platform variable and nothing else
- * (see `bindsAuthorizedKeys`), and every mount the SSH server reads keys from.
+ * The certificate image is canonical only with all four markers, no
+ * replacement entrypoint or profiles, no environment mapping, and every
+ * required mount. The legacy image keeps its prior authorized-key binding and
+ * mount checks.
  *
  * The launch form's `isPlatformDevBox` checks the same fields but treats an
  * empty `entrypoint` as unset; compose does not, so this one does not either.
  */
 export function isCanonicalDevBoxService(service: unknown): boolean {
 	const mapping = asMapping(service);
-	if (!mapping) return false;
-	if (!isPinnedDevBoxImage(mapping.image)) return false;
+	if (!mapping || !isPinnedDevBoxImage(mapping.image)) return false;
 	if (!hasDevBoxMarkers(mapping)) return false;
+	if (textValue(mapping.image) === DEV_BOX_IMAGE) {
+		return isCanonicalCertificateDevBoxService(mapping);
+	}
 	if (!isEntrypointUnset(mapping.entrypoint)) return false;
 	for (const field of DEV_BOX_DISQUALIFYING_FIELDS) {
 		if (!isBlank(mapping[field])) return false;
 	}
 	if (!bindsAuthorizedKeys(mapping)) return false;
 	const mounts = serviceMounts(mapping);
-	return DEV_BOX_REQUIRED_MOUNTS.every(([source, target]) =>
+	return LEGACY_DEV_BOX_REQUIRED_MOUNTS.every(([source, target]) =>
 		mounts.some((mount) => mount.source === source && mount.target === target),
 	);
 }
@@ -498,6 +569,25 @@ export function isCanonicalDevBoxService(service: unknown): boolean {
 /** Whether any service in the compose is the canonical dev box. */
 function hasCanonicalDevBox(services: YamlMapping): boolean {
 	return Object.values(services).some(isCanonicalDevBoxService);
+}
+
+/** Whether the compose contains the canonical certificate-only template. */
+export function composeHasCanonicalCertificateDevBox(payload: string): boolean {
+	try {
+		const services = composeServices(unwrapAppCompose(payload));
+		if (!services) return false;
+		return Object.values(services).some((service) => {
+			const mapping = asMapping(service);
+			return (
+				mapping !== undefined &&
+				textValue(mapping.image) === DEV_BOX_IMAGE &&
+				!Object.hasOwn(mapping, "environment") &&
+				isCanonicalDevBoxService(mapping)
+			);
+		});
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -536,14 +626,12 @@ export function unwrapAppCompose(payload: string): string {
 }
 
 /**
- * Whether a payload ships a dev box, on the backend's own rule.
+ * Whether a payload carries the platform's dev-box markers.
  *
- * The backend grants SSH access on the four markers alone (see
- * `teehouse/cvms/dev_box.py`): any service with `privileged: true` and the
- * three `host` namespaces, whatever its image, volume names or environment.
- * The markers are the claim about SSH access, so they decide the key channel;
- * `composeHasDevBox` above is the narrower question — can the CLI treat a
- * service as the box it injects — and stays strict.
+ * Any service with `privileged: true` and the three `host` namespaces matches,
+ * regardless of its image, volume names or environment. This broad check keeps
+ * legacy and custom dev-box services from receiving an injected duplicate;
+ * `composeHasDevBox` above remains strict about the service the CLI authors.
  *
  * Accepts an AppCompose JSON document as well as a compose file.
  */
@@ -554,6 +642,26 @@ export function composeHasDevBoxMarkers(payload: string): boolean {
 		return Object.values(services).some((service) => {
 			const mapping = asMapping(service);
 			return mapping !== undefined && hasDevBoxMarkers(mapping);
+		});
+	} catch {
+		return false;
+	}
+}
+
+/** Whether a marked service uses certificate-mode SSH. */
+export function composeHasSshUserCaKeys(payload: string): boolean {
+	try {
+		const services = composeServices(unwrapAppCompose(payload));
+		if (!services) return false;
+		return Object.values(services).some((service) => {
+			const mapping = asMapping(service);
+			if (!mapping || !hasDevBoxMarkers(mapping)) return false;
+			return serviceEnvironment(mapping).some(
+				(entry) =>
+					entry.name === "SSH_USER_CA_KEYS" &&
+					entry.value !== null &&
+					entry.value.length > 0,
+			);
 		});
 	} catch {
 		return false;
@@ -610,19 +718,11 @@ function checkDevBoxCompose(composeYaml: string): boolean {
 	return false;
 }
 
-/** The service the CLI adds: the canonical dev box, as a compose service mapping. */
+/** The certificate-only service the CLI adds, as a compose service mapping. */
 function devBoxService(): Record<string, unknown> {
 	return {
-		image: DEV_BOX_IMAGE,
-		restart: "unless-stopped",
-		...Object.fromEntries(DEV_BOX_MARKERS),
-		environment: [`${DEV_BOX_ENV_KEY}=\${DSTACK_AUTHORIZED_KEYS}`],
-		volumes: [
-			"/:/host:rslave",
-			"/var/run/docker.sock:/var/run/docker.sock",
-			"/dev/pts:/dev/pts",
-			...DEV_BOX_NAMED_VOLUMES.map(([name, mount]) => `${name}:${mount}`),
-		],
+		...CERTIFICATE_DEV_BOX_SERVICE,
+		volumes: [...CERTIFICATE_DEV_BOX_VOLUMES],
 	};
 }
 

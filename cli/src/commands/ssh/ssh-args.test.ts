@@ -1,153 +1,36 @@
 import { describe, expect, test } from "bun:test";
+import { splitPassThroughArgs } from "./index";
 
-// Re-implement the functions here for testing since they're not exported
-// In a real scenario, you might want to export these from the module
-
-/**
- * Check if pass-through args contain blocked options
- */
-function containsBlockedOption(args: string[]): string | null {
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		// Check -o ProxyCommand=...
-		if (arg === "-o" && i + 1 < args.length) {
-			const nextArg = args[i + 1];
-			if (nextArg.toLowerCase().startsWith("proxycommand")) {
-				return "-o ProxyCommand";
-			}
+describe("blocked options", () => {
+	test("should allow empty and unrelated options", () => {
+		for (const args of [
+			[],
+			["-L", "8080:localhost:80"],
+			["-i", "~/.ssh/key"],
+			["-D", "1080", "-N"],
+			["-o", "StrictHostKeyChecking=no"],
+			["-o", "ServerAliveInterval=60"],
+			["-o", "ProxyJump=host"],
+			["-o", "ProxyUseFdpass=yes"],
+			["-OProxyCommand=check"],
+			["-i/path/toProxyCommand"],
+		]) {
+			expect(splitPassThroughArgs(args).blockedOption).toBeUndefined();
 		}
-		// Check -oProxyCommand=... (combined form)
-		if (arg.toLowerCase().startsWith("-oproxycommand")) {
-			return "-o ProxyCommand";
+	});
+
+	test("should block ProxyCommand in separate, attached, and clustered forms", () => {
+		for (const args of [
+			["-o", "ProxyCommand=evil"],
+			["-o", "proxycommand=evil"],
+			["-o", "PROXYCOMMAND=evil"],
+			["-oProxyCommand=evil"],
+			["-voProxyCommand=evil"],
+			["-vo", "ProxyCommand=evil"],
+			["-L", "8080:localhost:80", "-o", "ProxyCommand=evil", "-N"],
+		]) {
+			expect(splitPassThroughArgs(args).blockedOption).toBe("-o ProxyCommand");
 		}
-	}
-	return null;
-}
-
-/**
- * Split pass-through args into SSH options and remote command
- */
-function splitPassThroughArgs(args: string[]): {
-	options: string[];
-	command: string[];
-} {
-	const options: string[] = [];
-	const command: string[] = [];
-
-	// SSH options that take an argument
-	const optionsWithArg = new Set([
-		"-b",
-		"-c",
-		"-D",
-		"-E",
-		"-e",
-		"-F",
-		"-I",
-		"-i",
-		"-J",
-		"-L",
-		"-l",
-		"-m",
-		"-O",
-		"-o",
-		"-P",
-		"-p",
-		"-R",
-		"-S",
-		"-W",
-		"-w",
-	]);
-
-	let i = 0;
-	let inCommand = false;
-
-	while (i < args.length) {
-		const arg = args[i];
-
-		if (inCommand) {
-			command.push(arg);
-			i++;
-			continue;
-		}
-
-		if (arg.startsWith("-")) {
-			options.push(arg);
-			// Check if this option takes an argument
-			const optFlag = arg.length === 2 ? arg : arg.slice(0, 2);
-			if (
-				optionsWithArg.has(optFlag) &&
-				arg.length === 2 &&
-				i + 1 < args.length
-			) {
-				i++;
-				options.push(args[i]);
-			}
-			i++;
-		} else {
-			// First non-option argument starts the command
-			inCommand = true;
-			command.push(arg);
-			i++;
-		}
-	}
-
-	return { options, command };
-}
-
-describe("containsBlockedOption", () => {
-	test("should return null for empty args", () => {
-		expect(containsBlockedOption([])).toBeNull();
-	});
-
-	test("should return null for allowed options", () => {
-		expect(containsBlockedOption(["-L", "8080:localhost:80"])).toBeNull();
-		expect(containsBlockedOption(["-i", "~/.ssh/key"])).toBeNull();
-		expect(containsBlockedOption(["-D", "1080", "-N"])).toBeNull();
-		expect(
-			containsBlockedOption(["-o", "StrictHostKeyChecking=no"]),
-		).toBeNull();
-		expect(containsBlockedOption(["-o", "ServerAliveInterval=60"])).toBeNull();
-	});
-
-	test("should detect -o ProxyCommand (separate form)", () => {
-		expect(containsBlockedOption(["-o", "ProxyCommand=evil"])).toBe(
-			"-o ProxyCommand",
-		);
-		expect(containsBlockedOption(["-o", "proxycommand=evil"])).toBe(
-			"-o ProxyCommand",
-		);
-		expect(containsBlockedOption(["-o", "PROXYCOMMAND=evil"])).toBe(
-			"-o ProxyCommand",
-		);
-	});
-
-	test("should detect -oProxyCommand (combined form)", () => {
-		expect(containsBlockedOption(["-oProxyCommand=evil"])).toBe(
-			"-o ProxyCommand",
-		);
-		expect(containsBlockedOption(["-oproxycommand=evil"])).toBe(
-			"-o ProxyCommand",
-		);
-		expect(containsBlockedOption(["-oPROXYCOMMAND=evil"])).toBe(
-			"-o ProxyCommand",
-		);
-	});
-
-	test("should detect ProxyCommand among other options", () => {
-		expect(
-			containsBlockedOption([
-				"-L",
-				"8080:localhost:80",
-				"-o",
-				"ProxyCommand=evil",
-				"-N",
-			]),
-		).toBe("-o ProxyCommand");
-	});
-
-	test("should not false positive on similar option names", () => {
-		expect(containsBlockedOption(["-o", "ProxyJump=host"])).toBeNull();
-		expect(containsBlockedOption(["-o", "ProxyUseFdpass=yes"])).toBeNull();
 	});
 });
 
@@ -192,6 +75,35 @@ describe("splitPassThroughArgs", () => {
 		const result = splitPassThroughArgs(["-L8080:localhost:80", "ls"]);
 		expect(result.options).toEqual(["-L8080:localhost:80"]);
 		expect(result.command).toEqual(["ls"]);
+	});
+
+	test("should parse consuming options in short flag clusters", () => {
+		expect(splitPassThroughArgs(["-vi/path/to/key", "echo", "-i"])).toEqual({
+			options: ["-vi/path/to/key"],
+			command: ["echo", "-i"],
+			identities: ["/path/to/key"],
+			requiredValueError: undefined,
+		});
+		expect(splitPassThroughArgs(["-vvi", "/path/to/key"])).toMatchObject({
+			options: ["-vvi", "/path/to/key"],
+			identities: ["/path/to/key"],
+		});
+		expect(
+			splitPassThroughArgs(["-voIdentityFile=/path/to/key", "echo"]),
+		).toMatchObject({
+			options: ["-voIdentityFile=/path/to/key"],
+			command: ["echo"],
+			identities: ["/path/to/key"],
+		});
+		expect(splitPassThroughArgs(["-vi"])).toMatchObject({
+			identities: [],
+			requiredValueError: "SSH option -i requires a private-key path.",
+		});
+		expect(
+			splitPassThroughArgs(["-OIdentityFile=/not-an-identity"]),
+		).toMatchObject({
+			identities: [],
+		});
 	});
 
 	test("should handle -o with separate argument", () => {

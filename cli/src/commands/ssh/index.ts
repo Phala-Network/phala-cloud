@@ -1,50 +1,22 @@
 import { spawn } from "node:child_process";
-import { defineCommand } from "@/src/core/define-command";
-import type { CommandContext } from "@/src/core/types";
-import { getClient } from "@/src/lib/client";
-import { logger } from "@/src/utils/logger";
-import {
-	CvmNotRunningError,
-	NoGatewayError,
-	buildHostname,
-	buildSshOptions,
-	checkLibreSSLEd25519Compatibility,
-	fetchCvmInfo,
-	findDefaultSshKey,
-	hasSshAccess,
-	parseGatewayDomain,
-	selectPort,
-	shellEscape,
-} from "@/src/utils/ssh-utils";
 import { CvmIdSchema } from "@phala/cloud";
 import chalk from "chalk";
+import { defineCommand } from "@/src/core/define-command";
+import type { CommandContext } from "@/src/core/types";
+import { logger } from "@/src/utils/logger";
+import { resolveSshIdentityPath } from "@/src/utils/ssh-certificates";
+import { resolveSshConnection } from "@/src/utils/ssh-connection";
+import {
+	buildSshOptions,
+	CvmNotRunningError,
+	checkLibreSSLEd25519Compatibility,
+	shellEscape,
+} from "@/src/utils/ssh-utils";
 import {
 	type SshCommandInput,
 	sshCommandMeta,
 	sshCommandSchema,
 } from "./command";
-
-/**
- * Check if pass-through args contain blocked options
- * Currently only -o ProxyCommand is blocked as it would break the TLS gateway connection
- */
-function containsBlockedOption(args: string[]): string | null {
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		// Check -o ProxyCommand=...
-		if (arg === "-o" && i + 1 < args.length) {
-			const nextArg = args[i + 1];
-			if (nextArg.toLowerCase().startsWith("proxycommand")) {
-				return "-o ProxyCommand";
-			}
-		}
-		// Check -oProxyCommand=... (combined form)
-		if (arg.toLowerCase().startsWith("-oproxycommand")) {
-			return "-o ProxyCommand";
-		}
-	}
-	return null;
-}
 
 async function runSshCommand(
 	input: SshCommandInput,
@@ -63,76 +35,48 @@ async function runSshCommand(
 
 		// Check for blocked options in pass-through args
 		const passThroughArgs = input["--"] ?? [];
-		const blockedOption = containsBlockedOption(passThroughArgs);
-		if (blockedOption) {
+		const parsedPassThrough = splitPassThroughArgs(passThroughArgs);
+		if (parsedPassThrough.blockedOption) {
 			logger.error(
-				`${blockedOption} is not allowed as it would break the TLS gateway connection.`,
+				`${parsedPassThrough.blockedOption} is not allowed as it would break the TLS gateway connection.`,
 			);
 			return 1;
 		}
 
-		// Resolve gateway domain and port from config hierarchy
-		const configGatewayDomain =
-			input.gatewayDomain ?? context.projectConfig.gateway_domain;
-		const requestedPort =
-			input.port !== "443"
-				? input.port
-				: (context.projectConfig.gateway_port?.toString() ?? "443");
-
-		// Fetch CVM info from API if gateway not provided
-		let instanceId: string;
-		let gatewayDomain: string;
-
-		if (!configGatewayDomain) {
-			try {
-				const client = await getClient(context);
-				const cvmInfo = await fetchCvmInfo(client, cvmId);
-				instanceId = cvmInfo.appId;
-				gatewayDomain = cvmInfo.gatewayDomain;
-
-				// Warn when the CVM has no SSH surface at all: no dev image and no
-				// dev-box service recorded by the API.
-				if (!hasSshAccess(cvmInfo)) {
-					logger.warn(
-						"This CVM has no SSH access enabled. SSH access may not be available.",
-					);
-				}
-			} catch (error) {
-				if (
-					error instanceof NoGatewayError ||
+		let connection: Awaited<ReturnType<typeof resolveSshConnection>>;
+		try {
+			connection = await resolveSshConnection({
+				context,
+				cvmId,
+				gatewayDomain: input.gatewayDomain,
+				port: input.port,
+				certificate: input.certificate,
+				identities: parsedPassThrough.identities,
+				requiredValueError: parsedPassThrough.requiredValueError,
+			});
+		} catch (error) {
+			context.failWithError(error, {
+				operation: input.certificate
+					? "SSH certificate connect"
+					: "SSH connect",
+				debug: Boolean((input as { debug?: boolean }).debug),
+				guidance:
 					error instanceof CvmNotRunningError
-				) {
-					context.failWithError(error, {
-						operation: "SSH connect",
-						debug: Boolean((input as { debug?: boolean }).debug),
-						guidance:
-							error instanceof CvmNotRunningError
-								? "Please start the CVM first using: phala cvms start"
-								: undefined,
-					});
-				} else {
-					context.failWithError(error, {
-						operation: "SSH connect",
-						debug: Boolean((input as { debug?: boolean }).debug),
-					});
-				}
-				return 1;
-			}
-		} else {
-			gatewayDomain = configGatewayDomain;
-			// Extract instance ID from cvmId (remove "app_" prefix if present)
-			instanceId = cvmId.startsWith("app_") ? cvmId.substring(4) : cvmId;
+						? "Please start the CVM first using: phala cvms start"
+						: undefined,
+			});
+			return 1;
 		}
-
-		// Parse gateway and select port
-		const gateway = parseGatewayDomain(gatewayDomain);
-		const port = selectPort(requestedPort, gateway.port);
-		const hostname = buildHostname(instanceId, gateway.host);
-
-		// Check for LibreSSL + ed25519 compatibility issue on macOS
-		const defaultKey = findDefaultSshKey();
-		if (defaultKey) {
-			checkLibreSSLEd25519Compatibility(defaultKey);
+		const {
+			hostname,
+			port,
+			identity: selectedIdentity,
+			certificateOptions,
+		} = connection;
+		if (selectedIdentity) {
+			checkLibreSSLEd25519Compatibility(
+				resolveSshIdentityPath(selectedIdentity),
+			);
 		}
 
 		if (input.verbose) {
@@ -143,21 +87,22 @@ async function runSshCommand(
 		// SSH format: ssh [options] destination [command]
 		// We need to split pass-through into options vs command
 		const sshOptions = buildSshOptions(input.verbose, input.timeout, hostname);
-		const { options: ptOptions, command: ptCommand } =
-			splitPassThroughArgs(passThroughArgs);
+		const { options: ptOptions, command: ptCommand } = parsedPassThrough;
 
 		const finalArgs: string[] = [];
 		if (input.verbose) {
 			finalArgs.push("-v");
 		}
-		finalArgs.push(
-			...sshOptions,
-			"-p",
-			port,
-			...ptOptions,
-			`root@${hostname}`,
-			...ptCommand,
-		);
+		finalArgs.push(...sshOptions);
+		if (
+			certificateOptions.length &&
+			!parsedPassThrough.identities.length &&
+			selectedIdentity
+		) {
+			finalArgs.push("-i", selectedIdentity);
+		}
+		finalArgs.push(...certificateOptions);
+		finalArgs.push("-p", port, ...ptOptions, `root@${hostname}`, ...ptCommand);
 
 		// Dry run: print the command and exit
 		if (input.dryRun) {
@@ -193,7 +138,7 @@ async function runSshCommand(
 							context.cvmId?.name ??
 							"<cvm-id>";
 						logger.info(
-							`If this was an authentication failure, check authorized keys with: phala ssh-keys show ${shownId}`,
+							`If you saw Permission denied (publickey), check authorized keys with: phala ssh-keys show ${shownId}. Certificate dev boxes require --certificate when you set --gateway or gateway_domain in phala.toml. Older CLI versions cannot sign in to certificate dev boxes; update the CLI.`,
 						);
 					}
 					resolve(code ?? 1);
@@ -211,18 +156,17 @@ async function runSshCommand(
 	}
 }
 
-/**
- * Split pass-through args into SSH options and remote command
- * SSH options start with - and some take arguments
- */
-function splitPassThroughArgs(args: string[]): {
+/** Parse pass-through once for SSH options, remote command, and identity selection. */
+export function splitPassThroughArgs(args: string[]): {
 	options: string[];
 	command: string[];
+	identities: string[];
+	requiredValueError?: string;
+	blockedOption?: string;
 } {
 	const options: string[] = [];
 	const command: string[] = [];
-
-	// SSH options that take an argument
+	const identities: string[] = [];
 	const optionsWithArg = new Set([
 		"-b",
 		"-c",
@@ -245,43 +189,99 @@ function splitPassThroughArgs(args: string[]): {
 		"-W",
 		"-w",
 	]);
+	let requiredValueError: string | undefined;
+	let blockedOption: string | undefined;
+	const recordMissingValue = (option: string): void => {
+		requiredValueError ??=
+			option === "-i"
+				? "SSH option -i requires a private-key path."
+				: `SSH option ${option} requires a value.`;
+	};
 
-	let i = 0;
-	let inCommand = false;
+	const recordIdentityOption = (value: string): void => {
+		const identity = parseIdentityFileOption(value);
+		if (identity === "") {
+			requiredValueError ??=
+				"SSH option IdentityFile requires a private-key path.";
+		} else if (identity !== undefined) {
+			identities.push(identity);
+		}
+	};
 
-	while (i < args.length) {
-		const arg = args[i];
+	let index = 0;
+	while (index < args.length) {
+		const argument = args[index];
+		if (!argument.startsWith("-") || argument === "-") {
+			command.push(...args.slice(index));
+			break;
+		}
+		options.push(argument);
+		let consumedNextArgument = false;
+		for (let optionIndex = 1; optionIndex < argument.length; optionIndex += 1) {
+			const option = `-${argument[optionIndex]}`;
+			if (!optionsWithArg.has(option)) continue;
 
-		if (inCommand) {
-			command.push(arg);
-			i++;
+			const attachedValue = argument.slice(optionIndex + 1);
+			const value = attachedValue || args[index + 1];
+			if (!attachedValue && value !== undefined) {
+				options.push(value);
+				consumedNextArgument = true;
+			}
+			if (value === undefined || !value || value.startsWith("-")) {
+				recordMissingValue(option);
+			} else if (option === "-i") {
+				identities.push(value);
+			} else if (option === "-o") {
+				if (value.toLowerCase().startsWith("proxycommand")) {
+					blockedOption ??= "-o ProxyCommand";
+				}
+				recordIdentityOption(value);
+			}
+			// OpenSSH treats the remainder of a short-flag cluster as the
+			// consuming option's value; no later characters are flags.
+			break;
+		}
+		if (consumedNextArgument) index += 1;
+		index += 1;
+	}
+	return { options, command, identities, requiredValueError, blockedOption };
+}
+
+function parseIdentityFileOption(value: string): string | undefined {
+	const trimmedValue = value.trim();
+	const assignment = /^([^=\s]+)\s*=\s*(.*)$/s.exec(trimmedValue);
+	const whitespaceValue = /^([^=\s]+)\s+(.*)$/s.exec(trimmedValue);
+	const match = assignment ?? whitespaceValue;
+	const name = (match?.[1] ?? trimmedValue).trim();
+	if (name.toLowerCase() !== "identityfile") return undefined;
+	const identityValue = match?.[2]?.trim() ?? "";
+	return unquoteSshOptionValue(identityValue);
+}
+
+function unquoteSshOptionValue(value: string): string {
+	let result = "";
+	let quote: "'" | '"' | undefined;
+	for (let index = 0; index < value.length; index += 1) {
+		const character = value[index];
+		if (character === "\\" && index + 1 < value.length) {
+			const next = value[index + 1];
+			if (/\s/.test(next) || next === "\\" || next === '"' || next === "'") {
+				result += next;
+				index += 1;
+			} else {
+				result += character;
+			}
 			continue;
 		}
-
-		if (arg.startsWith("-")) {
-			options.push(arg);
-			// Check if this option takes an argument
-			// Handle both -o value and -ovalue forms
-			const optFlag = arg.length === 2 ? arg : arg.slice(0, 2);
-			if (
-				optionsWithArg.has(optFlag) &&
-				arg.length === 2 &&
-				i + 1 < args.length
-			) {
-				// Option takes argument and it's separate (e.g., -o ProxyCommand)
-				i++;
-				options.push(args[i]);
-			}
-			i++;
-		} else {
-			// First non-option argument starts the command
-			inCommand = true;
-			command.push(arg);
-			i++;
+		if (quote) {
+			if (character === quote) quote = undefined;
+			else result += character;
+			continue;
 		}
+		if (character === '"' || character === "'") quote = character;
+		else result += character;
 	}
-
-	return { options, command };
+	return result;
 }
 
 export const sshCommand = defineCommand({

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { CommandMeta } from "@/src/core/types";
 import { cvmIdArgument, interactiveOption } from "@/src/core/common-flags";
+import type { CommandMeta } from "@/src/core/types";
 
 export const sshCommandMeta: CommandMeta = {
 	name: "ssh",
@@ -39,8 +39,16 @@ export const sshCommandMeta: CommandMeta = {
 			target: "verbose",
 		},
 		{
+			name: "certificate",
+			description:
+				"Require certificate authentication (also enables certificate mode with --gateway)",
+			type: "boolean",
+			target: "certificate",
+		},
+		{
 			name: "dry-run",
-			description: "Print SSH command without executing",
+			description:
+				"Print SSH command without connecting; certificate mode may issue and cache a certificate",
 			type: "boolean",
 			target: "dryRun",
 		},
@@ -88,8 +96,13 @@ export const sshCommandMeta: CommandMeta = {
 			value: "phala ssh app_123 -v",
 		},
 		{
-			name: "Print the SSH command without executing",
+			name: "Print the SSH command without connecting",
 			value: "phala ssh app_123 --dry-run -- -L 8080:localhost:80",
+		},
+		{
+			name: "Require certificate mode with an offline gateway override",
+			value:
+				"phala ssh app_123 --certificate --gateway dstack-pha-prod7.phala.network",
 		},
 	],
 };
@@ -100,6 +113,7 @@ export const sshCommandSchema = z.object({
 	gatewayDomain: z.string().optional(),
 	timeout: z.string().default("30"),
 	verbose: z.boolean().default(false),
+	certificate: z.boolean().default(false),
 	dryRun: z.boolean().default(false),
 	"--": z.array(z.string()).optional(),
 });
