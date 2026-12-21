@@ -1031,3 +1031,38 @@ export {
   type MergeAppDomainIngressRequest,
   type MergeAppDomainIngressResponse,
 } from "./domains/merge_app_domain_ingress";
+
+// Account Abstraction (Cloud AA)
+export {
+  AaAccountSchema,
+  AaAppActionSpecSchema,
+  AaDeployAppQuoteRequestSchema,
+  AaAppActionQuoteRequestSchema,
+  AaQuoteRequestSchema,
+  AaQuoteResponseSchema,
+  AaDeployAppRequestSchema,
+  AaExecuteAppActionRequestSchema,
+  AaOperationSchema,
+  type AaAccount,
+  type AaAppActionSpec,
+  type AaQuoteRequest,
+  type AaQuoteResponse,
+  type AaDeployAppRequest,
+  type AaExecuteAppActionRequest,
+  type AaOperation,
+} from "./aa/schemas";
+
+export { getAaAccount, safeGetAaAccount } from "./aa/get_aa_account";
+export { quoteAaOperation, safeQuoteAaOperation } from "./aa/quote_aa_operation";
+export { deployAaApp, safeDeployAaApp } from "./aa/deploy_aa_app";
+export { executeAaAppAction, safeExecuteAaAppAction } from "./aa/execute_aa_app_action";
+export {
+  getAaOperation,
+  safeGetAaOperation,
+  waitForAaOperation,
+  safeWaitForAaOperation,
+  GetAaOperationRequestSchema,
+  WaitForAaOperationRequestSchema,
+  type GetAaOperationRequest,
+  type WaitForAaOperationRequest,
+} from "./aa/get_aa_operation";

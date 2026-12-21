@@ -133,3 +133,11 @@ export {
   switchToNetwork,
   addNetwork,
 } from "./client-factories";
+
+export {
+  extractApprovalRequiredInfo,
+  isApprovalRequiredError,
+  withApprovalRetry,
+  type ApprovalRequiredInfo,
+  type WithApprovalRetryOptions,
+} from "./approval";

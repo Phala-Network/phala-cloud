@@ -1,4 +1,9 @@
-import { privateKeyOption, rpcUrlOption } from "@/src/core/common-flags";
+import {
+	maxGasUsdOption,
+	privateKeyOption,
+	rpcUrlOption,
+	useCloudAaOption,
+} from "@/src/core/common-flags";
 import type { CommandGroup, CommandMeta } from "@/src/core/types";
 import { z } from "zod";
 
@@ -56,6 +61,8 @@ export const composeHashRevokeMeta: CommandMeta = {
 		},
 		privateKeyOption,
 		rpcUrlOption,
+		useCloudAaOption,
+		maxGasUsdOption,
 	],
 };
 
@@ -66,4 +73,6 @@ export const composeHashRevokeSchema = composeHashListSchema.extend({
 	yes: z.boolean().default(false),
 	privateKey: z.string().optional(),
 	rpcUrl: z.string().optional(),
+	useCloudAa: z.boolean().default(false),
+	maxGasUsd: z.number().nonnegative().optional(),
 });
