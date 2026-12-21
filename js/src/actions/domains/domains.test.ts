@@ -119,9 +119,33 @@ describe("domain actions", () => {
     const guide = await getAppDomainGuide(mockClient, { appId: APP_ID });
     expect(client.get).toHaveBeenCalledWith(`/apps/${APP_ID}/domains/guide`);
     expect(guide.txt_required).toBe(true);
-    // Older servers omit gateway_domain_suffixes.
+  });
+
+  it("falls back to the legacy suffix for older servers", async () => {
+    client.get.mockResolvedValue({
+      gateway_domain_suffix: "dstack-pha-prod5.phala.network",
+      app_id: APP_ID,
+      txt_required: true,
+      ingress_configured: false,
+    });
+    const guide = await getAppDomainGuide(mockClient, { appId: APP_ID });
     expect(guide.gateway_domain_suffixes).toEqual(["dstack-pha-prod5.phala.network"]);
   });
+
+  it.each([[null], [[]]])(
+    "falls back to the legacy suffix when gateway_domain_suffixes is %j",
+    async (value) => {
+      client.get.mockResolvedValue({
+        gateway_domain_suffix: "a.example.net",
+        gateway_domain_suffixes: value,
+        app_id: APP_ID,
+        txt_required: true,
+        ingress_configured: false,
+      });
+      const guide = await getAppDomainGuide(mockClient, { appId: APP_ID });
+      expect(guide.gateway_domain_suffixes).toEqual(["a.example.net"]);
+    },
+  );
 
   it("getAppDomainGuide returns every gateway suffix the server lists", async () => {
     client.get.mockResolvedValue({
