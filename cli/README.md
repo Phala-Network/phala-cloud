@@ -129,6 +129,10 @@ PHALA_CLOUD_PROFILE=personal phala cvms list
 
 Credentials are stored in `~/.phala-cloud/` with restricted file permissions.
 
+### API keys that require approval
+
+An API key can be set to require approval for changes, which can only be given in the Phala Cloud web console. With such a key, a command that changes something fails with a message and a non-zero exit code. The CLI does not support approvals: make the change in the web console, or use an API key without the approval requirement.
+
 ## Documentation
 
 Full command reference with all options, arguments, and examples:
