@@ -6,14 +6,25 @@ export const GetAppDomainGuideRequestSchema = z.object({ appId: AppIdSchema }).s
 
 export type GetAppDomainGuideRequest = z.infer<typeof GetAppDomainGuideRequestSchema>;
 
-export const AppDomainGuideSchema = z.object({
-  /** Gateway suffix; the CNAME target of a custom domain is `gateway.<suffix>`. */
-  gateway_domain_suffix: z.string(),
-  app_id: z.string(),
-  /** Whether the app needs a TXT record in addition to the CNAME. */
-  txt_required: z.boolean(),
-  ingress_configured: z.boolean(),
-});
+export const AppDomainGuideSchema = z
+  .object({
+    /** First gateway suffix in sorted order; kept for older clients. Prefer `gateway_domain_suffixes`. */
+    gateway_domain_suffix: z.string(),
+    /**
+     * Every gateway suffix of the app, sorted. A custom domain may CNAME to
+     * `gateway.<suffix>` of any of them. Servers that predate this field
+     * omit it; it then defaults to `[gateway_domain_suffix]`.
+     */
+    gateway_domain_suffixes: z.array(z.string()).min(1).optional(),
+    app_id: z.string(),
+    /** Whether the app needs a TXT record in addition to the CNAME. */
+    txt_required: z.boolean(),
+    ingress_configured: z.boolean(),
+  })
+  .transform((guide) => ({
+    ...guide,
+    gateway_domain_suffixes: guide.gateway_domain_suffixes ?? [guide.gateway_domain_suffix],
+  }));
 
 export type AppDomainGuide = z.infer<typeof AppDomainGuideSchema>;
 
@@ -25,8 +36,14 @@ export type AppDomainGuide = z.infer<typeof AppDomainGuideSchema>;
  * @example
  * ```typescript
  * const guide = await getAppDomainGuide(client, { appId })
- * console.log(`CNAME target: gateway.${guide.gateway_domain_suffix}`)
+ * for (const suffix of guide.gateway_domain_suffixes) {
+ *   console.log(`CNAME target: gateway.${suffix}`)
+ * }
  * ```
+ *
+ * An app whose instances span several nodes lists several suffixes. The
+ * custom domain may CNAME to any one of them, or use the customer's own DNS
+ * load balancer whose answers are a subset of those gateways' addresses.
  *
  * ## Safe Version
  *
