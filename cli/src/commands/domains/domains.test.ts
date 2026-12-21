@@ -256,6 +256,7 @@ describe("domains inspect", () => {
 		expect(out.stdout).toMatch(/Routing:\s+-/);
 		expect(out.stdout).toContain("Last checked: never");
 		expect(out.stdout).toContain("gateway.dstack.example.net");
+		expect(out.stdout).not.toContain("several nodes");
 		expect(out.stdout).toContain("TXT required:    yes");
 
 		get.mockImplementation((path) =>
@@ -270,6 +271,28 @@ describe("domains inspect", () => {
 		);
 		expect(secondCode).toBe(0);
 		expect(second.out.stdout).toContain("App DNS guide unavailable");
+	});
+
+	test("lists every gateway target of a multi-node app", async () => {
+		get.mockImplementation((path) =>
+			path === "/domains"
+				? Promise.resolve(page([binding()]))
+				: Promise.resolve({
+						gateway_domain_suffix: "a.example.net",
+						gateway_domain_suffixes: ["a.example.net", "b.example.net"],
+						app_id: APP_A,
+						txt_required: false,
+						ingress_configured: false,
+					}),
+		);
+		const { context, out } = makeContext();
+		await domainsInspectCommand.run(
+			domainsInspectCommandSchema.parse({ domain: "app.example.com" }),
+			context,
+		);
+		expect(out.stdout).toContain("gateway.a.example.net");
+		expect(out.stdout).toContain("gateway.b.example.net");
+		expect(out.stdout).toContain("own DNS load balancing");
 	});
 
 	test("an unknown domain is reported", async () => {

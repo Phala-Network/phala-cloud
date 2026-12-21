@@ -76,7 +76,18 @@ function render(binding: Binding, write: (text: string) => void): void {
 	}
 
 	if (guide) {
-		write(`\nCNAME target:    gateway.${guide.gateway_domain_suffix}\n`);
+		const targets = guide.gateway_domain_suffixes.map(
+			(suffix) => `gateway.${suffix}`,
+		);
+		write(
+			`\n${targets.length > 1 ? "CNAME targets:" : "CNAME target: "}   ${targets[0]}\n`,
+		);
+		for (const target of targets.slice(1)) write(`                ${target}\n`);
+		if (targets.length > 1) {
+			write(
+				"This app runs on several nodes. Point the domain at any one target, or use your own DNS load balancing across them.\n",
+			);
+		}
 		write(`TXT required:    ${guide.txt_required ? "yes" : "no"}\n`);
 		write(
 			`dstack-ingress:  ${guide.ingress_configured ? "configured" : "not configured"}\n`,
