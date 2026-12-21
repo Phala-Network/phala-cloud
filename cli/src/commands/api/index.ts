@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
+import { ErrorCodes } from "@phala/cloud";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
 import { getClient, resolveAuthForContext } from "@/src/lib/client";
+import { APPROVAL_NOT_SUPPORTED_MESSAGE } from "@/src/utils/logger";
 import { applyJqFilter, formatJqOutput } from "./jq-filter";
 import { apiCommandMeta, apiCommandSchema, HTTP_METHODS } from "./command";
 import type { ApiCommandInput } from "./command";
@@ -15,6 +17,16 @@ function readFileContent(path: string): string {
 		return readFileSync(0, "utf-8");
 	}
 	return readFileSync(path, "utf-8");
+}
+
+/** True when a response body is the 428 "API key requires approval" error. */
+function isApprovalRequiredBody(raw: Buffer): boolean {
+	try {
+		const body = JSON.parse(raw.toString("utf8")) as { error_code?: unknown };
+		return body.error_code === ErrorCodes.APPROVAL_REQUIRED;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -423,6 +435,16 @@ export async function runApiCommand(
 			headers: customHeaders,
 			responseType: "arrayBuffer",
 		});
+
+		// The CLI does not do approvals: show a plain message, never the
+		// approval link carried in the response body.
+		if (
+			response.status === 428 &&
+			isApprovalRequiredBody(Buffer.from(response.data))
+		) {
+			context.stderr.write(`Error: ${APPROVAL_NOT_SUPPORTED_MESSAGE}\n`);
+			return 1;
+		}
 
 		// Output: status + headers (if -i/--include)
 		if (input.include) {

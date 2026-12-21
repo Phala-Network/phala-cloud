@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { FetchError, FetchRequest } from "ofetch";
+import { ErrorCodes } from "./error_codes";
 
 /**
  * API Error Response Schema
@@ -571,6 +572,19 @@ export function parseApiError(requestError: RequestError): PhalaCloudError {
   // Try to parse as structured error first (new format with error codes)
   const structured = parseStructuredError(detail);
   if (structured) {
+    if (status === 428 && structured.error_code === ErrorCodes.APPROVAL_REQUIRED) {
+      return new ApprovalRequiredError(structured.message, {
+        status,
+        statusText,
+        detail,
+        requestId: structured.request_id ?? requestError.requestId,
+        request: requestError.request,
+        requestMethod: requestError.requestMethod,
+        response: requestError.response,
+        data: requestError.data,
+        errorCode: structured.error_code,
+      });
+    }
     return new ResourceError(structured.message, {
       status,
       statusText,
@@ -863,6 +877,18 @@ export class ResourceError extends BusinessError {
     this.suggestions = data.suggestions;
     this.links = data.links;
   }
+}
+
+/**
+ * The API key is set to require approval for changes, and approvals can only
+ * be given in the Phala Cloud web console (HTTP 428, `ERR-06-019`). The SDK
+ * does not wait for or send approvals: make the change in the web console, or
+ * use an API key without the approval requirement.
+ *
+ * Use instanceof to check: if (error instanceof ApprovalRequiredError) { ... }
+ */
+export class ApprovalRequiredError extends ResourceError {
+  public readonly isApprovalRequiredError = true as const;
 }
 
 /**

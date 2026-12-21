@@ -55,6 +55,7 @@ export {
   ServerError,
   UnknownError,
   ResourceError,
+  ApprovalRequiredError,
   // Formatting utilities
   formatValidationErrors,
   formatErrorMessage,

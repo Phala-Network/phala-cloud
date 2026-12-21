@@ -4,6 +4,7 @@ import {
   PhalaCloudError,
   RequestError,
   ResourceError,
+  ApprovalRequiredError,
   ValidationError,
   AuthError,
   BusinessError,
@@ -586,6 +587,49 @@ describe("RequestError.fromFetchError with StructuredError responses", () => {
     expect(error.requestMethod).toBe("GET");
     expect(error.requestId).toBe("rid-authz-789");
     expect((error as ResourceError).errorCode).toBe("ERR-06-006");
+  });
+
+  it("maps a 428 approval-required body to ApprovalRequiredError", () => {
+    const fetchError = {
+      message: '[POST] "/api/v1/cvms/app_1/restart": 428 Precondition Required',
+      status: 428,
+      statusText: "Precondition Required",
+      data: {
+        error_code: "ERR-06-019",
+        message: "This operation needs a human's approval before it can run",
+        details: [
+          { field: "approval_id", value: "apr_1" },
+          { field: "approval_url", value: "https://cloud.example.com/approvals/apr_1" },
+        ],
+      },
+      request: "/api/v1/cvms/app_1/restart",
+      options: { method: "POST" },
+    } as unknown;
+
+    const error = parseApiError(RequestError.fromFetchError(fetchError as never));
+
+    expect(error).toBeInstanceOf(ApprovalRequiredError);
+    expect(error).toBeInstanceOf(ResourceError);
+    expect(error.status).toBe(428);
+    expect(error.message).toBe("This operation needs a human's approval before it can run");
+    expect((error as ApprovalRequiredError).errorCode).toBe("ERR-06-019");
+    expect(error.requestMethod).toBe("POST");
+  });
+
+  it("keeps other 428 responses as plain ResourceError", () => {
+    const fetchError = {
+      message: "428",
+      status: 428,
+      statusText: "Precondition Required",
+      data: { error_code: "ERR-99-001", message: "Something else" },
+      request: "/api/v1/x",
+      options: { method: "POST" },
+    } as unknown;
+
+    const error = parseApiError(RequestError.fromFetchError(fetchError as never));
+
+    expect(error).toBeInstanceOf(ResourceError);
+    expect(error).not.toBeInstanceOf(ApprovalRequiredError);
   });
 
   it("should use X-Request-ID header when structured body omits request_id", () => {

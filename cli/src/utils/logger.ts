@@ -1,6 +1,8 @@
 import chalk from "chalk";
 import ora, { type Ora } from "ora";
 import {
+	ApprovalRequiredError,
+	ErrorCodes,
 	PhalaCloudError,
 	RequestError,
 	ResourceError,
@@ -276,6 +278,13 @@ function normalizeSdkError(
 }
 
 /**
+ * Shown when an API key requires approval for changes. The CLI does not do
+ * approvals, so it never prints the approval link from the response.
+ */
+export const APPROVAL_NOT_SUPPORTED_MESSAGE =
+	"This API key requires approval for changes, and the CLI does not support approvals. Make this change in the Phala Cloud web console, or use an API key without the approval requirement.";
+
+/**
  * Normalize any thrown/returned CLI or SDK failure into a shared envelope.
  */
 export function normalizeCliError(error: unknown): CliErrorEnvelope {
@@ -289,6 +298,15 @@ export function normalizeCliError(error: unknown): CliErrorEnvelope {
 			return { ...nested, message: outerMessage };
 		}
 		return nested;
+	}
+
+	if (error instanceof ApprovalRequiredError) {
+		return {
+			message: APPROVAL_NOT_SUPPORTED_MESSAGE,
+			errorCode: ErrorCodes.APPROVAL_REQUIRED,
+			...(error.requestId ? { requestId: error.requestId } : {}),
+			httpStatus: error.status,
+		};
 	}
 
 	if (error instanceof ResourceError || error instanceof RequestError) {
