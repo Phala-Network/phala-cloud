@@ -44,6 +44,9 @@ async function loadGuide(
 	}
 }
 
+/** Column where values start, matching the "TXT required:    " lines below. */
+const TARGET_VALUE_COLUMN = 17;
+
 function render(binding: Binding, write: (text: string) => void): void {
 	const { domain, guide, guide_error } = binding;
 	const field = (label: string, value: string) =>
@@ -79,10 +82,11 @@ function render(binding: Binding, write: (text: string) => void): void {
 		const targets = guide.gateway_domain_suffixes.map(
 			(suffix) => `gateway.${suffix}`,
 		);
+		const label = targets.length > 1 ? "CNAME targets:" : "CNAME target:";
+		const pad = " ".repeat(TARGET_VALUE_COLUMN);
 		write(
-			`\n${targets.length > 1 ? "CNAME targets:" : "CNAME target: "}   ${targets[0]}\n`,
+			`\n${label.padEnd(TARGET_VALUE_COLUMN)}${targets.join(`\n${pad}`)}\n`,
 		);
-		for (const target of targets.slice(1)) write(`                ${target}\n`);
 		if (targets.length > 1) {
 			write(
 				"This app runs on several nodes. Point the domain at any one target, or use your own DNS load balancing across them.\n",

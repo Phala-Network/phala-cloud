@@ -290,9 +290,59 @@ describe("domains inspect", () => {
 			domainsInspectCommandSchema.parse({ domain: "app.example.com" }),
 			context,
 		);
-		expect(out.stdout).toContain("gateway.a.example.net");
-		expect(out.stdout).toContain("gateway.b.example.net");
-		expect(out.stdout).toContain("own DNS load balancing");
+		expect(out.stdout).toContain(
+			[
+				"CNAME targets:   gateway.a.example.net",
+				"                 gateway.b.example.net",
+				"This app runs on several nodes. Point the domain at any one target, or use your own DNS load balancing across them.",
+				"TXT required:    no",
+				"",
+			].join("\n"),
+		);
+	});
+
+	describe("--json guide", () => {
+		const run = async (guide: Record<string, unknown>) => {
+			get.mockImplementation((path) =>
+				path === "/domains"
+					? Promise.resolve(page([binding()]))
+					: Promise.resolve({
+							app_id: APP_A,
+							txt_required: false,
+							ingress_configured: false,
+							...guide,
+						}),
+			);
+			const { context, out } = makeContext();
+			await domainsInspectCommand.run(
+				domainsInspectCommandSchema.parse({
+					domain: "app.example.com",
+					json: true,
+				}),
+				context,
+			);
+			return out.success[0] as {
+				bindings: { guide: { gateway_domain_suffixes: string[] } }[];
+			};
+		};
+
+		test("old server response falls back to the legacy suffix", async () => {
+			const result = await run({ gateway_domain_suffix: "a.example.net" });
+			expect(result.bindings[0]?.guide.gateway_domain_suffixes).toEqual([
+				"a.example.net",
+			]);
+		});
+
+		test("multi-suffix response keeps every suffix", async () => {
+			const result = await run({
+				gateway_domain_suffix: "a.example.net",
+				gateway_domain_suffixes: ["a.example.net", "b.example.net"],
+			});
+			expect(result.bindings[0]?.guide.gateway_domain_suffixes).toEqual([
+				"a.example.net",
+				"b.example.net",
+			]);
+		});
 	});
 
 	test("an unknown domain is reported", async () => {
