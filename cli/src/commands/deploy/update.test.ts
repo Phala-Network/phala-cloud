@@ -238,7 +238,7 @@ const DEPLOYED_DEV_BOX = `services:
 `;
 const DEPLOYED_CERTIFICATE_DEV_BOX = `services:
   dev-box:
-    image: ghcr.io/dstack-tee/dstack-dev-box:sha-3dfef0b@sha256:2d181a490847be88f21fd83f7d6eea50236a3b2e572a00244ab5fa9a63da5d67
+    image: ghcr.io/dstack-tee/dstack-dev-box:sha-a376de0@sha256:e72009ef18668fdb9ed02f10faffb528592e0274923a1a04f5aa733232b59e53
     privileged: true
     pid: host
     network_mode: host
@@ -1530,9 +1530,9 @@ describe("phala deploy --cvm-id", () => {
 		expect(updateRequest().body?.docker_compose_file).toBe(
 			LEGACY_CANONICAL_DEV_BOX,
 		);
-		expect(
-			requests.some((request) => request.path.endsWith("/ssh-keys")),
-		).toBe(false);
+		expect(requests.some((request) => request.path.endsWith("/ssh-keys"))).toBe(
+			false,
+		);
 	});
 
 	test("requires the original service for a recorded dev-box on ordinary update", async () => {
@@ -1601,7 +1601,7 @@ describe("phala deploy --cvm-id", () => {
 		const compose = body.docker_compose_file as string;
 		expect(compose).toContain("dev-box:");
 		expect(compose).toContain(
-			"image: ghcr.io/dstack-tee/dstack-dev-box:sha-3dfef0b@sha256:2d181a490847be88f21fd83f7d6eea50236a3b2e572a00244ab5fa9a63da5d67",
+			"image: ghcr.io/dstack-tee/dstack-dev-box:sha-a376de0@sha256:e72009ef18668fdb9ed02f10faffb528592e0274923a1a04f5aa733232b59e53",
 		);
 		expect(compose).toContain("/var/run/dstack.sock:/var/run/dstack.sock");
 		expect(compose).not.toContain("environment:");
@@ -1709,28 +1709,33 @@ describe("phala deploy --cvm-id", () => {
 		["legacy service", DEPLOYED_DEV_BOX],
 		["certificate service", DEPLOYED_CERTIFICATE_DEV_BOX],
 		["custom service with its own CA", DEPLOYED_CUSTOM_CA_DEV_BOX],
-	])("requires the deployed %s when no dev-box record exists", async (_name, deployed) => {
-		respond = (method, urlPath, query) =>
-			method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
-				? Response.json(
-						cvmInfo(
-							query.get("include_compose") === "true"
-								? { compose_file: { docker_compose_file: deployed } }
-								: {},
-						),
-					)
-				: undefined;
+	])(
+		"requires the deployed %s when no dev-box record exists",
+		async (_name, deployed) => {
+			respond = (method, urlPath, query) =>
+				method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
+					? Response.json(
+							cvmInfo(
+								query.get("include_compose") === "true"
+									? { compose_file: { docker_compose_file: deployed } }
+									: {},
+							),
+						)
+					: undefined;
 
-		expect(recallDevOsMode(VM_UUID)).toBeUndefined();
-		const { exitCode, failure } = await deploy({});
+			expect(recallDevOsMode(VM_UUID)).toBeUndefined();
+			const { exitCode, failure } = await deploy({});
 
-		expect(exitCode).toBe(1);
-		expect((failure as Error).message).toContain(
-			"compose being updated does not include it",
-		);
-		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
-		expect(recallDevOsMode(VM_UUID)).toBeUndefined();
-	});
+			expect(exitCode).toBe(1);
+			expect((failure as Error).message).toContain(
+				"compose being updated does not include it",
+			);
+			expect(requests.some((request) => request.method === "PATCH")).toBe(
+				false,
+			);
+			expect(recallDevOsMode(VM_UUID)).toBeUndefined();
+		},
+	);
 
 	test("refuses an update it cannot decide, instead of dropping SSH", async () => {
 		// No compose in the payload, but the server says the CVM has SSH: the CLI
@@ -1768,9 +1773,9 @@ describe("phala deploy --cvm-id", () => {
 		expect(updateRequest().body?.docker_compose_file).toBe(
 			DEPLOYED_CUSTOM_CA_DEV_BOX,
 		);
-		expect(
-			requests.some((request) => request.path.endsWith("/ssh-keys")),
-		).toBe(false);
+		expect(requests.some((request) => request.path.endsWith("/ssh-keys"))).toBe(
+			false,
+		);
 	});
 
 	test("keeps a dev box the local compose already carries", async () => {

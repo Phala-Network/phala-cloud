@@ -47,7 +47,7 @@ const DEV_BOX_MARKERS: ReadonlyArray<readonly [string, boolean | string]> = [
 
 export const DEV_BOX_SERVICE_NAME = "dev-box";
 const DEV_BOX_IMAGE_REPOSITORY = "ghcr.io/dstack-tee/dstack-dev-box";
-export const DEV_BOX_IMAGE = `${DEV_BOX_IMAGE_REPOSITORY}:sha-3dfef0b@sha256:2d181a490847be88f21fd83f7d6eea50236a3b2e572a00244ab5fa9a63da5d67`;
+export const DEV_BOX_IMAGE = `${DEV_BOX_IMAGE_REPOSITORY}:sha-a376de0@sha256:e72009ef18668fdb9ed02f10faffb528592e0274923a1a04f5aa733232b59e53`;
 const LEGACY_DEV_BOX_IMAGE = `${DEV_BOX_IMAGE_REPOSITORY}:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291`;
 
 /**
