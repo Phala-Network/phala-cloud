@@ -1,0 +1,155 @@
+import { composeHasSshUserCaKeys } from "@/src/commands/deploy/dev-box";
+import type { CommandContext } from "@/src/core/types";
+import { type CliApiClient, getClientWithAuth } from "@/src/lib/client";
+import { logger, normalizeCliError } from "./logger";
+import {
+	getOrIssueCvmSshCertificate,
+	resolveCertificateAccount,
+	getSshPublicKey,
+	resolveSshIdentityPath,
+	sshCertificateFileOption,
+} from "./ssh-certificates";
+import {
+	buildHostname,
+	CvmNotRunningError,
+	findDefaultSshKeys,
+	hasSshAccess,
+	isLegacyDevOs,
+	NoGatewayError,
+	normalizeCvmInfo,
+	parseGatewayDomain,
+	selectPort,
+} from "./ssh-utils";
+
+interface ConnectionOptions {
+	context: CommandContext;
+	cvmId: string;
+	gatewayDomain?: string;
+	port: string;
+	certificate: boolean;
+	identities: readonly string[];
+	requiredValueError?: string;
+	identityHint?: string;
+}
+
+async function usesCertificates(
+	client: CliApiClient,
+	cvmId: string,
+	required: boolean,
+) {
+	let compose: string;
+	try {
+		compose =
+			(await client.getCvmComposeFile({ id: cvmId })).docker_compose_file ?? "";
+	} catch (error) {
+		if (required) throw error;
+		logger.warn(
+			"Could not read the deployed compose. Trying plain SSH without a certificate.",
+		);
+		return false;
+	}
+	const enabled = composeHasSshUserCaKeys(compose);
+	if (required && !enabled) {
+		throw new Error(
+			"This CVM compose does not declare SSH_USER_CA_KEYS on a dev-box service.",
+		);
+	}
+	return enabled;
+}
+
+/** Resolve the same gateway, principal and authentication options for SSH and SCP. */
+export async function resolveSshConnection(options: ConnectionOptions) {
+	const { context, cvmId, identities, certificate } = options;
+	const override =
+		options.gatewayDomain ?? context.projectConfig.gateway_domain;
+	const requestedPort =
+		options.port !== "443"
+			? options.port
+			: (context.projectConfig.gateway_port?.toString() ?? "443");
+	const keys = identities.length ? identities : findDefaultSshKeys();
+	function connection(
+		domain: string,
+		principal: string,
+		identity = keys[0],
+		certificateFile?: string,
+	) {
+		const gateway = parseGatewayDomain(domain);
+		return {
+			hostname: buildHostname(principal, gateway.host),
+			port: selectPort(requestedPort, gateway.port),
+			identity,
+			certificateOptions: certificateFile
+				? [
+						"-o",
+						sshCertificateFileOption(certificateFile),
+						"-o",
+						"IdentitiesOnly=yes",
+					]
+				: [],
+		};
+	}
+
+	// An explicit gateway has always allowed connections without API credentials.
+	if (override && !certificate)
+		return connection(override, cvmId.replace(/^app_/, ""));
+	const { client, auth } = await getClientWithAuth(context);
+	const info = normalizeCvmInfo(await client.getCvmInfo({ id: cvmId }), cvmId);
+	const domain = override || info.gatewayDomain;
+	if (!domain) throw new NoGatewayError(cvmId);
+	if (info.status !== "running")
+		throw new CvmNotRunningError(info.status ?? "unknown", cvmId);
+	if (!override && !hasSshAccess(info)) {
+		logger.warn(
+			"This CVM has no SSH access enabled. SSH access may not be available.",
+		);
+	}
+	if (isLegacyDevOs(info)) {
+		if (certificate)
+			throw new Error(
+				"SSH certificates are not supported by the dstack 0.5 legacy dev OS.",
+			);
+		return connection(domain, info.appId);
+	}
+	if (!(await usesCertificates(client, cvmId, certificate)))
+		return connection(domain, info.appId);
+	if (options.requiredValueError) throw new Error(options.requiredValueError);
+	if (identities.length > 1)
+		throw new Error(
+			"Certificate mode supports one SSH identity per connection.",
+		);
+	const account = await resolveCertificateAccount(client);
+	for (const [index, key] of keys.entries()) {
+		const identity = resolveSshIdentityPath(key);
+		try {
+			const issued = await getOrIssueCvmSshCertificate({
+				client,
+				cvmId,
+				stableCvmId: info.stableCvmId,
+				issuanceAppId: info.appId,
+				currentInstanceId: info.currentInstanceId,
+				publicKey: getSshPublicKey(identity),
+				apiBaseUrl: auth.baseURL,
+				workspace: auth.workspace ?? auth.profileName,
+				account,
+			});
+			return connection(
+				domain,
+				issued.certificate.principal,
+				identity,
+				issued.certificateFile,
+			);
+		} catch (error) {
+			const { httpStatus, errorCode } = normalizeCliError(error);
+			// Only a key-specific rejection allows trying the next default identity.
+			if (
+				httpStatus !== 403 ||
+				errorCode !== "ERR-21-002" ||
+				index === keys.length - 1
+			)
+				throw error;
+		}
+	}
+	throw new Error(
+		`No SSH private key found. Specify one with ${options.identityHint ?? "-- -i <private-key>"} or generate one with ssh-keygen.`,
+	);
+}

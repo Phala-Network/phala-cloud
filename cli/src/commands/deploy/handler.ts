@@ -76,6 +76,7 @@ import {
 	safeDeployAppAuth,
 	safeGetAvailableNodes,
 	safeGetCvmInfo,
+	safeGetCvmSshKeys,
 	safeGetCvmList,
 	safeGetOsImages,
 	safeListSshKeys,
@@ -100,6 +101,7 @@ import {
 	type DevOsPlan,
 	type OsImageCatalogEntry,
 	composeHasDevBoxMarkers,
+	composeHasCanonicalCertificateDevBox,
 	injectDevBoxService,
 	namesDevOsImage,
 	resolveDevOsPlan,
@@ -1012,33 +1014,33 @@ const resolveEnvVars = async (
 };
 
 /**
- * Where the SSH keys of a deployment come from.
+ * Where the SSH credentials of a deployment come from.
  *
- * The dev box reads them from `user_config`, which provision fills with the
- * account's keys; a dev OS image below dstack 0.6 (or anything else) can only
- * take them from `DSTACK_AUTHORIZED_KEYS`.
+ * Legacy dev-box and pre-0.6 images keep their existing key channels. The
+ * certificate dev box uses only registered keys authorized for the CVM.
  */
-export type SshKeyChannel = "dev-image" | "dev-box" | "none";
+export type SshKeyChannel =
+	| "dev-image"
+	| "dev-box"
+	| "certificate-dev-box"
+	| "none";
 
 /**
  * Decide the key channel from the payload that will actually be sent.
  *
- * The rule is the backend's own (`teehouse/cvms/dev_box.py`): any service with
- * the four markers is a dev box, whatever its image, volume names, environment
- * or whether the CLI would have written it that way. A key read from disk only
- * reaches `DSTACK_AUTHORIZED_KEYS`, which is frozen at deploy time and outlives
- * a revocation, so the markers — not the stricter canonical check, which only
- * decides whether injection can be skipped — decide this.
- *
- * `--app-compose` passes a whole AppCompose JSON document; the markers are read
- * from the compose inside it. A pre-0.6 dev image keeps the legacy env path,
- * flag or not.
+ * The deploy-only certificate channel is reserved for the canonical
+ * certificate template authored by this CLI. Other marked dev-box services,
+ * including custom services with a CA setting, keep their existing channel.
+ * `--app-compose` payloads are inspected without changing the document.
  */
 export function resolveSshKeyChannel(
 	devOsMode: DevOsMode | undefined,
 	payload: string,
 ): SshKeyChannel {
 	if (devOsMode === "dev-image") return "dev-image";
+	if (composeHasCanonicalCertificateDevBox(payload)) {
+		return "certificate-dev-box";
+	}
 	if (devOsMode === "dev-box" || composeHasDevBoxMarkers(payload)) {
 		return "dev-box";
 	}
@@ -1046,19 +1048,11 @@ export function resolveSshKeyChannel(
 }
 
 /**
- * Read the SSH public key that goes into `DSTACK_AUTHORIZED_KEYS`.
+ * Read the legacy SSH public key that goes into `DSTACK_AUTHORIZED_KEYS`.
  *
- * The variable is sealed into the encrypted env and its name into the measured
- * `allowed_envs`, so a key only goes there when the deployment asks for one:
- * an explicit `--ssh-pubkey`, or a dev OS image (dstack 0.5 and older), which
- * has sshd built in and no other key channel; there a default key under
- * `~/.ssh` is used when no path is given, and one is required. `--no-dev-os`
- * turns the variable off altogether.
- *
- * Every other deployment gets no key. Account keys reach the CVM through
- * `user_config.ssh_authorized_keys`, which provision fills with every account
- * key when the request carries no ssh_key_ids; a key read from disk would be
- * frozen into the env at deploy time and survive revoking it in the account.
+ * This environment path remains for pre-0.6 dev images and legacy dev boxes.
+ * Certificate-only dev boxes never receive a key through environment and
+ * require registered keys authorized for the CVM.
  *
  * @param channel - where this deployment's SSH keys come from, as decided by
  * the final compose rather than the flag
@@ -1073,6 +1067,15 @@ export const readSshPubkey = async (
 		logger.warn(
 			"--ssh-pubkey is deprecated. Register the key with `phala ssh-keys add` and manage per-CVM access with `phala ssh-keys grant`. Provision already authorizes all of your account keys by default, so this flag is usually unnecessary.",
 		);
+	}
+
+	if (channel === "certificate-dev-box") {
+		if (options.sshPubkey) {
+			throw new Error(
+				"Certificate-only SSH cannot use --ssh-pubkey. Register an SSH key with `phala ssh-keys add`; certificate issuance uses a registered key authorized for this CVM.",
+			);
+		}
+		return undefined;
 	}
 
 	// --no-dev-os: never inject SSH key
@@ -1143,13 +1146,43 @@ export const readSshPubkey = async (
 };
 
 /**
- * Point out that a dev-box deployment with no account SSH key and no
- * `--ssh-pubkey` produces a CVM nobody can log into.
+ * Require at least one key that the certificate service can authorize.
+ * New CVMs use the account's registered keys; updates must already have a key
+ * authorized for that CVM.
+ */
+async function requireCertificateDevBoxKey(
+	client: CliApiClient,
+	channel: SshKeyChannel,
+	cvmId: string | undefined,
+): Promise<void> {
+	if (channel !== "certificate-dev-box") return;
+
+	if (cvmId) {
+		const result = await safeGetCvmSshKeys(client, { id: cvmId });
+		if (!result.success) throw result.error.cause ?? result.error;
+		if (result.data.keys.length === 0) {
+			throw new Error(
+				"This certificate-only dev box has no authorized SSH keys. Register a key with `phala ssh-keys add` and authorize it with `phala ssh-keys grant` before deploying.",
+			);
+		}
+		return;
+	}
+
+	const result = await safeListSshKeys(client);
+	if (!result.success) throw result.error.cause ?? result.error;
+	if (result.data.length === 0) {
+		throw new Error(
+			"This account has no registered SSH keys to authorize for certificate issuance. Add a key with `phala ssh-keys add` before deploying the certificate-only dev box.",
+		);
+	}
+}
+
+/**
+ * Point out that a legacy dev-box deployment with no account SSH key and no
+ * `--ssh-pubkey` may leave the CVM without a usable login key.
  *
- * Provision authorizes every account key into `user_config` when the request
- * carries no `ssh_key_ids`, which is exactly the channel the dev box reads, so
- * an empty account means an empty authorized_keys. This is a hint, never a
- * failure: keys added later reach the CVM on its next boot.
+ * This is a hint, never a failure: keys added later reach the CVM on its next
+ * boot.
  */
 async function warnWhenAccountHasNoSshKeys(
 	client: CliApiClient,
@@ -2742,7 +2775,7 @@ function saveDevBoxToComposeFile({
 		);
 	}
 	logger.info(
-		`Added the dev-box SSH service to ${filePath}; deploying the file as written.`,
+		`Saved the dev-box SSH service to ${filePath}; Phala Cloud will prepare SSH CA settings and port policy before deployment.`,
 	);
 	if (!json) stderr.write(unifiedDiff(filePath, original, updated));
 	return filePath;
@@ -2850,6 +2883,15 @@ export async function runDeploy(
 		const devOs = await resolveDevOsTarget(loadCatalog, input, updateTarget);
 		const devOsPlan = devOs.plan;
 		const devOsMode = devOsPlan?.mode;
+		if (
+			devOs.origin === "carried" &&
+			devOsMode === "dev-box" &&
+			!composeHasDevBoxMarkers(composeSource)
+		) {
+			throw new Error(
+				"The CVM has a dev-box service, but the compose being updated does not include it. The CLI cannot safely reconstruct its image or SSH configuration. Include the exact deployed dev-box service in your compose, pass --dev to explicitly choose the current dev configuration for this OS image, or pass --no-dev-os to remove dev-box access, then retry.",
+			);
+		}
 
 		// Below dstack 0.6 the plan also picks the image: the backend ignores
 		// prefer_dev when the request names one, so a production image of a
@@ -2908,11 +2950,15 @@ export async function runDeploy(
 			}
 		}
 
-		// The key channel follows the final payload, not the flag: a dev box the
-		// user wrote by hand (whatever its image, volume names or env) joins the
-		// same channel as an injected one, and a key frozen into the env there
-		// would outlive a revocation. `--app-compose` JSON is unwrapped first.
+		// The key channel follows the final payload, not the flag. Only the full
+		// canonical certificate template gets the platform key preflight; legacy
+		// and custom marked dev boxes keep their existing key behavior.
 		const sshKeyChannel = resolveSshKeyChannel(devOsMode, docker_compose_yml);
+		await requireCertificateDevBoxKey(
+			client,
+			sshKeyChannel,
+			uuid,
+		);
 
 		// What a create records once the CVM exists. The dev box lives only in
 		// the payload, so repeating the choice is the only way a later update
@@ -2977,9 +3023,9 @@ export async function runDeploy(
 			console.log("[DEBUG] isUpdate:", !!uuid);
 		}
 
-		// The dev box was added to the payload: save it to the user's compose
-		// file first, so the file they review (and whose hash they register) is
-		// the file that runs.
+		// Save the locally authored service before deployment so the user can
+		// review the compose sent for preparation. Phala Cloud may add CA settings
+		// and port policy before producing the final compose hash.
 		const composeFileUpdated = devBoxAdded
 			? saveDevBoxToComposeFile({
 					filePath: composeFilePath,

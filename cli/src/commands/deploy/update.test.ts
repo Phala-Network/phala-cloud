@@ -135,6 +135,16 @@ const HASH_REQUIRED = {
 const PREPARED_HASH = "ab".repeat(32);
 const PREPARE_CVM_PATH = `/api/v1/cvms/${VM_UUID}`;
 
+const REGISTERED_CVM_SSH_KEY = {
+	id: "sshkey_test",
+	owner_user_id: "user_test",
+	owner_username: "test-user",
+	added_by_user_id: "user_test",
+	name: "test-key",
+	public_key: "ssh-ed25519 AAAA test@example",
+	fingerprint: "SHA256:test",
+	key_type: "ssh-ed25519",
+};
 const OS_IMAGES = {
 	items: [
 		{
@@ -226,6 +236,59 @@ const DEPLOYED_DEV_BOX = `services:
       - keys:/etc/ssh/host-keys
       - root:/root
 `;
+const DEPLOYED_CERTIFICATE_DEV_BOX = `services:
+  dev-box:
+    image: ghcr.io/dstack-tee/dstack-dev-box:sha-a376de0@sha256:e72009ef18668fdb9ed02f10faffb528592e0274923a1a04f5aa733232b59e53
+    privileged: true
+    pid: host
+    network_mode: host
+    uts: host
+    environment:
+      - SSH_USER_CA_KEYS=ssh-ed25519 AAAA
+    volumes:
+      - /:/host:rslave
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/dstack.sock:/var/run/dstack.sock
+      - /dev/pts:/dev/pts
+      - ssh-host-keys:/etc/ssh/host-keys
+      - home:/root
+volumes:
+  ssh-host-keys:
+  home:
+`;
+const DEPLOYED_CUSTOM_CA_DEV_BOX = `services:
+  dev-box:
+    image: registry.example/custom-dev-box:latest
+    privileged: true
+    pid: host
+    network_mode: host
+    uts: host
+    environment:
+      - SSH_USER_CA_KEYS=ssh-ed25519 AAAA
+    volumes:
+      - /:/host:rslave
+      - keys:/etc/ssh/host-keys
+      - root:/root
+`;
+const LEGACY_CANONICAL_DEV_BOX = `services:
+  app:
+    image: nginx
+  dev-box:
+    image: ghcr.io/dstack-tee/dstack-dev-box:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291
+    privileged: true
+    pid: host
+    network_mode: host
+    uts: host
+    environment:
+      - SSH_AUTHORIZED_KEYS=\${DSTACK_AUTHORIZED_KEYS}
+    volumes:
+      - /:/host:rslave
+      - ssh-host-keys:/etc/ssh/host-keys
+      - home:/root
+volumes:
+  ssh-host-keys:
+  home:
+`;
 
 let tmpDir: string;
 let composePath: string;
@@ -260,6 +323,12 @@ beforeAll(async () => {
 			if (overridden) return overridden;
 			if (req.method === "GET" && url.pathname === "/api/v1/os-images") {
 				return Response.json(OS_IMAGES);
+			}
+			if (url.pathname.endsWith("/ssh-keys")) {
+				return Response.json({
+					keys: [REGISTERED_CVM_SSH_KEY],
+					restart_required: false,
+				});
 			}
 			if (url.pathname.endsWith("/operations")) {
 				return Response.json({
@@ -1450,25 +1519,53 @@ describe("phala deploy --cvm-id", () => {
 		expect("prefer_dev" in body).toBe(false);
 	});
 
-	test("adds the dev box recorded at create when the update passes no --dev-os", async () => {
-		// What `phala deploy --dev-os --image dstack-0.6.0` recorded: the server's
-		// vm_uuid, which a create and an update can both agree on.
+	test("preserves a recorded legacy canonical service and its legacy key channel", async () => {
+		await fs.writeFile(composePath, LEGACY_CANONICAL_DEV_BOX);
 		rememberDevOsMode(VM_UUID, "dev-box");
 
 		const { exitCode, failure } = await deploy({});
 
 		expect(failure).toBeUndefined();
 		expect(exitCode).toBe(0);
-		const compose = updateRequest().body?.docker_compose_file as string;
-		expect(compose).toContain("dev-box:");
-		expect(compose).toContain(
-			"image: ghcr.io/dstack-tee/dstack-dev-box:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291",
+		expect(updateRequest().body?.docker_compose_file).toBe(
+			LEGACY_CANONICAL_DEV_BOX,
 		);
+		expect(requests.some((request) => request.path.endsWith("/ssh-keys"))).toBe(
+			false,
+		);
+	});
+
+	test("requires the original service for a recorded dev-box on ordinary update", async () => {
+		respond = (method, urlPath, query) =>
+			method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
+				? Response.json(
+						cvmInfo(
+							query.get("include_compose") === "true"
+								? {
+										compose_file: {
+											docker_compose_file: DEPLOYED_CERTIFICATE_DEV_BOX,
+										},
+									}
+								: {},
+						),
+					)
+				: undefined;
+		rememberDevOsMode(VM_UUID, "dev-box");
+
+		const { exitCode, failure } = await deploy({});
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain(
+			"compose being updated does not include it",
+		);
+		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
+		expect(recallDevOsMode(VM_UUID)).toBe("dev-box");
 	});
 
 	test("finds the record when the update names the CVM by app id", async () => {
 		// The record is keyed by vm_uuid; `app_<40hex>` is the same CVM under a
 		// different spelling, and only the server can say so.
+		await fs.writeFile(composePath, DEPLOYED_DEV_BOX);
 		rememberDevOsMode(VM_UUID, "dev-box");
 
 		const { exitCode, failure } = await deploy({}, undefined, {
@@ -1482,6 +1579,7 @@ describe("phala deploy --cvm-id", () => {
 	});
 
 	test("finds the record when the update names the CVM by dashed UUID", async () => {
+		await fs.writeFile(composePath, DEPLOYED_DEV_BOX);
 		rememberDevOsMode(VM_UUID, "dev-box");
 
 		const { exitCode, failure } = await deploy({}, undefined, {
@@ -1494,12 +1592,20 @@ describe("phala deploy --cvm-id", () => {
 		expect(recallDevOsMode(VM_UUID)).toBe("dev-box");
 	});
 
-	test("records the choice an update makes with an explicit --dev-os", async () => {
+	test("adds the certificate dev box without inventing a port policy on update", async () => {
 		const first = await deploy({ devOs: true, image: "dstack-0.6.0" });
 
 		expect(first.failure).toBeUndefined();
 		expect(first.exitCode).toBe(0);
-		expect(updateRequest().body?.docker_compose_file).toContain("dev-box:");
+		const body = updateRequest().body as Record<string, unknown>;
+		const compose = body.docker_compose_file as string;
+		expect(compose).toContain("dev-box:");
+		expect(compose).toContain(
+			"image: ghcr.io/dstack-tee/dstack-dev-box:sha-a376de0@sha256:e72009ef18668fdb9ed02f10faffb528592e0274923a1a04f5aa733232b59e53",
+		);
+		expect(compose).toContain("/var/run/dstack.sock:/var/run/dstack.sock");
+		expect(compose).not.toContain("environment:");
+		expect(body).not.toHaveProperty("port_policy");
 		expect(recallDevOsMode(VM_UUID)).toBe("dev-box");
 
 		// The next update, without the flag, keeps the dev box.
@@ -1508,6 +1614,52 @@ describe("phala deploy --cvm-id", () => {
 
 		expect(second.exitCode).toBe(0);
 		expect(updateRequest().body?.docker_compose_file).toContain("dev-box:");
+	});
+
+	test("rejects certificate mode updates without an authorized CVM key", async () => {
+		respond = (method, urlPath) =>
+			method === "GET" && urlPath.endsWith("/ssh-keys")
+				? Response.json({ keys: [], restart_required: false })
+				: undefined;
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain("no authorized SSH keys");
+		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
+	});
+
+	test("keeps an explicit port policy unchanged alongside the certificate dev box", async () => {
+		const policy = {
+			ports: [
+				{ port: 8080, pp: false },
+				{ port: 22, pp: false },
+			],
+			restrict_mode: true,
+		};
+		respond = (method, urlPath) =>
+			method === "GET" && urlPath === `/api/v1/cvms/${CVM_ID}`
+				? Response.json(
+						cvmInfo({
+							compose_file: {
+								port_policy: { ports: [], restrict_mode: false },
+							},
+						}),
+					)
+				: undefined;
+		const { exitCode, failure } = await deploy(
+			{ devOs: true, image: "dstack-0.6.0", confirmClose: ["all"] },
+			undefined,
+			{ id: CVM_ID },
+			{ port_policy: policy },
+		);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body?.compose).toEqual({ port_policy: policy });
 	});
 
 	test("a failed update neither writes nor drops the record", async () => {
@@ -1553,29 +1705,37 @@ describe("phala deploy --cvm-id", () => {
 		expect(updateRequest().body?.docker_compose_file).not.toContain("dev-box:");
 	});
 
-	test("keeps a dev box the record does not know about, then records it", async () => {
-		// A CVM deployed from another machine, or before the CLI kept a record,
-		// still reads as a dev box from the server's compose.
-		// Like the server, return compose_file only when the request asks for it.
-		respond = (method, urlPath, query) =>
-			method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
-				? Response.json(
-						cvmInfo(
-							query.get("include_compose") === "true"
-								? { compose_file: { docker_compose_file: DEPLOYED_DEV_BOX } }
-								: {},
-						),
-					)
-				: undefined;
+	test.each([
+		["legacy service", DEPLOYED_DEV_BOX],
+		["certificate service", DEPLOYED_CERTIFICATE_DEV_BOX],
+		["custom service with its own CA", DEPLOYED_CUSTOM_CA_DEV_BOX],
+	])(
+		"requires the deployed %s when no dev-box record exists",
+		async (_name, deployed) => {
+			respond = (method, urlPath, query) =>
+				method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
+					? Response.json(
+							cvmInfo(
+								query.get("include_compose") === "true"
+									? { compose_file: { docker_compose_file: deployed } }
+									: {},
+							),
+						)
+					: undefined;
 
-		expect(recallDevOsMode(VM_UUID)).toBeUndefined();
-		const { exitCode, failure } = await deploy({});
+			expect(recallDevOsMode(VM_UUID)).toBeUndefined();
+			const { exitCode, failure } = await deploy({});
 
-		expect(failure).toBeUndefined();
-		expect(exitCode).toBe(0);
-		expect(updateRequest().body?.docker_compose_file).toContain("dev-box:");
-		expect(recallDevOsMode(VM_UUID)).toBe("dev-box");
-	});
+			expect(exitCode).toBe(1);
+			expect((failure as Error).message).toContain(
+				"compose being updated does not include it",
+			);
+			expect(requests.some((request) => request.method === "PATCH")).toBe(
+				false,
+			);
+			expect(recallDevOsMode(VM_UUID)).toBeUndefined();
+		},
+	);
 
 	test("refuses an update it cannot decide, instead of dropping SSH", async () => {
 		// No compose in the payload, but the server says the CVM has SSH: the CLI
@@ -1599,6 +1759,23 @@ describe("phala deploy --cvm-id", () => {
 		const retry = await deploy({ devOs: false });
 		expect(retry.exitCode).toBe(0);
 		expect(updateRequest().body?.docker_compose_file).toBe(COMPOSE);
+	});
+
+	test("keeps a custom CA dev box locally without platform key preflight", async () => {
+		const localPath = path.join(tmpDir, "custom-ca-compose.yml");
+		await fs.writeFile(localPath, DEPLOYED_CUSTOM_CA_DEV_BOX);
+		rememberDevOsMode(VM_UUID, "dev-box");
+
+		const { exitCode, failure } = await deploy({ compose: localPath });
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body?.docker_compose_file).toBe(
+			DEPLOYED_CUSTOM_CA_DEV_BOX,
+		);
+		expect(requests.some((request) => request.path.endsWith("/ssh-keys"))).toBe(
+			false,
+		);
 	});
 
 	test("keeps a dev box the local compose already carries", async () => {

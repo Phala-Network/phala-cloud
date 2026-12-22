@@ -304,6 +304,22 @@ volumes:
 		}, true);
 	});
 
+	test("does not require platform key grants for a custom dev box with CA configuration", () => {
+		const customCertificateBox = HAND_WRITTEN_DEV_BOX
+			.replace(
+				"ghcr.io/dstack-tee/dstack-dev-box:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291",
+				"registry.example/custom-dev-box:latest",
+			)
+			.replace(
+				`SSH_AUTHORIZED_KEYS=\${DSTACK_AUTHORIZED_KEYS}`,
+				"SSH_USER_CA_KEYS=ssh-ed25519 AAAA",
+			);
+
+		expect(resolveSshKeyChannel(undefined, customCertificateBox)).toBe(
+			"dev-box",
+		);
+	});
+
 	test("treats a hand-written dev box as the dev-box channel without --dev-os", async () => {
 		// `--image` 0.6 with the user's own dev-box service and no `--dev-os`: the
 		// compose still sends keys through user_config, so a frozen env copy would

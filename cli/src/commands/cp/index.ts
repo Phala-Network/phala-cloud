@@ -3,20 +3,14 @@ import chalk from "chalk";
 import { CvmIdSchema } from "@phala/cloud";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
-import { getClient } from "@/src/lib/client";
 import { logger } from "@/src/utils/logger";
 import { parse_cvm_id } from "@/src/utils/project-config";
+import { resolveSshConnection } from "@/src/utils/ssh-connection";
 import {
 	CvmNotRunningError,
-	NoGatewayError,
-	buildHostname,
 	buildSshOptions,
 	checkLibreSSLEd25519Compatibility,
-	fetchCvmInfo,
 	getSshKeyFile,
-	hasSshAccess,
-	parseGatewayDomain,
-	selectPort,
 	shellEscape,
 } from "@/src/utils/ssh-utils";
 import { cpCommandMeta, cpCommandSchema, type CpCommandInput } from "./command";
@@ -80,66 +74,31 @@ async function runCpCommand(
 			return 1;
 		}
 
-		// Resolve gateway domain and port from config hierarchy
-		const configGatewayDomain =
-			input.gatewayDomain ?? context.projectConfig.gateway_domain;
-		const requestedPort =
-			input.port !== "443"
-				? input.port
-				: (context.projectConfig.gateway_port?.toString() ?? "443");
-
-		// Fetch CVM info from API if gateway not provided
-		let instanceId: string;
-		let gatewayDomain: string;
-
-		if (!configGatewayDomain) {
-			try {
-				const client = await getClient(context);
-				const cvmInfo = await fetchCvmInfo(client, cvmId);
-				instanceId = cvmInfo.appId;
-				gatewayDomain = cvmInfo.gatewayDomain;
-
-				// Warn when the CVM has no SSH surface at all: no dev image and no
-				// dev-box service recorded by the API.
-				if (!hasSshAccess(cvmInfo)) {
-					logger.warn(
-						"This CVM has no SSH access enabled. SSH access may not be available.",
-					);
-				}
-			} catch (error) {
-				if (
-					error instanceof NoGatewayError ||
+		let connection: Awaited<ReturnType<typeof resolveSshConnection>>;
+		try {
+			connection = await resolveSshConnection({
+				context,
+				cvmId,
+				gatewayDomain: input.gatewayDomain,
+				port: input.port,
+				certificate: input.certificate,
+				identities: input.identity ? [input.identity] : [],
+				identityHint: "-i <private-key>",
+			});
+		} catch (error) {
+			context.failWithError(error, {
+				operation: "Copy file",
+				debug: Boolean((input as { debug?: boolean }).debug),
+				guidance:
 					error instanceof CvmNotRunningError
-				) {
-					context.failWithError(error, {
-						operation: "Copy file",
-						debug: Boolean((input as { debug?: boolean }).debug),
-						guidance:
-							error instanceof CvmNotRunningError
-								? "Please start the CVM first using: phala cvms start"
-								: undefined,
-					});
-				} else {
-					context.failWithError(error, {
-						operation: "Copy file",
-						debug: Boolean((input as { debug?: boolean }).debug),
-					});
-				}
-				return 1;
-			}
-		} else {
-			gatewayDomain = configGatewayDomain;
-			// Extract instance ID from cvmId (remove "app_" prefix if present)
-			instanceId = cvmId.startsWith("app_") ? cvmId.substring(4) : cvmId;
+						? "Please start the CVM first using: phala cvms start"
+						: undefined,
+			});
+			return 1;
 		}
 
-		// Parse gateway and select port
-		const gateway = parseGatewayDomain(gatewayDomain);
-		const port = selectPort(requestedPort, gateway.port);
-		const hostname = buildHostname(instanceId, gateway.host);
-
-		// Get SSH key file
-		const keyFile = getSshKeyFile(input.identity);
+		const { hostname, port, identity, certificateOptions } = connection;
+		const keyFile = getSshKeyFile(identity);
 		if (!keyFile) {
 			logger.warn(
 				"No default SSH key found. SCP will use ssh-agent or prompt for password.",
@@ -164,6 +123,8 @@ async function runCpCommand(
 		if (keyFile) {
 			scpArgs.push("-i", keyFile);
 		}
+
+		scpArgs.push(...certificateOptions);
 
 		if (input.recursive) {
 			scpArgs.push("-r");
