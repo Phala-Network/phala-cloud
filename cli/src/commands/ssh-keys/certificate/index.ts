@@ -7,6 +7,7 @@ import { getClientWithAuth } from "@/src/lib/client";
 import { logger } from "@/src/utils/logger";
 import {
 	getOrIssueCvmSshCertificate,
+	resolveCertificateAccount,
 	getSshPublicKey,
 	hasSshCertificateExportReceipt,
 	recordPublishedCertificate,
@@ -58,8 +59,7 @@ async function runSshKeysCertificateCommand(
 				"This CVM compose does not declare SSH_USER_CA_KEYS on a dev-box service.",
 			);
 		}
-		const credential = auth.apiKey ?? auth.bearerToken;
-		if (!credential) throw new Error("No API credential is available.");
+		const account = await resolveCertificateAccount(client);
 		const issued = await getOrIssueCvmSshCertificate({
 			client,
 			cvmId,
@@ -69,7 +69,7 @@ async function runSshKeysCertificateCommand(
 			publicKey,
 			apiBaseUrl: auth.baseURL,
 			workspace: auth.workspace ?? auth.profileName,
-			credential,
+			account,
 		});
 		const outputPath = resolveSshIdentityPath(
 			input.output ?? `${identityPath}-cert.pub`,

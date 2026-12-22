@@ -3,7 +3,10 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CvmSshCertificateResponse } from "@phala/cloud";
+import {
+	type CvmSshCertificateResponse,
+	safeGetCurrentUser,
+} from "@phala/cloud";
 import type { CliApiClient } from "@/src/lib/client";
 import { sshKeyFingerprint } from "./ssh-utils";
 import { getStateFilePath } from "./state";
@@ -294,7 +297,7 @@ export function storeCachedSshCertificate(
 export function certificateCacheKey(parts: {
 	readonly apiBaseUrl: string;
 	readonly workspace: string;
-	readonly credentialFingerprint: string;
+	readonly account: string;
 	readonly stableCvmId: string;
 	readonly issuanceAppId: string;
 	readonly publicKeyFingerprint: string;
@@ -302,8 +305,22 @@ export function certificateCacheKey(parts: {
 	return JSON.stringify(parts);
 }
 
-export function fingerprintCredential(credential: string): string {
-	return createHash("sha256").update(credential).digest("hex");
+/**
+ * Identify the authenticated account without touching the API credential, so
+ * certificates are never shared between users or workspaces.
+ */
+export async function resolveCertificateAccount(
+	client: CliApiClient,
+): Promise<string> {
+	const result = await safeGetCurrentUser(client);
+	if (!result.success) {
+		throw new Error("Cannot identify the authenticated account.");
+	}
+	const { user, workspace } = result.data;
+	return JSON.stringify({
+		user: user.id ?? user.username,
+		workspace: workspace.id,
+	});
 }
 
 function certificateExportDirectory(
@@ -455,7 +472,7 @@ export async function getOrIssueCvmSshCertificate(options: {
 	readonly publicKey: string;
 	readonly apiBaseUrl: string;
 	readonly workspace: string;
-	readonly credential: string;
+	readonly account: string;
 	readonly currentInstanceId?: string;
 }): Promise<{
 	certificate: CachedSshCertificate;
@@ -464,17 +481,16 @@ export async function getOrIssueCvmSshCertificate(options: {
 }> {
 	const publicKeyFingerprint = sshKeyFingerprint(options.publicKey);
 	if (!publicKeyFingerprint) throw new Error("Invalid SSH public key.");
-	const authScope = fingerprintCredential(
-		JSON.stringify({
-			apiBaseUrl: options.apiBaseUrl.replace(/\/+$/, ""),
-			workspace: options.workspace,
-			credential: fingerprintCredential(options.credential),
-		}),
-	);
-	const cacheKey = certificateCacheKey({
-		apiBaseUrl: options.apiBaseUrl.replace(/\/+$/, ""),
+	const apiBaseUrl = options.apiBaseUrl.replace(/\/+$/, "");
+	const authScope = JSON.stringify({
+		apiBaseUrl,
 		workspace: options.workspace,
-		credentialFingerprint: fingerprintCredential(options.credential),
+		account: options.account,
+	});
+	const cacheKey = certificateCacheKey({
+		apiBaseUrl,
+		workspace: options.workspace,
+		account: options.account,
 		stableCvmId: options.stableCvmId,
 		issuanceAppId: options.issuanceAppId,
 		publicKeyFingerprint,

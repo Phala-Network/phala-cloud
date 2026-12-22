@@ -4,6 +4,7 @@ import { type CliApiClient, getClientWithAuth } from "@/src/lib/client";
 import { logger, normalizeCliError } from "./logger";
 import {
 	getOrIssueCvmSshCertificate,
+	resolveCertificateAccount,
 	getSshPublicKey,
 	resolveSshIdentityPath,
 	sshCertificateFileOption,
@@ -116,8 +117,7 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 		throw new Error(
 			"Certificate mode supports one SSH identity per connection.",
 		);
-	const credential = auth.apiKey ?? auth.bearerToken;
-	if (!credential) throw new Error("No API credential is available.");
+	const account = await resolveCertificateAccount(client);
 	for (const [index, key] of keys.entries()) {
 		const identity = resolveSshIdentityPath(key);
 		try {
@@ -130,7 +130,7 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 				publicKey: getSshPublicKey(identity),
 				apiBaseUrl: auth.baseURL,
 				workspace: auth.workspace ?? auth.profileName,
-				credential,
+				account,
 			});
 			return connection(
 				domain,

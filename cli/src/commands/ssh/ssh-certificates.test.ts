@@ -108,6 +108,34 @@ function createApiFixture(
 					: input.url,
 		);
 		const method = init?.method ?? "GET";
+		if (url.pathname.endsWith("/auth/me")) {
+			return Response.json({
+				user: {
+					id: "user-1",
+					username: "tester",
+					email: "tester@example.com",
+					role: "user",
+					avatar: "",
+					email_verified: true,
+					totp_enabled: false,
+					has_backup_codes: false,
+					flag_has_password: false,
+				},
+				workspace: {
+					id: "workspace-1",
+					name: "Test",
+					slug: "test",
+					tier: "free",
+					role: "owner",
+				},
+				credits: {
+					balance: "0",
+					granted_balance: "0",
+					is_post_paid: false,
+					outstanding_amount: null,
+				},
+			});
+		}
 		if (url.pathname.endsWith(`/cvms/${CVM_API_ID}/compose_file`)) {
 			if (composeDenied)
 				return Response.json({ message: "Forbidden" }, { status: 403 });

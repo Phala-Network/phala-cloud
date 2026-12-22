@@ -7,7 +7,6 @@ import {
 	certificateCacheKey,
 	certificateExportFingerprint,
 	certificateMatchesPublicKey,
-	fingerprintCredential,
 	getCertificateCachePath,
 	getCertificateFilePath,
 	getOrIssueCvmSshCertificate,
@@ -15,6 +14,7 @@ import {
 	hasSshCertificateExportReceipt,
 	isSshCertificateUsable,
 	loadCachedSshCertificate,
+	resolveCertificateAccount,
 	sshCertificateFileOption,
 	storeSshCertificateExportReceipt,
 	writeSshCertificateFile,
@@ -179,7 +179,7 @@ describe("SSH certificate files and cache invariants", () => {
 				publicKey: getSshPublicKey(path.join(directory, "user")),
 				apiBaseUrl: "https://api.example.test",
 				workspace: "test",
-				credential: "rotated",
+				account: "rotated",
 			});
 			for (const file of [oldCache, oldFile, retired])
 				expect(fs.existsSync(file)).toBe(false);
@@ -361,7 +361,7 @@ describe("SSH certificate files and cache invariants", () => {
 				publicKey,
 				apiBaseUrl: "https://api.example.test/",
 				workspace: "workspace-test",
-				credential: "private-api-token-value",
+				account: "user-1",
 			};
 			const first = await getOrIssueCvmSshCertificate(options);
 			const second = await getOrIssueCvmSshCertificate(options);
@@ -370,7 +370,7 @@ describe("SSH certificate files and cache invariants", () => {
 			expect(fs.statSync(first.certificateFile).mode & 0o777).toBe(0o600);
 			const cachePath = getCertificateCachePath(first.cacheKey);
 			const cache = fs.readFileSync(cachePath, "utf8");
-			expect(cache).not.toContain("private-api-token-value");
+			expect(cache).not.toContain("PRIVATE KEY");
 
 			const ambiguousCertificate = createSignedCertificate(
 				certDirectory,
@@ -440,7 +440,7 @@ describe("SSH certificate files and cache invariants", () => {
 				publicKey,
 				apiBaseUrl: "https://api.example.test",
 				workspace: "workspace-race",
-				credential: "race-token",
+				account: "race-token",
 			};
 
 			const results = await Promise.all([
@@ -521,7 +521,7 @@ describe("SSH certificate files and cache invariants", () => {
 				publicKey,
 				apiBaseUrl: "https://api.example.test",
 				workspace: "workspace-instance",
-				credential: "instance-token",
+				account: "instance-token",
 			};
 			await getOrIssueCvmSshCertificate(instanceOptions);
 			const reissued = await getOrIssueCvmSshCertificate({
@@ -558,7 +558,7 @@ describe("SSH certificate files and cache invariants", () => {
 				...instanceOptions,
 				client: appClient,
 				workspace: "workspace-app-principal",
-				credential: "app-token",
+				account: "app-token",
 				currentInstanceId: currentPrincipal,
 			};
 			await getOrIssueCvmSshCertificate(appOptions);
@@ -609,7 +609,7 @@ describe("SSH certificate files and cache invariants", () => {
 					publicKey: getSshPublicKey(identity),
 					apiBaseUrl: "https://api.example.test",
 					workspace: "workspace-colon-principal",
-					credential: "colon-principal-token",
+					account: "colon-principal-token",
 				}),
 			).rejects.toThrow(/principal or validity/);
 		} finally {
@@ -728,7 +728,7 @@ describe("SSH certificate files and cache invariants", () => {
 						publicKey,
 						apiBaseUrl: "https://api.example.test",
 						workspace: "workspace-validity",
-						credential: "validity-token",
+						account: "validity-token",
 					}),
 				).rejects.toThrow(/principal or validity/);
 			}
@@ -793,7 +793,7 @@ describe("SSH certificate files and cache invariants", () => {
 				publicKey,
 				apiBaseUrl: "https://api.example.test",
 				workspace: "workspace-retry",
-				credential: "retry-token",
+				account: "retry-token",
 			};
 			const first = await getOrIssueCvmSshCertificate(options);
 			const nearExpiry = Date.parse(oldResponse.expires_at) - 30_000;
@@ -957,11 +957,54 @@ describe("SSH certificate files and cache invariants", () => {
 		}
 	});
 
+	test("identifies the account from the current user, not the credential", async () => {
+		const clientFor = (userId: string, workspaceId: string) =>
+			({
+				config: { version: "2026-01-21" },
+				get: async () => ({
+					user: {
+						id: userId,
+						username: "name",
+						email: "user@example.test",
+						role: "user",
+						avatar: "",
+						email_verified: true,
+						totp_enabled: false,
+						has_backup_codes: false,
+						flag_has_password: false,
+					},
+					workspace: {
+						id: workspaceId,
+						name: "Workspace",
+						slug: null,
+						tier: "free",
+						role: "owner",
+					},
+					credits: {
+						balance: "0",
+						granted_balance: "0",
+						is_post_paid: false,
+						outstanding_amount: null,
+					},
+				}),
+			}) as unknown as Parameters<typeof resolveCertificateAccount>[0];
+		const first = await resolveCertificateAccount(clientFor("user-1", "ws-1"));
+		expect(await resolveCertificateAccount(clientFor("user-1", "ws-1"))).toBe(
+			first,
+		);
+		expect(
+			await resolveCertificateAccount(clientFor("user-2", "ws-1")),
+		).not.toBe(first);
+		expect(
+			await resolveCertificateAccount(clientFor("user-1", "ws-2")),
+		).not.toBe(first);
+	});
+
 	test("separates cache identities and renews certificates before expiry", () => {
 		const base = {
 			apiBaseUrl: "https://api.example.test",
 			workspace: "workspace-a",
-			credentialFingerprint: fingerprintCredential("token-a"),
+			account: "account-a",
 			stableCvmId: "vm-1",
 			issuanceAppId: "a".repeat(40),
 			publicKeyFingerprint: "SHA256:key",
@@ -979,9 +1022,16 @@ describe("SSH certificate files and cache invariants", () => {
 		expect(
 			certificateCacheKey({ ...base, publicKeyFingerprint: "SHA256:other" }),
 		).not.toBe(cacheKey);
-		expect(fingerprintCredential("token-a")).not.toBe(
-			fingerprintCredential("token-b"),
+		expect(certificateCacheKey({ ...base, account: "account-b" })).not.toBe(
+			cacheKey,
 		);
+		expect(certificateCacheKey({ ...base })).toBe(cacheKey);
+		expect(
+			certificateCacheKey({
+				...base,
+				apiBaseUrl: "https://other-api.example.test",
+			}),
+		).not.toBe(cacheKey);
 		const certificate = {
 			certificate: "ssh-ed25519-cert-v01@openssh.com AAAA",
 			expires_at: "2026-01-01T00:10:00Z",
