@@ -1,3 +1,50 @@
+## [1.4.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.1...cli-v1.4.0-beta.1) (2026-12-22)
+
+### docs
+
+- **cli:** describe the GPU rental stage status values ([9c67a5e](https://github.com/Phala-Network/phala-cloud/commit/9c67a5e9cf4480c4b1c7636820bf25aea29c360c))
+- **cli:** explain SSH certificate lifetime and revocation ([97d8b35](https://github.com/Phala-Network/phala-cloud/commit/97d8b358077021c512e745eb85c6ea1ed34b2b66))
+
+### feat
+
+- **cli:** confirm a GPU rental order before placing it ([1eb2cf7](https://github.com/Phala-Network/phala-cloud/commit/1eb2cf73ec84cfe32326648bffd9cf26824c1e17))
+- **cli:** deploy GPU instance types as rental orders and follow them ([76bbcd2](https://github.com/Phala-Network/phala-cloud/commit/76bbcd2a142cf22ad91d847047500fa2c825d408))
+- **cli:** hand off and track GPU rental prepayment ([18ff521](https://github.com/Phala-Network/phala-cloud/commit/18ff5218221e4fcea0839df09ca4ebdcd9fc4c5c))
+- **cli:** hand over the GPU rental payment link in JSON mode ([e34af6f](https://github.com/Phala-Network/phala-cloud/commit/e34af6f75da107c3ecf60c10011551678918ad3e))
+- **cli:** make GPU rental fallback opt-in ([94b755d](https://github.com/Phala-Network/phala-cloud/commit/94b755d256c44c2832ceb3915f3a469eb769d1ac))
+- **cli:** obtain and renew SSH certificates for dev boxes ([0762d75](https://github.com/Phala-Network/phala-cloud/commit/0762d750bf5045e579615a60c84361726d75db5d))
+- **cli:** prepare certificate-based dev boxes with registered SSH keys ([50dadf5](https://github.com/Phala-Network/phala-cloud/commit/50dadf58d2bb66d7fe9ce89c2a44f959b5e63417))
+- **cli:** print last DNS check time and CNAME-ready next step ([ea90473](https://github.com/Phala-Network/phala-cloud/commit/ea9047311e10926a91ed0963852e5040ec7ead83))
+- **cli:** print TXT-first next steps for custom domains ([15d7916](https://github.com/Phala-Network/phala-cloud/commit/15d79167e641e27aa0888f3f80d87c9063c03a85))
+- **cli:** show the balance and shortfall with the GPU rental charge ([f3ec94c](https://github.com/Phala-Network/phala-cloud/commit/f3ec94c7c66634c09f0debf26d3c1a8b01fec54a))
+- **cli:** show the KMS policy contract independently ([175c010](https://github.com/Phala-Network/phala-cloud/commit/175c0107d07728a0a15b194a0cedfa3cbb5c7c8d))
+- **domains:** upgrade dstack-ingress to 2.9 and add acme_profile support ([67493fc](https://github.com/Phala-Network/phala-cloud/commit/67493fcddd7cdc3551088a0daa39c6ee813c4ed1))
+
+### fix
+
+- **cli:** bound GPU rental polling and redact failures ([bb6aa34](https://github.com/Phala-Network/phala-cloud/commit/bb6aa34119d152182632a1aa06b003b18e722a05))
+- **cli:** do not default to a GPU rental with --generate-launch-token ([f48568d](https://github.com/Phala-Network/phala-cloud/commit/f48568d6daf30226bbc82c6cfa7ea483a1e64ce0))
+- **cli:** emit only a checked GPU rental stage status URL ([8855679](https://github.com/Phala-Network/phala-cloud/commit/885567908e9de9a5461204665f3574341506169d))
+- **cli:** exit after placing a GPU rental order ([7931d17](https://github.com/Phala-Network/phala-cloud/commit/7931d1718d508a6eaf13bc7b1985ecc66e6a3696))
+- **cli:** follow GPU rental orders only with --wait ([b7a69cf](https://github.com/Phala-Network/phala-cloud/commit/b7a69cf4317fd2f342170ff900f6f340e728366b))
+- **cli:** include the payment link in a paid GPU rental order's output ([9d2ba54](https://github.com/Phala-Network/phala-cloud/commit/9d2ba54cd0190ce1ee2aa62d680dbf13cfd4ff9d))
+- **cli:** keep the API error when adding the GPU rental hint ([8608465](https://github.com/Phala-Network/phala-cloud/commit/8608465ef6b87b98f9db98b49b412a7e4d21a95b))
+- **cli:** key the certificate cache without hashing the API key ([0a7d663](https://github.com/Phala-Network/phala-cloud/commit/0a7d663a911fb216b271b836d547e54ce8e0ece7))
+- **cli:** match SSH identity arguments and certificate principals exactly ([023e1c5](https://github.com/Phala-Network/phala-cloud/commit/023e1c55cfa7a6f25ba80263b427fabd321654fd))
+- **cli:** preserve deployment recovery details during payment ([eee6daa](https://github.com/Phala-Network/phala-cloud/commit/eee6daad5eb7f23ceed50576e949cc2386428759))
+- **cli:** preserve request budget and report terminal payment states ([4436bb4](https://github.com/Phala-Network/phala-cloud/commit/4436bb4d885f7fdedac619d65ce7a522f84d2785))
+- **cli:** preserve SSH certificate exports across concurrent renewals ([6fa2681](https://github.com/Phala-Network/phala-cloud/commit/6fa2681870b0529b82641a5873d76145d743ec91))
+- **cli:** prune expired SSH certificate cache files and export receipts ([93bf060](https://github.com/Phala-Network/phala-cloud/commit/93bf060a8a1eda18a608fa5f531f51ecd6afcd98))
+- **cli:** report a declined GPU rental order as a cancellation ([04b4221](https://github.com/Phala-Network/phala-cloud/commit/04b4221d3bb5406364b37be4b6e3d8705bcd9e3c))
+- **cli:** report the exact GPU rental flag on updates ([d9565fb](https://github.com/Phala-Network/phala-cloud/commit/d9565fbc1dd513a710c8bd95eec2a519dae27fdb))
+- **cli:** reuse short-lived SSH certificates before renewal ([2afa133](https://github.com/Phala-Network/phala-cloud/commit/2afa1335c81be6e1a5cab34009ea4bc62585c456))
+- **cli:** select the SSH identity from parsed pass-through options ([c9c279b](https://github.com/Phala-Network/phala-cloud/commit/c9c279b9b9b4c679716b80bb465d6e9b641f864a))
+- **cli:** share certificate login and identity selection between SSH and SCP ([42383c3](https://github.com/Phala-Network/phala-cloud/commit/42383c3cdd941b320a66d47ae10d6160b2d7874e))
+- **cli:** suggest --no-gpu-rental only for GPU rental denials ([6503938](https://github.com/Phala-Network/phala-cloud/commit/6503938c2b24a1536ac70050a4caf5c558cea9f7))
+- **cli:** use a validated SSH public key before unlocking an identity ([a0c03cd](https://github.com/Phala-Network/phala-cloud/commit/a0c03cd0e03928ec067380474a72a19b3539484e))
+- **cli:** validate SSH certificate renewals and respect the selected identity ([7f7d376](https://github.com/Phala-Network/phala-cloud/commit/7f7d37645bb8943c5deef2aad52d44944df134b8))
+- restore SDK and CLI dependency checks ([e4aaeba](https://github.com/Phala-Network/phala-cloud/commit/e4aaeba7e58c8a6d904710f191a7863e299ab816))
+- **sdk:** keep guest GPU polling separate from workspace requests ([2bc79c0](https://github.com/Phala-Network/phala-cloud/commit/2bc79c0df7367b4b3474291d1e261f59c825c1dd))
 ## [1.3.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.1-beta.1...cli-v1.3.1) (2026-12-09)
 
 ### fix
