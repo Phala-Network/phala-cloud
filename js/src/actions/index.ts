@@ -784,6 +784,15 @@ export {
 } from "./ssh_keys/get_cvm_ssh_keys";
 
 export {
+  issueCvmSshCertificate,
+  safeIssueCvmSshCertificate,
+  IssueCvmSshCertificateRequestSchema,
+  CvmSshCertificateResponseSchema,
+  type IssueCvmSshCertificateRequest,
+  type CvmSshCertificateResponse,
+} from "./ssh_keys/issue_cvm_ssh_certificate";
+
+export {
   updateCvmSshKeys,
   safeUpdateCvmSshKeys,
   UpdateCvmSshKeysRequestSchema,

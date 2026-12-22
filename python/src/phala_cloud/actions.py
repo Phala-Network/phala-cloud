@@ -12,8 +12,10 @@ if TYPE_CHECKING:
         CommitCvmUpdateResult,
         CvmIdRequest,
         CvmInfoResult,
+        CvmSshCertificateResponse,
         CvmSshKeysResponse,
         GetCvmOperationsRequest,
+        IssueCvmSshCertificateRequest,
         PhalaCloud,
         UpdateCvmSshKeysRequest,
     )
@@ -21,6 +23,8 @@ if TYPE_CHECKING:
     from .result import SafeResult
 
 __all__ = [
+    "issue_cvm_ssh_certificate",
+    "safe_issue_cvm_ssh_certificate",
     "get_cvm_ssh_keys",
     "safe_get_cvm_ssh_keys",
     "get_cvm_operations",
@@ -187,6 +191,44 @@ __all__ = [
     "get_app_device_allowlist",
     "safe_get_app_device_allowlist",
 ]
+
+
+@overload
+def issue_cvm_ssh_certificate(
+    client: PhalaCloud, request: IssueCvmSshCertificateRequest | Mapping[str, object]
+) -> CvmSshCertificateResponse: ...
+
+
+@overload
+def issue_cvm_ssh_certificate(
+    client: AsyncPhalaCloud, request: IssueCvmSshCertificateRequest | Mapping[str, object]
+) -> Awaitable[CvmSshCertificateResponse]: ...
+
+
+def issue_cvm_ssh_certificate(
+    client: PhalaCloud | AsyncPhalaCloud,
+    request: IssueCvmSshCertificateRequest | Mapping[str, object],
+) -> CvmSshCertificateResponse | Awaitable[CvmSshCertificateResponse]:
+    return client.issue_cvm_ssh_certificate(request)
+
+
+@overload
+def safe_issue_cvm_ssh_certificate(
+    client: PhalaCloud, request: IssueCvmSshCertificateRequest | Mapping[str, object]
+) -> SafeResult[CvmSshCertificateResponse]: ...
+
+
+@overload
+def safe_issue_cvm_ssh_certificate(
+    client: AsyncPhalaCloud, request: IssueCvmSshCertificateRequest | Mapping[str, object]
+) -> Awaitable[SafeResult[CvmSshCertificateResponse]]: ...
+
+
+def safe_issue_cvm_ssh_certificate(
+    client: PhalaCloud | AsyncPhalaCloud,
+    request: IssueCvmSshCertificateRequest | Mapping[str, object],
+) -> SafeResult[CvmSshCertificateResponse] | Awaitable[SafeResult[CvmSshCertificateResponse]]:
+    return client.safe_issue_cvm_ssh_certificate(request)
 
 
 @overload

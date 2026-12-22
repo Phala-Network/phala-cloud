@@ -33,7 +33,7 @@ const missingActions = [
   "confirmCvmPatch", "safeConfirmCvmPatch", "commitCvmUpdate", "safeCommitCvmUpdate",
   "refreshCvmInstanceId", "safeRefreshCvmInstanceId", "refreshCvmInstanceIds", "safeRefreshCvmInstanceIds",
   "getCvmStatusBatch", "safeGetCvmStatusBatch", "getCvmUserConfig", "safeGetCvmUserConfig",
-  "getCvmSshKeys", "safeGetCvmSshKeys", "updateCvmSshKeys", "safeUpdateCvmSshKeys",
+  "getCvmSshKeys", "safeGetCvmSshKeys", "issueCvmSshCertificate", "safeIssueCvmSshCertificate", "updateCvmSshKeys", "safeUpdateCvmSshKeys",
   "revokeCurrentApiToken", "safeRevokeCurrentApiToken", "checkCvmIsAllowed", "safeCheckCvmIsAllowed",
   "checkAppIsAllowed", "safeCheckAppIsAllowed", "checkAppCvmsIsAllowed", "safeCheckAppCvmsIsAllowed",
   "getAppList", "safeGetAppList", "getAppInfo", "safeGetAppInfo", "getAppCvms", "safeGetAppCvms",
@@ -188,6 +188,33 @@ it("passes requests and schema parameters to newly bound SSH actions", async () 
   expect(await client.getCvmSshKeys({ id: "cvm-123" })).toEqual({ keys: [], restart_required: false });
   expect(await client.safeGetCvmSshKeys({ id: "cvm-123" }, { schema: false })).toEqual({ success: true, data: { keys: [], restart_required: false, extra: "wire" } });
   expect(urls).toEqual(["https://example.test/cvms/cvm-123/ssh-keys", "https://example.test/cvms/cvm-123/ssh-keys"]);
+});
+
+it("binds SSH certificate issuance to the createClient transport and supports schema overrides", async () => {
+  const requests: Array<{ url: string; method: string; body: unknown }> = [];
+  const appID = "0123456789abcdef0123456789abcdef01234567";
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push({ url: String(url), method: init?.method ?? "GET", body: JSON.parse(String(init?.body)) });
+    return Response.json({
+      certificate: "ssh-ed25519-cert-v01@openssh.com AAAA",
+      expires_at: "2026-12-17T12:00:00Z",
+      app_id: appID,
+      principal: appID,
+      principal_type: "app_id",
+      key_id: "ca-1",
+    });
+  }));
+  const client = createClient({ baseURL: "https://example.test" });
+  expectTypeOf(client.issueCvmSshCertificate).returns.toEqualTypeOf<Promise<import("./actions/ssh_keys/issue_cvm_ssh_certificate").CvmSshCertificateResponse>>();
+  const request = { id: "cvm-123", public_key: "ssh-ed25519 AAAA test" };
+  const certificate = await client.issueCvmSshCertificate(request);
+  const safeCertificate = await client.safeIssueCvmSshCertificate(request, { schema: z.object({ key_id: z.string() }) });
+  expect(certificate.principal).toBe(appID);
+  expect(safeCertificate).toEqual({ success: true, data: { key_id: "ca-1" } });
+  expect(requests).toEqual([
+    { url: "https://example.test/cvms/cvm-123/ssh-certificates", method: "POST", body: { public_key: "ssh-ed25519 AAAA test" } },
+    { url: "https://example.test/cvms/cvm-123/ssh-certificates", method: "POST", body: { public_key: "ssh-ed25519 AAAA test" } },
+  ]);
 });
 
 it("retains standalone on-chain action signatures without injecting a cloud client", async () => {
