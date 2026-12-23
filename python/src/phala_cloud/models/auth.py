@@ -56,7 +56,7 @@ class CreditsInfo(CloudModel):
 class CurrentUserV20260121(CloudModel):
     user: UserInfo
     workspace: WorkspaceInfo
-    credits: CreditsInfo
+    credits: CreditsInfo | None = None
     features: list[FeatureFlag] | None = None
 
 

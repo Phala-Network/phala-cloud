@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from typing import Any, Literal, TypeVar
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
 from .error_codes import CVM_FINALITY_REPLACEMENT_REQUIRED
@@ -23,6 +23,7 @@ from .errors import (
 )
 from .models import (
     AvailableNodes,
+    BillingBalance,
     CurrentUser,
     CurrentUserV20251028,
     CurrentUserV20260121,
@@ -115,6 +116,13 @@ class _BaseConfig:
         headers = httpx.Headers(self.request_headers)
         headers.update(additional)
         return headers
+
+
+def _parse_billing_balance(data: object) -> BillingBalance:
+    try:
+        return TypeAdapter(BillingBalance).validate_python(data)
+    except PydanticValidationError as exc:
+        raise ValidationError(str(exc)) from exc
 
 
 class AsyncPhalaCloud:
@@ -231,6 +239,13 @@ class AsyncPhalaCloud:
         self, method: str, path: str, **kwargs: Any
     ) -> SafeResult[dict[str, Any]]:
         return await self.safe(self.request_full, method, path, **kwargs)
+
+    async def get_billing_balance(self) -> BillingBalance:
+        """Read the workspace balance with usage:read, using the configured API pin."""
+        return _parse_billing_balance(await self.get("/billing/balance"))
+
+    async def safe_get_billing_balance(self) -> SafeResult[BillingBalance]:
+        return await self.safe(self.get_billing_balance)
 
     async def get_current_user(self) -> CurrentUser:
         data = await self.get("/auth/me")
@@ -537,6 +552,13 @@ class PhalaCloud:
         self, method: str, path: str, **kwargs: Any
     ) -> SafeResult[dict[str, Any]]:
         return self.safe(self.request_full, method, path, **kwargs)
+
+    def get_billing_balance(self) -> BillingBalance:
+        """Read the workspace balance with usage:read, using the configured API pin."""
+        return _parse_billing_balance(self.get("/billing/balance"))
+
+    def safe_get_billing_balance(self) -> SafeResult[BillingBalance]:
+        return self.safe(self.get_billing_balance)
 
     def get_current_user(self) -> CurrentUser:
         data = self.get("/auth/me")

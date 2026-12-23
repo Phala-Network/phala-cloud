@@ -16,6 +16,7 @@ from .apps import (
     OidcProvenance,
 )
 from .auth import CurrentUser, CurrentUserV20251028, CurrentUserV20260121, FeatureFlag
+from .billing import BillingBalance, BillingBalanceSnapshot, LegacyBillingBalance
 from .cvms import (
     AppCvmsBatchIsAllowedResponse,
     AppCvmsBatchIsAllowedResponseV20260121,
@@ -136,6 +137,9 @@ __all__ = [
     "ComposePortPolicy",
     "ComposeRequirementsPatch",
     "ComposeVerityVolume",
+    "BillingBalance",
+    "BillingBalanceSnapshot",
+    "LegacyBillingBalance",
     "CurrentUser",
     "CurrentUserV20251028",
     "CurrentUserV20260121",
