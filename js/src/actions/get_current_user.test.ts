@@ -63,6 +63,13 @@ describe("getCurrentUser", () => {
   });
 
   describe("v20260121 (default) - three-layer response", () => {
+    it.each([null, undefined])("keeps absent credits as %s", async (credits) => {
+      vi.mocked(mockClient.get!).mockResolvedValue({ ...mockAuthResponse, credits });
+      const result = await getCurrentUser(mockClient as Client);
+      expect(result.credits).toBe(credits);
+      expect(result.workspace.tier).toBe("PRO");
+    });
+
     it("should call correct endpoint and return auth response", async () => {
       (mockClient.get as jest.Mock).mockResolvedValue(mockAuthResponse);
 
@@ -72,7 +79,7 @@ describe("getCurrentUser", () => {
       expect(result).toEqual(mockAuthResponse);
       expect(result.user.username).toBe("testuser");
       expect(result.workspace.name).toBe("Test Team");
-      expect(result.credits.balance).toBe(1000);
+      expect(result.credits?.balance).toBe(1000);
     });
 
     it("should validate response data with zod schema", async () => {
@@ -104,7 +111,7 @@ describe("getCurrentUser", () => {
 
       expect(result.user.username).toBe(mockAuthResponse.user.username);
       expect(result.workspace.name).toBe(mockAuthResponse.workspace.name);
-      expect(result.credits.balance).toBe(mockAuthResponse.credits.balance);
+      expect(result.credits?.balance).toBe(mockAuthResponse.credits?.balance);
 
       // Should also include the extra fields (due to passthrough())
       expect((result as Record<string, unknown>).new_feature).toBe("some_value");
@@ -197,7 +204,7 @@ describe("getCurrentUser", () => {
         expect(result.data).toEqual(mockAuthResponse);
         expect(result.data.user.username).toBe("testuser");
         expect(result.data.workspace.name).toBe("Test Team");
-        expect(result.data.credits.balance).toBe(1000);
+        expect(result.data.credits?.balance).toBe(1000);
       }
     });
 

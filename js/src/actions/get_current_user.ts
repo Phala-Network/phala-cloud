@@ -10,7 +10,7 @@ import { CurrentUserV20251028Schema } from "../credentials/current_user_v2025102
  *
  * Returns information about the current authenticated user.
  * The response format depends on the API version:
- * - v20260121 (default): Three-layer structure with `user`, `workspace`, and `credits`
+ * - v20260121 (default): Three-layer structure with `user`, `workspace`, and optional `credits`
  * - v20251028 (legacy): Flat structure with all fields at top level
  *
  * @example
@@ -22,7 +22,7 @@ import { CurrentUserV20251028Schema } from "../credentials/current_user_v2025102
  * const auth = await getCurrentUser(client)
  * console.log(auth.user.username)
  * console.log(auth.workspace.name)
- * console.log(auth.credits.balance)
+ * console.log(auth.credits?.balance)
  *
  * // Legacy (v20251028) - flat response
  * const legacyClient = createClient({ apiKey: 'your-api-key', version: '2025-10-28' })
