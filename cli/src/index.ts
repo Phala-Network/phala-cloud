@@ -58,6 +58,7 @@ import { domainsSetupCommand } from "./commands/domains/setup";
 import { instanceTypesCommand } from "./commands/instance-types";
 import { cvmsRuntimeConfigCommand } from "./commands/cvms/runtime-config";
 import { sshKeysCommands } from "./commands/ssh-keys";
+import { billingGroup, billingBalanceCommand } from "./commands/billing";
 import { whoamiCommand } from "./commands/whoami";
 import { allowDevicesCommands } from "./commands/allow-devices";
 import { keccak256sumCommand } from "./commands/keccak256sum";
@@ -122,6 +123,9 @@ registry.registerCommand(annotationsCommand);
 registry.registerCommand(helpCommand);
 
 // Command groups + subcommands
+registry.registerGroup(billingGroup);
+registry.registerCommand(billingBalanceCommand);
+
 registry.registerGroup(selfCommands.group);
 for (const command of selfCommands.commands) {
 	registry.registerCommand(command);
