@@ -101,6 +101,10 @@ Direct calls throw `PhalaCloudError` for 3xx responses. `requestFull` returns th
 
 The SDK enforces `redirect: "manual"` at the fetch boundary, even if configuration, request options, or hooks ask to follow redirects. `client.raw.native` uses the same policy. If you supply your own transport through `client.raw.create`, it must not follow redirects internally.
 
+## What happens when an API key requires approval?
+
+An API key can be set to require approval for changes, which can only be given in the Phala Cloud web console. A write made with such a key gets HTTP 428 (`ERR-06-019`), and the SDK throws `ApprovalRequiredError`, a subclass of `ResourceError` with the server's `message` and `errorCode`. The SDK does not wait for or send approvals. Make the change in the web console, or use an API key without the approval requirement.
+
 ## Available Methods
 
 ### Direct Methods (throw on error)
