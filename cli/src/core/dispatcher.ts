@@ -54,6 +54,7 @@ export async function dispatchCommand(
 		env,
 		cwd,
 	} = options;
+	setApiVersionOverride(undefined);
 	const argv = hoistLeadingGlobalOptions(options.argv);
 
 	const commandSegments = collectCommandSegments(argv);
@@ -172,12 +173,9 @@ export async function dispatchCommand(
 			if (isKnownApiVersion(rawApiVersion)) {
 				setApiVersionOverride(rawApiVersion);
 			} else if (
-				definition.meta.allowUnlistedApiVersion &&
-				ApiVersionDateSchema.safeParse(rawApiVersion).success
+				!definition.meta.allowUnlistedApiVersion ||
+				!ApiVersionDateSchema.safeParse(rawApiVersion).success
 			) {
-				// Only the action gets this date. The SDK client stays on its default pin.
-				setApiVersionOverride(undefined);
-			} else {
 				const hint = definition.meta.allowUnlistedApiVersion
 					? "Use a valid date in YYYY-MM-DD format."
 					: `Supported versions: ${SUPPORTED_API_VERSIONS.join(", ")}`;
@@ -272,6 +270,7 @@ export async function dispatchCommand(
 				typeof schemaInput.options.profile === "string"
 					? schemaInput.options.profile
 					: undefined,
+			// Unlisted dates go only to the action, not the SDK client.
 			apiVersion: typeof rawApiVersion === "string" ? rawApiVersion : undefined,
 			timeout: timeoutSeconds,
 		} as const;

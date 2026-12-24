@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
+import { getApiVersionOverride } from "./api-version";
 import { dispatchCommand } from "./dispatcher";
 import { cvmIdArgument, interactiveOption } from "./common-flags";
 import { CommandRegistry } from "./registry";
@@ -57,6 +58,28 @@ function makeDefinition(schema: z.ZodType): CommandDefinition {
 		run: () => 0,
 	};
 }
+
+test("dispatchCommand clears a previous API pin when --api-version is omitted", async () => {
+	const versions: (string | undefined)[] = [];
+	const definition: CommandDefinition = {
+		...makeDefinition(z.object({ target: z.string() })),
+		run() {
+			versions.push(getApiVersionOverride());
+			return 0;
+		},
+	};
+	const pinned = await dispatch(definition, [
+		"demo",
+		"abc",
+		"--api-version",
+		"2026-06-23",
+	]);
+	const unpinned = await dispatch(definition, ["demo", "abc"]);
+
+	expect(pinned.code).toBe(0);
+	expect(unpinned.code).toBe(0);
+	expect(versions).toEqual(["2026-06-23", undefined]);
+});
 
 describe("dispatchCommand missing required argument", () => {
 	test("prints command help and exits 0 when a required argument is absent", async () => {
