@@ -21,12 +21,14 @@ from .action_responses import (
 from .actions import *  # noqa: F403
 from .actions import (
     commit_cvm_update,
+    get_billing_balance,
     get_cvm_gpu_status,
     get_cvm_operations,
     get_cvm_ssh_keys,
     issue_cvm_ssh_certificate,
     revoke_current_api_token,
     safe_commit_cvm_update,
+    safe_get_billing_balance,
     safe_get_cvm_gpu_status,
     safe_get_cvm_operations,
     safe_get_cvm_ssh_keys,
@@ -91,6 +93,8 @@ from .logs import (
 )
 from .models import *  # noqa: F403
 from .models import (
+    BillingBalance,
+    BillingBalanceSnapshot,
     CheckAppIsAllowedRequest,
     CheckCvmIsAllowedRequest,
     CvmGpuCcMode,
@@ -101,6 +105,7 @@ from .models import (
     CvmOperation,
     CvmOperationsPage,
     CvmResourceV20261111,
+    LegacyBillingBalance,
 )
 from .result import SafeResult
 from .utils import (
@@ -128,6 +133,11 @@ __all__ = [
     "ApiError",
     "ApiVersion",
     "AsyncPhalaCloud",
+    "BillingBalance",
+    "BillingBalanceSnapshot",
+    "LegacyBillingBalance",
+    "get_billing_balance",
+    "safe_get_billing_balance",
     "AuthError",
     "BusinessError",
     "ConflictError",

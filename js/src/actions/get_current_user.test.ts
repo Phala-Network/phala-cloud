@@ -63,6 +63,20 @@ describe("getCurrentUser", () => {
   });
 
   describe("v20260121 (default) - three-layer response", () => {
+    it.each([{ credits: null }, { credits: undefined }, {}])(
+      "preserves nullish or omitted credits: %o",
+      async (fields) => {
+        const { user, workspace } = mockAuthResponse;
+        const response = { user, workspace, ...fields };
+        vi.mocked(mockClient.get!).mockResolvedValue(response);
+        expect(await getCurrentUser(mockClient as Client)).toStrictEqual(response);
+        expect(await safeGetCurrentUser(mockClient as Client)).toStrictEqual({
+          success: true,
+          data: response,
+        });
+      },
+    );
+
     it("should call correct endpoint and return auth response", async () => {
       (mockClient.get as jest.Mock).mockResolvedValue(mockAuthResponse);
 
@@ -72,7 +86,7 @@ describe("getCurrentUser", () => {
       expect(result).toEqual(mockAuthResponse);
       expect(result.user.username).toBe("testuser");
       expect(result.workspace.name).toBe("Test Team");
-      expect(result.credits.balance).toBe(1000);
+      expect(result.credits?.balance).toBe(1000);
     });
 
     it("should validate response data with zod schema", async () => {
@@ -104,7 +118,7 @@ describe("getCurrentUser", () => {
 
       expect(result.user.username).toBe(mockAuthResponse.user.username);
       expect(result.workspace.name).toBe(mockAuthResponse.workspace.name);
-      expect(result.credits.balance).toBe(mockAuthResponse.credits.balance);
+      expect(result.credits?.balance).toBe(mockAuthResponse.credits?.balance);
 
       // Should also include the extra fields (due to passthrough())
       expect((result as Record<string, unknown>).new_feature).toBe("some_value");
@@ -197,7 +211,7 @@ describe("getCurrentUser", () => {
         expect(result.data).toEqual(mockAuthResponse);
         expect(result.data.user.username).toBe("testuser");
         expect(result.data.workspace.name).toBe("Test Team");
-        expect(result.data.credits.balance).toBe(1000);
+        expect(result.data.credits?.balance).toBe(1000);
       }
     });
 

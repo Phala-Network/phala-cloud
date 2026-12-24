@@ -67,7 +67,8 @@ def test_get_cvm_list_preserves_unknown_filters() -> None:
     assert request.model_dump(exclude_none=True) == {"future_filter": "value"}
 
 
-def test_get_current_user_sync() -> None:
+@pytest.mark.parametrize("include_credits", [True, False])
+def test_get_current_user_sync(include_credits: bool) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v1/auth/me"
         return httpx.Response(
@@ -90,12 +91,18 @@ def test_get_current_user_sync() -> None:
                     "tier": "free",
                     "role": "owner",
                 },
-                "credits": {
-                    "balance": "100",
-                    "granted_balance": "0",
-                    "is_post_paid": False,
-                    "outstanding_amount": None,
-                },
+                **(
+                    {
+                        "credits": {
+                            "balance": "100",
+                            "granted_balance": "0",
+                            "is_post_paid": False,
+                            "outstanding_amount": None,
+                        }
+                    }
+                    if include_credits
+                    else {}
+                ),
             },
         )
 
@@ -104,3 +111,4 @@ def test_get_current_user_sync() -> None:
         client = PhalaCloud(http_client=raw)
         me = client.get_current_user()
         assert me.user.username == "alice"
+        assert (me.credits is not None) == include_credits

@@ -1,4 +1,10 @@
 import { createClient as createBaseClient, Client as BaseClient } from "./client";
+import {
+  getBillingBalance,
+  safeGetBillingBalance,
+  type BillingBalance,
+  type BillingBalanceOptions,
+} from "./actions/get_billing_balance";
 import * as actions from "./actions";
 import type { ClientConfig, ApiVersion, DefaultApiVersion } from "./types/client";
 import type { z } from "zod";
@@ -588,6 +594,8 @@ export function createClient<V extends ApiVersion = DefaultApiVersion>(
 function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
   // Type annotation ensures proper type inference for extend()
   const allActions: {
+    readonly getBillingBalance: typeof getBillingBalance;
+    readonly safeGetBillingBalance: typeof safeGetBillingBalance;
     readonly getCurrentUser: typeof getCurrentUser;
     readonly safeGetCurrentUser: typeof safeGetCurrentUser;
     readonly getAvailableNodes: typeof getAvailableNodes;
@@ -706,6 +714,8 @@ function buildClient<V extends ApiVersion>(client: BaseClient<V>): Client<V> {
     readonly getKmsOnChainDetail: typeof getKmsOnChainDetail;
     readonly safeGetKmsOnChainDetail: typeof safeGetKmsOnChainDetail;
   } = {
+    getBillingBalance,
+    safeGetBillingBalance,
     getCurrentUser,
     safeGetCurrentUser,
     getAvailableNodes,
@@ -924,6 +934,19 @@ export interface Client<V extends ApiVersion = DefaultApiVersion>
     schema: T;
   }): Promise<SafeResult<z.infer<T>>>;
   safeGetCurrentUser(parameters: { schema: false }): Promise<SafeResult<unknown>>;
+
+  getBillingBalance<T extends z.ZodTypeAny>(
+    options: BillingBalanceOptions & { schema: T },
+  ): Promise<z.infer<T>>;
+  getBillingBalance(options: BillingBalanceOptions & { schema: false }): Promise<unknown>;
+  getBillingBalance(options?: BillingBalanceOptions): Promise<BillingBalance>;
+  safeGetBillingBalance<T extends z.ZodTypeAny>(
+    options: BillingBalanceOptions & { schema: T },
+  ): Promise<SafeResult<z.infer<T>>>;
+  safeGetBillingBalance(
+    options: BillingBalanceOptions & { schema: false },
+  ): Promise<SafeResult<unknown>>;
+  safeGetBillingBalance(options?: BillingBalanceOptions): Promise<SafeResult<BillingBalance>>;
 
   getAvailableNodes(): Promise<AvailableNodes>;
   getAvailableNodes<T extends z.ZodTypeAny>(parameters: { schema: T }): Promise<z.infer<T>>;

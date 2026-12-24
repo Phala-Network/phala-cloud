@@ -161,6 +161,6 @@ describe("Type safety", () => {
 
     // Type inference should work
     expect(auth.user.username).toBe("test-user");
-    expect(auth.credits.balance).toBe(100);
+    expect(auth.credits?.balance).toBe(100);
   });
 });

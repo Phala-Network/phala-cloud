@@ -1,3 +1,5 @@
+export * from "./get_billing_balance";
+
 export {
   getCurrentUser,
   safeGetCurrentUser,

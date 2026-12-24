@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         PhalaCloud,
         UpdateCvmSshKeysRequest,
     )
+    from .models.billing import BillingBalance
     from .models.cvms import CvmGpuStatus, CvmOperation, CvmOperationsPage
     from .result import SafeResult
 
@@ -37,6 +38,8 @@ __all__ = [
     "safe_commit_cvm_update",
     "revoke_current_api_token",
     "safe_revoke_current_api_token",
+    "get_billing_balance",
+    "safe_get_billing_balance",
     "get_current_user",
     "safe_get_current_user",
     "get_available_nodes",
@@ -457,6 +460,40 @@ def safe_revoke_current_api_token(
     client: PhalaCloud | AsyncPhalaCloud,
 ) -> SafeResult[None] | Awaitable[SafeResult[None]]:
     return client.safe_revoke_current_api_token()
+
+
+@overload
+def get_billing_balance(client: PhalaCloud, *, version: str | None = None) -> BillingBalance: ...
+
+
+@overload
+def get_billing_balance(
+    client: AsyncPhalaCloud, *, version: str | None = None
+) -> Awaitable[BillingBalance]: ...
+
+
+def get_billing_balance(
+    client: PhalaCloud | AsyncPhalaCloud, *, version: str | None = None
+) -> BillingBalance | Awaitable[BillingBalance]:
+    return client.get_billing_balance(version=version)
+
+
+@overload
+def safe_get_billing_balance(
+    client: PhalaCloud, *, version: str | None = None
+) -> SafeResult[BillingBalance]: ...
+
+
+@overload
+def safe_get_billing_balance(
+    client: AsyncPhalaCloud, *, version: str | None = None
+) -> Awaitable[SafeResult[BillingBalance]]: ...
+
+
+def safe_get_billing_balance(
+    client: PhalaCloud | AsyncPhalaCloud, *, version: str | None = None
+) -> SafeResult[BillingBalance] | Awaitable[SafeResult[BillingBalance]]:
+    return client.safe_get_billing_balance(version=version)
 
 
 def get_current_user(client: Any, *args: Any, **kwargs: Any) -> Any:

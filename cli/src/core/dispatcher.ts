@@ -7,10 +7,14 @@ import {
 } from "@/src/utils/logger";
 import { resolveAuthForContext } from "@/src/lib/client";
 import { getProjectConfig } from "@/src/utils/project-config";
-import { type CvmIdInput, SUPPORTED_API_VERSIONS } from "@phala/cloud";
+import {
+	type CvmIdInput,
+	ApiVersionDateSchema,
+	SUPPORTED_API_VERSIONS,
+} from "@phala/cloud";
 import chalk from "chalk";
 import { ZodError } from "zod";
-import { isValidApiVersion, setApiVersionOverride } from "./api-version";
+import { isKnownApiVersion, setApiVersionOverride } from "./api-version";
 import { formatCommandHelp, formatGlobalHelp, formatGroupHelp } from "./help";
 import { buildCommandSchemaInput } from "./input-builder";
 import { setJsonMode } from "./json-mode";
@@ -50,6 +54,7 @@ export async function dispatchCommand(
 		env,
 		cwd,
 	} = options;
+	setApiVersionOverride(undefined);
 	const argv = hoistLeadingGlobalOptions(options.argv);
 
 	const commandSegments = collectCommandSegments(argv);
@@ -165,13 +170,18 @@ export async function dispatchCommand(
 
 		const rawApiVersion = parsedArguments.flags["--api-version"];
 		if (typeof rawApiVersion === "string") {
-			if (!isValidApiVersion(rawApiVersion)) {
-				stderr.write(
-					`Invalid API version "${rawApiVersion}". Supported versions: ${SUPPORTED_API_VERSIONS.join(", ")}\n`,
-				);
+			if (isKnownApiVersion(rawApiVersion)) {
+				setApiVersionOverride(rawApiVersion);
+			} else if (
+				!definition.meta.allowUnlistedApiVersion ||
+				!ApiVersionDateSchema.safeParse(rawApiVersion).success
+			) {
+				const hint = definition.meta.allowUnlistedApiVersion
+					? "Use a valid date in YYYY-MM-DD format."
+					: `Supported versions: ${SUPPORTED_API_VERSIONS.join(", ")}`;
+				stderr.write(`Invalid API version "${rawApiVersion}". ${hint}\n`);
 				return 1;
 			}
-			setApiVersionOverride(rawApiVersion);
 		}
 
 		if (parsedArguments.flags["--version"]) {
@@ -260,6 +270,7 @@ export async function dispatchCommand(
 				typeof schemaInput.options.profile === "string"
 					? schemaInput.options.profile
 					: undefined,
+			// Unlisted dates go only to the action, not the SDK client.
 			apiVersion: typeof rawApiVersion === "string" ? rawApiVersion : undefined,
 			timeout: timeoutSeconds,
 		} as const;

@@ -85,6 +85,7 @@ func TestPublicReadsRetryOn429(t *testing.T) {
 		"GetCVMComposeFile":     func(c *Client) error { _, err := c.GetCVMComposeFile(context.Background(), "cvm"); return err },
 		"GetCVMDockerCompose":   func(c *Client) error { _, err := c.GetCVMDockerCompose(context.Background(), "cvm"); return err },
 		"GetCurrentUser":        func(c *Client) error { _, err := c.GetCurrentUser(context.Background()); return err },
+		"GetBillingBalance":     func(c *Client) error { _, err := c.GetBillingBalance(context.Background()); return err },
 		"ListWorkspaces":        func(c *Client) error { _, err := c.ListWorkspaces(context.Background()); return err },
 		"ListSSHKeys":           func(c *Client) error { _, err := c.ListSSHKeys(context.Background()); return err },
 		"ListKMSContracts":      func(c *Client) error { _, err := c.ListKMSContracts(context.Background()); return err },
@@ -94,8 +95,11 @@ func TestPublicReadsRetryOn429(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				body := `{}`
-				if name == "ListSSHKeys" {
+				switch name {
+				case "ListSSHKeys":
 					body = `[]`
+				case "GetBillingBalance":
+					body = legacyBalanceJSON
 				}
 				c, tr := newFakeClient(t, 30, rateLimited60, fakeReply{status: 200, body: body})
 				var err error

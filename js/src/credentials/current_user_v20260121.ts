@@ -69,7 +69,7 @@ export const CurrentUserV20260121Schema = z
   .object({
     user: UserInfoSchema,
     workspace: WorkspaceInfoSchema,
-    credits: CreditsInfoSchema,
+    credits: CreditsInfoSchema.nullish(),
     features: z.array(FeatureFlagSchema).optional(),
   })
   .passthrough();
