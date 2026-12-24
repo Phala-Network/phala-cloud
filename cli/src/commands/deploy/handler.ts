@@ -139,7 +139,7 @@ import {
 	addGpuRentalPermissionHint,
 	confirmGpuRentalOrder,
 	describeGpuRentalQuote,
-	gpuRentalOrderCheckCommand,
+	gpuRentalOrdersCommand,
 	resolveGpuRental,
 } from "./gpu-rental-order";
 
@@ -1671,6 +1671,7 @@ function printGpuRentalPaymentRequired(
 	name: string,
 	payment: GpuRentalPaymentRequired,
 	registration: DeployAppAuth | undefined,
+	checkOrdersCommand: string,
 ): void {
 	const { baseURL } = client.config;
 	stdout.write(
@@ -1696,7 +1697,7 @@ function printGpuRentalPaymentRequired(
 							).href,
 						}
 					: {}),
-				check_orders_command: "phala api /gpu-rental/orders",
+				check_orders_command: checkOrdersCommand,
 				...(registration
 					? {
 							transaction_hash: registration.transactionHash,
@@ -1729,7 +1730,10 @@ function reportGpuRentalOrder(
 		);
 	}
 	onProgress(
-		`GPU rental order ${order.order_id} submitted. An operator will provision it. Check it later with: ${gpuRentalOrderCheckCommand(order.order_id)}`,
+		`GPU rental order ${order.order_id} submitted. An operator will provision it. Check it later with: ${gpuRentalOrdersCommand(
+			resolveAuthForContext(context, { apiToken: options.apiToken }),
+			`/gpu-rental/orders/${order.order_id}`,
+		)}`,
 	);
 	printGpuRentalOrder(context.stdout, options, name, order, registration);
 	return { vmUuid: undefined };
@@ -1973,6 +1977,12 @@ const deployNewCvm = async (
 				name,
 				payment,
 				registration,
+				gpuRentalOrdersCommand(
+					resolveAuthForContext(context, {
+						apiToken: validatedOptions.apiToken,
+					}),
+					"/gpu-rental/orders",
+				),
 			);
 			return {
 				vmUuid: undefined,

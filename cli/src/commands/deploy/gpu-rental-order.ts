@@ -1,5 +1,6 @@
 import type { CommandContext } from "@/src/core/types";
 import type { CliApiClient } from "@/src/lib/client";
+import type { ResolvedAuth } from "@/src/utils/credentials";
 import { normalizeCliError } from "@/src/utils/logger";
 import {
 	askPortPolicyQuestion,
@@ -12,8 +13,24 @@ import {
 	safeListAllInstanceTypeFamilies,
 } from "@phala/cloud";
 
-export function gpuRentalOrderCheckCommand(orderId: string): string {
-	return `phala api /gpu-rental/orders/${orderId}`;
+/**
+ * A `phala api` command for a GPU rental order path that runs under the
+ * profile the deploy used. A profile chosen by --profile, PHALA_CLOUD_PROFILE
+ * or phala.toml is spelled out, because the command run on its own resolves
+ * the current profile, which may belong to another workspace.
+ */
+export function gpuRentalOrdersCommand(
+	auth: ResolvedAuth,
+	path: string,
+): string {
+	const command = `phala api ${path}`;
+	if (auth.profileSource === "current" || auth.profileSource === "default") {
+		return command;
+	}
+	const profile = /^[A-Za-z0-9._@-]+$/.test(auth.profileName)
+		? auth.profileName
+		: `'${auth.profileName.replaceAll("'", `'\\''`)}'`;
+	return `${command} --profile ${profile}`;
 }
 
 /**
