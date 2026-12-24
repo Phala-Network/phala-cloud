@@ -75,6 +75,12 @@ A non-empty client option takes precedence over its corresponding environment va
 
 When you supply `http_client`, its base URL and timeout control requests; configure them on that client. Watch streams use their own read timeout, as described below. The SDK does not close the supplied client.
 
+## How do I request a balance snapshot?
+
+Call `client.get_billing_balance(version=api_version)` with the API version that supports snapshots. You need `usage:read`. Pass the date to the method, not the client constructor. The method sends any valid `YYYY-MM-DD` date in `X-Phala-Version` for this request only. The server decides which versions it supports.
+
+Without `version`, the method uses the client's version. The default (`2026-11-11`) returns the legacy workspace balance. The same option works with `safe_get_billing_balance` and the async client.
+
 ## Does the SDK follow redirects?
 
 No. Redirects can send your API key to another server, so the SDK stops at the first response. This applies to API calls and SSE streams. Set `base_url` to the final API URL instead of relying on a redirect.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from datetime import date
 from typing import Any, Literal, TypeVar
 
 import httpx
@@ -61,6 +62,7 @@ DEFAULT_TIMEOUT = 60.0
 # The contract-centric KMS API exists from this version onward; the contract
 # methods pin it per request.
 _KMS_CONTRACT_API_VERSION = "2026-06-23"
+_BILLING_BALANCE_ADAPTER: TypeAdapter[BillingBalance] = TypeAdapter(BillingBalance)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -118,9 +120,23 @@ class _BaseConfig:
         return headers
 
 
+def _billing_balance_headers(version: str | None) -> dict[str, str] | None:
+    if version is None:
+        return None
+
+    # Python 3.11+ also accepts compact dates and ISO week dates.
+    try:
+        canonical = date.fromisoformat(version).isoformat()
+    except (TypeError, ValueError):
+        canonical = None
+    if version != canonical:
+        raise ValidationError("Balance API version must be a valid YYYY-MM-DD date.")
+    return {"X-Phala-Version": version}
+
+
 def _parse_billing_balance(data: object) -> BillingBalance:
     try:
-        return TypeAdapter(BillingBalance).validate_python(data)
+        return _BILLING_BALANCE_ADAPTER.validate_python(data)
     except PydanticValidationError as exc:
         raise ValidationError(str(exc)) from exc
 
@@ -240,12 +256,17 @@ class AsyncPhalaCloud:
     ) -> SafeResult[dict[str, Any]]:
         return await self.safe(self.request_full, method, path, **kwargs)
 
-    async def get_billing_balance(self) -> BillingBalance:
-        """Read the workspace balance with usage:read, using the configured API pin."""
-        return _parse_billing_balance(await self.get("/billing/balance"))
+    async def get_billing_balance(self, *, version: str | None = None) -> BillingBalance:
+        """Read the workspace balance with usage:read. Override the API pin for this call only."""
+        data = await self.request(
+            "GET", "/billing/balance", headers=_billing_balance_headers(version)
+        )
+        return _parse_billing_balance(data)
 
-    async def safe_get_billing_balance(self) -> SafeResult[BillingBalance]:
-        return await self.safe(self.get_billing_balance)
+    async def safe_get_billing_balance(
+        self, *, version: str | None = None
+    ) -> SafeResult[BillingBalance]:
+        return await self.safe(self.get_billing_balance, version=version)
 
     async def get_current_user(self) -> CurrentUser:
         data = await self.get("/auth/me")
@@ -553,12 +574,13 @@ class PhalaCloud:
     ) -> SafeResult[dict[str, Any]]:
         return self.safe(self.request_full, method, path, **kwargs)
 
-    def get_billing_balance(self) -> BillingBalance:
-        """Read the workspace balance with usage:read, using the configured API pin."""
-        return _parse_billing_balance(self.get("/billing/balance"))
+    def get_billing_balance(self, *, version: str | None = None) -> BillingBalance:
+        """Read the workspace balance with usage:read. Override the API pin for this call only."""
+        data = self.request("GET", "/billing/balance", headers=_billing_balance_headers(version))
+        return _parse_billing_balance(data)
 
-    def safe_get_billing_balance(self) -> SafeResult[BillingBalance]:
-        return self.safe(self.get_billing_balance)
+    def safe_get_billing_balance(self, *, version: str | None = None) -> SafeResult[BillingBalance]:
+        return self.safe(self.get_billing_balance, version=version)
 
     def get_current_user(self) -> CurrentUser:
         data = self.get("/auth/me")

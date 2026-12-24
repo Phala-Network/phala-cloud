@@ -4,8 +4,7 @@ from pydantic import Field, StrictBool
 
 from .base import CloudModel
 
-Amount = Annotated[str, Field(pattern=r"^-?\d+(?:\.\d+)?$")]
-Tier = Literal["LEVEL_1", "LEVEL_2", "PRO", "ENTERPRISE"]
+Amount = Annotated[str, Field(strict=True, pattern=r"^-?[0-9]+(?:\.[0-9]+)?$")]
 
 
 class LegacyBillingBalance(CloudModel):
@@ -15,7 +14,7 @@ class LegacyBillingBalance(CloudModel):
     granted_balance: Amount
     is_post_paid: StrictBool
     outstanding_amount: Amount
-    tier: Tier
+    tier: str
 
 
 class BillingBalanceSnapshot(CloudModel):
@@ -30,7 +29,7 @@ class BillingBalanceSnapshot(CloudModel):
     billing_mode: Literal["prepaid", "prepaid_auto_topup", "post_paid"]
     outstanding_debt: Amount | None
     unbilled_amount: Amount | None
-    tier: Tier
+    tier: str
     is_stale: StrictBool
     read_at: str
 

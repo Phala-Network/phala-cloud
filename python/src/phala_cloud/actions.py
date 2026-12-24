@@ -463,31 +463,37 @@ def safe_revoke_current_api_token(
 
 
 @overload
-def get_billing_balance(client: PhalaCloud) -> BillingBalance: ...
+def get_billing_balance(client: PhalaCloud, *, version: str | None = None) -> BillingBalance: ...
 
 
 @overload
-def get_billing_balance(client: AsyncPhalaCloud) -> Awaitable[BillingBalance]: ...
+def get_billing_balance(
+    client: AsyncPhalaCloud, *, version: str | None = None
+) -> Awaitable[BillingBalance]: ...
 
 
 def get_billing_balance(
-    client: PhalaCloud | AsyncPhalaCloud,
+    client: PhalaCloud | AsyncPhalaCloud, *, version: str | None = None
 ) -> BillingBalance | Awaitable[BillingBalance]:
-    return client.get_billing_balance()
+    return client.get_billing_balance(version=version)
 
 
 @overload
-def safe_get_billing_balance(client: PhalaCloud) -> SafeResult[BillingBalance]: ...
+def safe_get_billing_balance(
+    client: PhalaCloud, *, version: str | None = None
+) -> SafeResult[BillingBalance]: ...
 
 
 @overload
-def safe_get_billing_balance(client: AsyncPhalaCloud) -> Awaitable[SafeResult[BillingBalance]]: ...
+def safe_get_billing_balance(
+    client: AsyncPhalaCloud, *, version: str | None = None
+) -> Awaitable[SafeResult[BillingBalance]]: ...
 
 
 def safe_get_billing_balance(
-    client: PhalaCloud | AsyncPhalaCloud,
+    client: PhalaCloud | AsyncPhalaCloud, *, version: str | None = None
 ) -> SafeResult[BillingBalance] | Awaitable[SafeResult[BillingBalance]]:
-    return client.safe_get_billing_balance()
+    return client.safe_get_billing_balance(version=version)
 
 
 def get_current_user(client: Any, *args: Any, **kwargs: Any) -> Any:

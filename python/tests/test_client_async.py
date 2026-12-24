@@ -1,6 +1,36 @@
 import httpx
 
 from phala_cloud import AsyncPhalaCloud
+from phala_cloud.models.auth import CurrentUserV20260121
+
+
+async def test_get_current_user_without_credits() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/auth/me"
+        return httpx.Response(
+            200,
+            json={
+                "user": {
+                    "username": "alice",
+                    "email": "alice@example.com",
+                    "role": "user",
+                    "avatar": "",
+                    "email_verified": True,
+                    "totp_enabled": False,
+                    "has_backup_codes": False,
+                    "flag_has_password": True,
+                },
+                "workspace": {"id": "w_1", "name": "Demo", "tier": "free", "role": "owner"},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        base_url="https://example.com/api/v1", transport=httpx.MockTransport(handler)
+    ) as raw:
+        me = await AsyncPhalaCloud(http_client=raw).get_current_user()
+        assert isinstance(me, CurrentUserV20260121)
+        assert me.user.username == "alice"
+        assert me.credits is None
 
 
 async def test_get_kms_list_async() -> None:
