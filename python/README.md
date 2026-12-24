@@ -64,7 +64,7 @@ asyncio.run(main())
 - `bearer_token`
 - `workspace`
 - `base_url`
-- `version` (`2025-10-28` / `2026-01-21` / `2026-05-22` / `2026-06-23` / `2026-11-11`, default `2026-11-11`)
+- `version` (`2025-10-28` / `2026-01-21` / `2026-05-22` / `2026-06-23` / `2026-11-11` / `2026-12-25` / `2027-01-25`, default `2026-12-25`)
 - `timeout`
 - `headers`
 - `use_cookie_auth`
@@ -77,9 +77,11 @@ When you supply `http_client`, its base URL and timeout control requests; config
 
 ## How do I request a balance snapshot?
 
-Call `client.get_billing_balance(version=api_version)` with the API version that supports snapshots. You need `usage:read`. Pass the date to the method, not the client constructor. The method sends any valid `YYYY-MM-DD` date in `X-Phala-Version` for this request only. The server decides which versions it supports.
+Call `client.get_billing_balance()` with `usage:read` permission. The SDK sends `X-Phala-Version: 2026-12-25` by default. This version returns a balance snapshot. If `balance` is `None`, the balance is unavailable, not zero.
 
-Without `version`, the method uses the client's version. The default (`2026-11-11`) returns the legacy workspace balance. The same option works with `safe_get_billing_balance` and the async client.
+To preview either version, pass its exact date to the client. `PhalaCloud(version="2026-12-25")` keeps credits in `get_current_user()`. With `PhalaCloud(version="2027-01-25")`, the response omits credits and `me.credits` is `None`. Both versions return balance snapshots.
+
+For the legacy workspace balance, use `PhalaCloud(version="2026-11-11")`. To change only one request, call `client.get_billing_balance(version="2026-11-11")`. The same option works with `safe_get_billing_balance` and the async client.
 
 ## Does the SDK follow redirects?
 

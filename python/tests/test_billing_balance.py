@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from phala_cloud import (
+    ApiVersion,
     AsyncPhalaCloud,
     AuthError,
     BillingBalanceSnapshot,
@@ -52,8 +53,11 @@ def test_legacy_balance_keeps_pin_and_ledger_fields(version: str | None) -> None
         assert result.model_dump() == LEGACY
 
 
+@pytest.mark.parametrize("version", [None, "2026-12-25", "2027-01-25"])
 @pytest.mark.parametrize("available", [True, False])
-async def test_snapshot_keeps_exact_amounts_and_nulls(available: bool) -> None:
+async def test_snapshot_keeps_exact_amounts_and_nulls(
+    version: ApiVersion | None, available: bool
+) -> None:
     snapshot = dict(SNAPSHOT)
     if not available:
         snapshot.update(balance=None, balance_status="unavailable", is_stale=False)
@@ -61,18 +65,22 @@ async def test_snapshot_keeps_exact_amounts_and_nulls(available: bool) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
         assert request.url.path == "/api/v1/billing/balance"
-        assert request.headers["X-Phala-Version"] == "2028-02-29"
+        assert request.headers["X-Phala-Version"] == (version or "2026-12-25")
         return httpx.Response(200, json=snapshot)
 
     async with httpx.AsyncClient(
         base_url="https://example.com/api/v1", transport=httpx.MockTransport(handler)
     ) as raw:
-        result = await get_billing_balance(AsyncPhalaCloud(http_client=raw), version="2028-02-29")
+        client = AsyncPhalaCloud(http_client=raw)
+        if version is not None:
+            client = client.with_version(version)
+        result = await get_billing_balance(client)
         assert isinstance(result, BillingBalanceSnapshot)
         assert result.model_dump() == snapshot
 
 
-def test_balance_version_override_is_local_to_one_request() -> None:
+@pytest.mark.parametrize("version", ["2026-12-25", "2028-02-29"])
+def test_balance_version_override_is_local_to_one_request(version: str) -> None:
     versions: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -84,12 +92,12 @@ def test_balance_version_override_is_local_to_one_request() -> None:
     with httpx.Client(
         base_url="https://example.com/api/v1", transport=httpx.MockTransport(handler)
     ) as raw:
-        client = PhalaCloud(http_client=raw)
-        result = safe_get_billing_balance(client, version="2027-01-01")
+        client = PhalaCloud(http_client=raw, version="2026-11-11")
+        result = safe_get_billing_balance(client, version=version)
         assert result.ok and isinstance(result.data, BillingBalanceSnapshot)
         assert result.data.balance == "-0.000078"
         assert isinstance(client.get_billing_balance(), LegacyBillingBalance)
-        assert versions == ["2027-01-01", "2026-11-11"]
+        assert versions == [version, "2026-11-11"]
 
 
 @pytest.mark.parametrize(
@@ -121,7 +129,7 @@ def test_balance_rejects_invalid_or_missing_fields(field: str, snapshot: dict[st
         base_url="https://example.com/api/v1",
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json=snapshot)),
     ) as raw:
-        result = PhalaCloud(http_client=raw).safe_get_billing_balance(version="2027-01-01")
+        result = PhalaCloud(http_client=raw).safe_get_billing_balance()
         assert not result.ok and isinstance(result.error, ValidationError)
         assert f"BillingBalanceSnapshot.{field}" in str(result.error)
 

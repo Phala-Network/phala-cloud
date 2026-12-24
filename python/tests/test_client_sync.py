@@ -71,6 +71,7 @@ def test_get_cvm_list_preserves_unknown_filters() -> None:
 def test_get_current_user_sync(include_credits: bool) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v1/auth/me"
+        assert request.headers["X-Phala-Version"] == "2026-12-25"
         return httpx.Response(
             200,
             json={

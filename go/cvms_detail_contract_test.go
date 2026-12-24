@@ -21,7 +21,7 @@ func TestCVMDetailVersionAndOptions(t *testing.T) {
 			fmt.Fprint(w, `{"id":"id","resource":{"memory_in_gb":1.5},"compose_file":{"name":"legacy-app"}}`)
 			return
 		}
-		if version != "2026-11-11" {
+		if version != DefaultAPIVersion {
 			t.Errorf("unexpected version %q", version)
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -55,7 +55,7 @@ func TestCVMDetailVersionAndOptions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if version != "2026-11-11" || query != tc.want {
+		if version != DefaultAPIVersion || query != tc.want {
 			t.Fatalf("version=%q query=%q want=%q", version, query, tc.want)
 		}
 		if tc.want == "include_compose=true" {

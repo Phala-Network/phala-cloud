@@ -30,9 +30,8 @@ func WithBaseURL(url string) Option {
 }
 
 // WithAPIVersion sets the API version header. It must be YYYY-MM-DD.
-// Go types follow the default version (2026-11-11) and the pinned
-// *V20260121 methods. Other well-formed dates are sent as-is; the server
-// ignores unknown versions and answers with the latest shapes.
+// The SDK sends the date as-is, including for previews. Methods pinned
+// to a specific version override this setting.
 func WithAPIVersion(v string) Option {
 	return func(c *Client) { c.apiVersion = v }
 }

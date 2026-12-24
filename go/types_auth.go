@@ -1,10 +1,11 @@
 package phala
 
-// CurrentUser represents the current authenticated user (API version 2026-01-21).
+// CurrentUser represents the current authenticated user.
+// From API version 2027-01-25, Credits fields are nil. Use GetBillingBalance instead.
 type CurrentUser struct {
 	User      UserInfo      `json:"user"`
 	Workspace WorkspaceInfo `json:"workspace"`
-	Credits   CreditsInfo   `json:"credits"`
+	Credits   CreditsInfo   `json:"credits,omitzero"`
 	Features  []FeatureFlag `json:"features,omitempty"`
 }
 
