@@ -2,8 +2,7 @@ package phala
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"errors"
 )
 
 // BillingBalance keeps amounts as exact decimal strings. On legacy pins,
@@ -24,8 +23,8 @@ type BillingBalance struct {
 	Currency         *string `json:"currency,omitempty"`
 	WorkspaceBalance *string `json:"workspace_balance,omitempty"`
 	BillingMode      *string `json:"billing_mode,omitempty"`
-	OutstandingDebt  *string `json:"outstanding_debt"`
-	UnbilledAmount   *string `json:"unbilled_amount"`
+	OutstandingDebt  *string `json:"outstanding_debt,omitempty"`
+	UnbilledAmount   *string `json:"unbilled_amount,omitempty"`
 	IsStale          *bool   `json:"is_stale,omitempty"`
 	ReadAt           *string `json:"read_at,omitempty"`
 }
@@ -33,29 +32,14 @@ type BillingBalance struct {
 // GetBillingBalance reads the current workspace balance with usage:read.
 // It uses the client's configured API version.
 func (c *Client) GetBillingBalance(ctx context.Context) (*BillingBalance, error) {
-	var raw json.RawMessage
-	if err := c.getJSON(ctx, "/billing/balance", &raw); err != nil {
-		return nil, err
-	}
 	var result BillingBalance
-	if err := json.Unmarshal(raw, &result); err != nil {
+	if err := c.getJSON(ctx, "/billing/balance", &result); err != nil {
 		return nil, err
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, err
-	}
-	if result.GrantedBalance == "" || result.Tier == "" || fields["balance"] == nil {
-		return nil, fmt.Errorf("incomplete billing balance")
-	}
-	if result.BalanceStatus == nil {
-		if result.Balance == nil || result.IsPostPaid == nil || result.OutstandingAmount == nil {
-			return nil, fmt.Errorf("incomplete legacy billing balance")
-		}
-	} else if result.BalanceMode == nil || result.Currency == nil || result.WorkspaceBalance == nil ||
-		result.BillingMode == nil || result.IsStale == nil || result.ReadAt == nil ||
-		fields["outstanding_debt"] == nil || fields["unbilled_amount"] == nil {
-		return nil, fmt.Errorf("incomplete billing balance snapshot")
+	unavailable := result.BalanceStatus != nil && *result.BalanceStatus == "unavailable"
+	missingBalance := result.Balance == nil || *result.Balance == ""
+	if result.GrantedBalance == "" || result.Tier == "" || (!unavailable && missingBalance) {
+		return nil, errors.New("phala: incomplete billing balance response")
 	}
 	return &result, nil
 }
