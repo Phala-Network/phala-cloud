@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { Client } from "@phala/cloud";
+import { type Client, DEFAULT_API_VERSION } from "@phala/cloud";
 import { appsCommandSchema } from "@/src/commands/apps/command";
 import { cvmsListCommandSchema } from "@/src/commands/cvms/list/command";
 import { listAppsWithCvmStatus } from "./list-apps-with-cvm-status";
@@ -26,9 +26,9 @@ describe("KMS slug filtering for apps and cvms list", () => {
 			total_pages: 0,
 		}));
 		const client = {
-			config: { version: "2026-11-11" },
+			config: { version: DEFAULT_API_VERSION },
 			get,
-		} as unknown as Client<"2026-11-11">;
+		} as unknown as Client;
 
 		const result = await listAppsWithCvmStatus(client, {
 			page: 1,

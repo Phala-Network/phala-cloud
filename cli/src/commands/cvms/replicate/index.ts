@@ -105,7 +105,7 @@ function readPrivateKey(input: CvmsReplicateCommandInput): `0x${string}` {
 }
 
 async function loadEncryptedEnv(
-	client: Client<"2026-11-11">,
+	client: Client,
 	sourceCvm: Parameters<typeof getEncryptPubkey>[1],
 	envFile?: string,
 ): Promise<string | undefined> {
@@ -253,7 +253,7 @@ function formatPrepareOutput(
 }
 
 async function commitReplica(
-	client: Client<"2026-11-11">,
+	client: Client,
 	sourceVmUuid: string,
 	payload: {
 		token: string;

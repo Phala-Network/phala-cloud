@@ -72,7 +72,7 @@ Without `--wait`, apply returns once Phala Cloud accepts the update. Use `--wait
 
 ### cvms get
 
-Get detailed information about a specific CVM. API version `2026-11-11` is used by default. Compose is omitted by default; request it explicitly with `--include-compose`.
+Get detailed information about a specific CVM. API version `2026-12-25` is used by default. Compose is omitted by default; request it explicitly with `--include-compose`.
 
 #### Usage
 

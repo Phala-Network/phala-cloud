@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	createClient,
+	DEFAULT_API_VERSION,
 	safeRevokeCurrentApiToken,
 	type Client,
 } from "@phala/cloud";
@@ -9,7 +10,6 @@ import type { CommandContext } from "@/src/core/types";
 import { resolveAuth, type ResolvedAuth } from "@/src/utils/credentials";
 import { CLI_USER_AGENT } from "@/src/utils/cli-version";
 
-const API_VERSION = "2026-11-11" as const;
 const DEFAULT_REQUESTS_PER_MINUTE = 180;
 
 /** Default request timeout (seconds) when no --timeout flag is supplied. */
@@ -89,7 +89,7 @@ function getRequestPacer(
 	return budget.pacer;
 }
 
-export type CliApiClient = Client<typeof API_VERSION>;
+export type CliApiClient = Client<typeof DEFAULT_API_VERSION>;
 
 /** Resolve the request timeout (seconds) the CLI will use for this command. */
 export function resolveTimeoutSeconds(context?: AuthContextLike): number {
@@ -135,7 +135,7 @@ export async function getClient(
 	},
 ): Promise<CliApiClient> {
 	const auth = resolveAuthForContext(context, options);
-	const version = getApiVersionOverride() ?? API_VERSION;
+	const version = getApiVersionOverride() ?? DEFAULT_API_VERSION;
 	const timeoutSeconds = resolveTimeoutSeconds(context);
 	const pacer = getRequestPacer(auth, context.env);
 	return createClient({

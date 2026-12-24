@@ -88,7 +88,7 @@ function getPreparePayload(error: ResourceError): PreparePayload | null {
 }
 
 async function loadEncryptedEnv(
-	client: Client<"2026-11-11">,
+	client: Client,
 	sourceCvm: Parameters<typeof getEncryptPubkey>[1],
 	envFile?: string,
 ): Promise<string | undefined> {

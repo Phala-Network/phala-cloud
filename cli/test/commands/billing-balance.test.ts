@@ -34,7 +34,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 async function run(
 	args: string[],
 	{
-		body = legacy,
+		body = snapshot,
 		status = 200,
 		auth = "key",
 	}: {
@@ -89,14 +89,35 @@ function success(result: Awaited<ReturnType<typeof run>>) {
 	return result.stdout.trim();
 }
 
-test("keeps the default version and preserves legacy ledger fields", async () => {
+test("defaults to the balance snapshot, not the identity preview", async () => {
 	const result = await run([...command, "--json"]);
+	expect(JSON.parse(success(result))).toEqual({ success: true, ...snapshot });
+	expect(result.requests[0].get("X-Phala-Version")).toBe("2026-12-25");
+	expect(result.requests[0].get("X-API-Key")).toBe("test-key");
+	expect(success(await run(command))).toBe("Balance: 2.379184 USD");
+});
+
+test("preserves ledger fields on an explicit legacy pin", async () => {
+	const args = [...command, "--api-version", "2026-11-11"];
+	const result = await run([...args, "--json"], { body: legacy });
 	expect(JSON.parse(success(result))).toEqual({ success: true, ...legacy });
 	expect(result.requests[0].get("X-Phala-Version")).toBe("2026-11-11");
-	expect(result.requests[0].get("X-API-Key")).toBe("test-key");
-	expect(success(await run(command))).toBe(
+	expect(success(await run(args, { body: legacy }))).toBe(
 		"Workspace ledger balance: 3.379184 USD",
 	);
+});
+
+test.each([
+	[[], "2026-12-25"],
+	[["--api-version", "2026-12-25"], "2026-12-25"],
+	[["--api-version", "2027-01-25"], "2027-01-25"],
+	[["--api-version", "2026-11-11"], "2026-11-11"],
+	[["--api-version", "2027-01-25", "-H", "X-Phala-Version: 2026-11-11"], "2026-11-11"],
+] as const)("phala api forwards %j as version %s", async (flags, version) => {
+	const body = version === "2026-11-11" ? legacy : snapshot;
+	const result = await run(["api", "/billing/balance", ...flags], { body });
+	expect(JSON.parse(success(result))).toEqual(body);
+	expect(result.requests[0].get("X-Phala-Version")).toBe(version);
 });
 
 test("forwards a leading version flag and authenticates with OIDC alone", async () => {
@@ -112,12 +133,12 @@ test("forwards a leading version flag and authenticates with OIDC alone", async 
 		extra_field: "preserved",
 	};
 	const result = await run(
-		["--api-version", futureVersion, ...command, "--json"],
+		["--api-version", "2027-01-25", ...command, "--json"],
 		{ body, auth: "oidc" },
 	);
 	expect(JSON.parse(success(result))).toEqual({ success: true, ...body });
 	const [headers] = result.requests;
-	expect(headers.get("X-Phala-Version")).toBe(futureVersion);
+	expect(headers.get("X-Phala-Version")).toBe("2027-01-25");
 	expect(headers.get("Authorization")).toBe("Bearer test-token");
 	expect(headers.has("X-API-Key")).toBe(false);
 });
@@ -151,6 +172,13 @@ test("reports unavailable without substituting the workspace ledger or zero", as
 	expect(success(await run(snapshotCommand, { body }))).toBe(
 		"Balance: unavailable",
 	);
+});
+
+test("does not report a ledger amount as the default balance", async () => {
+	const result = await run([...command, "--json"], { body: legacy });
+	expect(result.code).toBe(1);
+	expect(JSON.parse(result.stdout).success).toBe(false);
+	expect(result.requests[0].get("X-Phala-Version")).toBe("2026-12-25");
 });
 
 test("rejects missing credentials before sending a request", async () => {

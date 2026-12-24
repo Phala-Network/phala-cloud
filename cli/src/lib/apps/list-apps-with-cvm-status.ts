@@ -41,7 +41,7 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 }
 
 export async function listAppsWithCvmStatus(
-	client: Client<"2026-11-11">,
+	client: Client,
 	options: AppsListWithStatusOptions,
 ): Promise<Result<AppsListWithStatusResult>> {
 	const appListResult = await safeGetAppList(client, {

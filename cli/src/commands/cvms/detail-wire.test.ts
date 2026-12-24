@@ -111,7 +111,7 @@ describe("CVM detail HTTP requests", () => {
 		expect(requests[1]).toEqual({
 			path: "/api/v1/cvms/my-app",
 			query: "",
-			version: "2026-11-11",
+			version: "2026-12-25",
 		});
 		expect(JSON.parse(detail.stdout).resource.memory_in_mb).toBe(1536);
 		expect(JSON.parse(detail.stdout)).not.toHaveProperty("compose_file");

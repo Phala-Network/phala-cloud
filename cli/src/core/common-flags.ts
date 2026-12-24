@@ -65,7 +65,7 @@ export const profileOption: CommandOption = {
 
 export const apiVersionOption: CommandOption = {
 	name: "api-version",
-	description: "API version to use (e.g. 2026-06-23, 2026-11-11)",
+	description: "API version to use (default: 2026-12-25; preview: 2027-01-25)",
 	type: "string",
 	target: "apiVersion",
 	group: "advanced",
