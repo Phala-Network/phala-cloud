@@ -71,6 +71,8 @@ export interface CommandMeta {
 	readonly aliases?: readonly string[];
 	readonly arguments?: readonly CommandArgument[];
 	readonly options?: readonly CommandOption[];
+	/** The handler can send an unlisted API date directly to its SDK action. */
+	readonly allowUnlistedApiVersion?: boolean;
 	/** Select a specific VM instead of an app, using a terminal. */
 	readonly interactiveCvmSelection?: {
 		readonly identifier: "uuid";
