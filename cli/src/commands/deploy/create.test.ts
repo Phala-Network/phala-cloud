@@ -1781,7 +1781,7 @@ describe("phala deploy (create)", () => {
 		},
 	);
 
-	test("says before confirming that a shortfall goes to a payment link", async () => {
+	test("says before confirming that a short balance means the full charge goes to a card", async () => {
 		provisionOverride = {
 			gpu_rental_quote: {
 				...RENTAL_QUOTE,
@@ -1799,8 +1799,9 @@ describe("phala deploy (create)", () => {
 		});
 
 		const notice =
-			"Your available balance is $2.00; the remaining $5.98 is paid through a payment link.";
+			"Your available balance ($2.00) does not cover it, so the full upfront charge of $7.98 is paid by card through a payment link. Your balance is not used.";
 		expect(stderr).toContain(notice);
+		expect(stderr).not.toContain("$5.98");
 		expect(stderr.indexOf(notice)).toBeLessThan(
 			stderr.indexOf("Place this GPU rental order?"),
 		);

@@ -55,7 +55,7 @@ export function describeGpuRentalQuote(quote: GpuRentalQuote): string {
 			: "on demand";
 	const funding =
 		Number(quote.shortfall) > 0
-			? `Your available balance is $${quote.available_balance}; the remaining $${quote.shortfall} is paid through a payment link.`
+			? `Your available balance ($${quote.available_balance}) does not cover it, so the full upfront charge of $${quote.upfront_charge} is paid by card through a payment link. Your balance is not used.`
 			: `It is paid from your balance (available: $${quote.available_balance}).`;
 	return `This deployment places a GPU rental order (${term}, $${quote.hourly_rate}/hour). Upfront charge: $${quote.upfront_charge} (provisioning fee $${quote.provisioning_fee}, prepaid usage $${quote.prepaid_usage}). ${funding}`;
 }
