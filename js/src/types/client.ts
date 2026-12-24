@@ -5,12 +5,19 @@ import type { PhalaCloudError } from "../utils/errors";
 /**
  * Supported API versions
  */
-export type ApiVersion = "2025-10-28" | "2026-01-21" | "2026-05-22" | "2026-06-23" | "2026-11-11";
+export type ApiVersion =
+  | "2025-10-28"
+  | "2026-01-21"
+  | "2026-05-22"
+  | "2026-06-23"
+  | "2026-11-11"
+  | "2026-12-25"
+  | "2027-01-25";
 
 /**
  * Default API version (latest stable)
  */
-export type DefaultApiVersion = "2026-11-11";
+export type DefaultApiVersion = "2026-12-25";
 
 /**
  * Full HTTP response including status, headers, and parsed body

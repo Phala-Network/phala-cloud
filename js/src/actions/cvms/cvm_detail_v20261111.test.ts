@@ -17,7 +17,7 @@ describe("API version activation", () => {
     expect(cpu.syslog_endpoint).toBe(detail.syslog_endpoint);
     expect(cpu.gpu).toEqual(detail.gpu);
     expectTypeOf(cpu).toEqualTypeOf<GetCvmInfoResponse<"2026-11-11">>();
-    expectTypeOf(createClient().config.version).toEqualTypeOf<"2026-11-11">();
+    expectTypeOf(createClient().config.version).toEqualTypeOf<"2026-12-25">();
     expect(cpu).not.toHaveProperty("compose_file");
     expect((await getCvmInfo(client, { cvmId: "cvm-123", include_compose: true })).compose_file).toEqual({ services: {} });
   });
@@ -31,16 +31,16 @@ describe("API version activation", () => {
     expect((await getCvmInfo(client, { cvmId: "cvm-123" })).gpu).toEqual(nullGpu);
     for (let i = 0; i < 3; i++) await expect(getCvmInfo(client, { cvmId: "cvm-123" })).rejects.toThrow();
   });
-  it("dispatches detail parsing and retains other mappings and default", async () => {
-    const client = createBaseClient({ version: "2026-11-11" });
+  it.each(["2026-11-11", "2026-12-25", "2027-01-25"] as const)("retains the 2026-11-11 detail schema and other mappings for %s", async (version) => {
+    const client = createBaseClient().withVersion(version);
     vi.spyOn(client, "get").mockResolvedValue({ id: "cvm-123", name: "example", status: "running", resource: { memory_in_mb: 4096, memory_in_gb: 4 }, gateway: {}, syslog_endpoint: "https://example.test/syslog" });
     const detail = await getCvmInfo(client, { cvmId: "cvm-123" });
     expect(detail.resource).toMatchObject({ memory_in_mb: 4096, memory_in_gb: 4 });
     expect(detail.syslog_endpoint).toBe("https://example.test/syslog");
-    expect(createClient().config.version).toBe("2026-11-11");
+    expect(createClient().config.version).toBe("2026-12-25");
     expectTypeOf(detail).toEqualTypeOf<GetCvmInfoResponse<"2026-11-11">>();
-    expectTypeOf<GetAppInfoResponse<"2026-11-11">>().toEqualTypeOf<GetAppInfoResponse<"2026-06-23">>();
-    expectTypeOf<GetCvmListResponse<"2026-11-11">>().toEqualTypeOf<GetCvmListResponse<"2026-06-23">>();
+    expectTypeOf<GetAppInfoResponse<typeof version>>().toEqualTypeOf<GetAppInfoResponse<"2026-06-23">>();
+    expectTypeOf<GetCvmListResponse<typeof version>>().toEqualTypeOf<GetCvmListResponse<"2026-06-23">>();
   });
 });
 

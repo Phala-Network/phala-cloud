@@ -1,5 +1,7 @@
-// v20260121 (latest)
+// Structured identity responses
 export {
+  CurrentUserV20270125Schema,
+  type CurrentUserV20270125,
   CurrentUserV20260121Schema,
   type CurrentUserV20260121,
   UserInfoSchema,

@@ -2,7 +2,7 @@ import { createClient as createBaseClient, Client as BaseClient } from "./client
 import {
   getBillingBalance,
   safeGetBillingBalance,
-  type BillingBalance,
+  type GetBillingBalanceResponse,
   type BillingBalanceOptions,
 } from "./actions/get_billing_balance";
 import * as actions from "./actions";
@@ -939,14 +939,18 @@ export interface Client<V extends ApiVersion = DefaultApiVersion>
     options: BillingBalanceOptions & { schema: T },
   ): Promise<z.infer<T>>;
   getBillingBalance(options: BillingBalanceOptions & { schema: false }): Promise<unknown>;
-  getBillingBalance(options?: BillingBalanceOptions): Promise<BillingBalance>;
+  getBillingBalance<Override extends string = V>(
+    options?: BillingBalanceOptions<Override>,
+  ): Promise<GetBillingBalanceResponse<Override>>;
   safeGetBillingBalance<T extends z.ZodTypeAny>(
     options: BillingBalanceOptions & { schema: T },
   ): Promise<SafeResult<z.infer<T>>>;
   safeGetBillingBalance(
     options: BillingBalanceOptions & { schema: false },
   ): Promise<SafeResult<unknown>>;
-  safeGetBillingBalance(options?: BillingBalanceOptions): Promise<SafeResult<BillingBalance>>;
+  safeGetBillingBalance<Override extends string = V>(
+    options?: BillingBalanceOptions<Override>,
+  ): Promise<SafeResult<GetBillingBalanceResponse<Override>>>;
 
   getAvailableNodes(): Promise<AvailableNodes>;
   getAvailableNodes<T extends z.ZodTypeAny>(parameters: { schema: T }): Promise<z.infer<T>>;

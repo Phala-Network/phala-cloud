@@ -571,9 +571,9 @@ describe("version-based schema validation", () => {
   });
 
   describe("client version configuration", () => {
-    it("should default to 2026-11-11 version", () => {
+    it("should default to 2026-12-25 rather than the identity preview", () => {
       const client = createClient({ apiKey: "test" });
-      expect(client.config.version).toBe("2026-11-11");
+      expect(client.config.version).toBe("2026-12-25");
     });
 
     it("should use specified version 2025-10-28", () => {
