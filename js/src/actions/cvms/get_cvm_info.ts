@@ -33,10 +33,10 @@ export const GetCvmInfoRequestSchema = CvmIdObjectSchema.extend({
 export type GetCvmInfoRequest = CvmIdInput & { cvmId?: string; include_compose?: boolean };
 
 function getSchemaForVersion(version: ApiVersion) {
-  if (version === "2026-11-11") return CvmInfoDetailV20261111Schema;
   if (version === "2025-10-28") return CvmDetailV20251028Schema;
   if (version === "2026-01-21") return CvmInfoDetailV20260121Schema;
-  return CvmInfoDetailV20260522Schema;
+  if (version === "2026-05-22" || version === "2026-06-23") return CvmInfoDetailV20260522Schema;
+  return CvmInfoDetailV20261111Schema;
 }
 
 /**

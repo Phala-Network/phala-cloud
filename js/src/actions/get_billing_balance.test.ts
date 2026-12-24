@@ -4,6 +4,8 @@ import { z } from "zod";
 import {
   AuthError,
   type BillingBalance,
+  type BillingBalanceSnapshot,
+  type LegacyBillingBalance,
   createClient,
   getBillingBalance,
   ApiVersionDateSchema,
@@ -56,15 +58,55 @@ async function serveBalance(body: unknown, status = 200) {
   return { baseURL: `http://127.0.0.1:${address.port}`, versions };
 }
 
-it("keeps default and known pins and preserves additive legacy fields", async () => {
+it("sends the balance pin by default and supports both explicit release dates", async () => {
+  const { baseURL, versions } = await serveBalance(snapshot);
+  const client = createClient({ baseURL });
+  expectTypeOf(client.config.version).toEqualTypeOf<"2026-12-25">();
+  const data = await client.getBillingBalance();
+  expectTypeOf(data).toEqualTypeOf<BillingBalanceSnapshot>();
+  expect(data).toStrictEqual(snapshot);
+  const preview = client.withVersion("2027-01-25");
+  const result = await safeGetBillingBalance(preview);
+  if (!result.success) throw result.error;
+  expectTypeOf(result.data).toEqualTypeOf<BillingBalanceSnapshot>();
+  expect(result.data).toStrictEqual(snapshot);
+  const overridden = await client.withVersion("2026-11-11").getBillingBalance({ version: "2026-12-25" });
+  expectTypeOf(overridden).toEqualTypeOf<BillingBalanceSnapshot>();
+  expect(overridden).toStrictEqual(snapshot);
+  expect(versions).toEqual(["2026-12-25", "2027-01-25", "2026-12-25"]);
+});
+
+it("keeps legacy pins and preserves additive ledger fields", async () => {
   const { baseURL, versions } = await serveBalance(legacy);
   const client = createClient({ baseURL });
-  expectTypeOf(client.config.version).toEqualTypeOf<"2026-11-11">();
-  expect(await client.getBillingBalance()).toStrictEqual(legacy);
+  const data = await getBillingBalance(client, { version: "2026-11-11" });
+  expectTypeOf(data).toEqualTypeOf<LegacyBillingBalance>();
+  expect(data).toStrictEqual(legacy);
   const older = client.withVersion("2026-01-21");
-  expectTypeOf(older.config.version).toEqualTypeOf<"2026-01-21">();
   expect(await getBillingBalance(older)).toStrictEqual(legacy);
   expect(versions).toEqual(["2026-11-11", "2026-01-21"]);
+});
+
+it("rejects a ledger read on the default and both snapshot releases", async () => {
+  const { baseURL, versions } = await serveBalance(legacy);
+  const client = createClient({ baseURL });
+  await expect(client.getBillingBalance()).rejects.toBeInstanceOf(z.ZodError);
+  for (const version of ["2026-12-25", "2027-01-25"] as const) {
+    const result = await client.withVersion("2026-11-11").safeGetBillingBalance({ version });
+    expect(result.success).toBe(false);
+    expect(result.error).toBeInstanceOf(z.ZodError);
+  }
+  expect(versions).toEqual(["2026-12-25", "2026-12-25", "2027-01-25"]);
+});
+
+it("accepts a legacy response for an unlisted date without changing the client pin", async () => {
+  const { baseURL, versions } = await serveBalance(legacy);
+  const client = createClient({ baseURL, version: "2027-01-25" });
+  const data = await getBillingBalance(client, { version: "2099-01-01" });
+  expectTypeOf(data).toEqualTypeOf<BillingBalance>();
+  expect(data).toStrictEqual(legacy);
+  await expect(client.getBillingBalance()).rejects.toBeInstanceOf(z.ZodError);
+  expect(versions).toEqual(["2099-01-01", "2027-01-25"]);
 });
 
 it("sends a future date for one call without changing the client pin", async () => {
@@ -79,7 +121,7 @@ it("sends a future date for one call without changing the client pin", async () 
     data: snapshot,
   });
   await client.getBillingBalance();
-  expect(versions).toEqual([version, version, "2026-11-11"]);
+  expect(versions).toEqual([version, version, "2026-12-25"]);
 });
 
 it.each(["", "2027-02-29", "2028-2-01", "2028-04-31", "0000-01-01", "2028-02-29T00:00:00Z"])(

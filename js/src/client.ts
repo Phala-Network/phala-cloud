@@ -34,8 +34,10 @@ export const SUPPORTED_API_VERSIONS = [
   "2026-05-22",
   "2026-06-23",
   "2026-11-11",
+  "2026-12-25",
+  "2027-01-25",
 ] as const satisfies readonly ApiVersion[];
-export const DEFAULT_API_VERSION: DefaultApiVersion = "2026-11-11";
+export const DEFAULT_API_VERSION: DefaultApiVersion = "2026-12-25";
 const logger = debug("phala::api-client");
 
 type BoundActions<A> = {
@@ -772,7 +774,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    *
    * @example
    * ```typescript
-   * const client = createClient(); // defaults to 2026-05-22
+   * const client = createClient(); // defaults to 2026-12-25
    * const legacyClient = client.withVersion("2025-10-28");
    * const data = await getCvmInfo(legacyClient, { id: "xxx" });
    * ```

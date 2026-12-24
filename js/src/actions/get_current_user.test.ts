@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createServer } from "node:http";
+import { describe, it, expect, expectTypeOf, vi, beforeEach, onTestFinished } from "vitest";
+import { createClient, type CurrentUserV20270125 } from "../index";
 import { type Client } from "../client";
 import {
   getCurrentUser,
@@ -53,6 +55,41 @@ function createMockClient(version: string = "2026-01-21"): Partial<Client> {
     config: { version } as Client["config"],
   };
 }
+
+it("requests identity without credits only on the explicit identity release", async () => {
+  const { user, workspace } = mockAuthResponse;
+  const identity = { user, workspace, features: [], principal_type: "service_account" };
+  const versions: (string | undefined)[] = [];
+  const server = createServer((request, response) => {
+    if (request.method !== "GET" || request.url !== "/auth/me") {
+      response.writeHead(404).end();
+      return;
+    }
+    const version = request.headersDistinct["x-phala-version"]?.[0];
+    versions.push(version);
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(version === "2027-01-25" ? identity : mockAuthResponse));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing server address");
+  const client = createClient({ baseURL: `http://127.0.0.1:${address.port}` });
+  const preview = client.withVersion("2027-01-25");
+  const data = await preview.getCurrentUser();
+  expectTypeOf(data).toEqualTypeOf<CurrentUserV20270125>();
+  expect(data).toStrictEqual(identity);
+  const current = await client.getCurrentUser();
+  expectTypeOf(current).toEqualTypeOf<AuthResponse>();
+  expect(current).toStrictEqual(mockAuthResponse);
+  const previous = await preview.withVersion("2026-11-11").getCurrentUser();
+  expectTypeOf(previous).toEqualTypeOf<AuthResponse>();
+  expect(previous).toStrictEqual(mockAuthResponse);
+  expect(versions).toEqual(["2027-01-25", "2026-12-25", "2026-11-11"]);
+});
 
 describe("getCurrentUser", () => {
   let mockClient: Partial<Client>;

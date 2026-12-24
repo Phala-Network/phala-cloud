@@ -2,6 +2,7 @@
 export {
   createClient as createBaseClient,
   type Client as BaseClient,
+  DEFAULT_API_VERSION,
   SUPPORTED_API_VERSIONS,
 } from "./client";
 export { createClient, type Client } from "./create-client";

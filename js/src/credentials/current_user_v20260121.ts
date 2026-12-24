@@ -75,3 +75,7 @@ export const CurrentUserV20260121Schema = z
   .passthrough();
 
 export type CurrentUserV20260121 = z.infer<typeof CurrentUserV20260121Schema>;
+
+// Identity responses no longer include billing information from 2027-01-25.
+export const CurrentUserV20270125Schema = CurrentUserV20260121Schema.omit({ credits: true });
+export type CurrentUserV20270125 = z.infer<typeof CurrentUserV20270125Schema>;

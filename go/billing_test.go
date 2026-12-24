@@ -26,14 +26,14 @@ func TestGetBillingBalance(t *testing.T) {
 		want    BillingBalance
 	}{
 		{
-			name: "ledger", version: DefaultAPIVersion, payload: legacyBalanceJSON,
+			name: "ledger", version: "2026-11-11", payload: legacyBalanceJSON,
 			want: BillingBalance{
 				Balance: String("3.379184"), GrantedBalance: "0", Tier: "LEVEL_1",
 				IsPostPaid: Bool(false), OutstandingAmount: String("1"),
 			},
 		},
 		{
-			name: "stale", version: "2099-01-01", payload: staleBalanceJSON,
+			name: "stale", payload: staleBalanceJSON,
 			want: BillingBalance{
 				Balance: String("-0.000078"), GrantedBalance: "0.500000", Tier: "LEVEL_1",
 				BalanceStatus: String("available"), BalanceMode: String("one_balance"), Currency: String("USD"),
@@ -42,7 +42,7 @@ func TestGetBillingBalance(t *testing.T) {
 			},
 		},
 		{
-			name: "unavailable", version: "2099-01-01",
+			name: "unavailable", version: "2027-01-25",
 			payload: `{
 				"balance":null,"balance_status":"unavailable","balance_mode":"one_balance","currency":"USD",
 				"workspace_balance":"3.379184","granted_balance":"0","billing_mode":"post_paid",
@@ -57,7 +57,7 @@ func TestGetBillingBalance(t *testing.T) {
 			},
 		},
 		{
-			name: "zero", version: "2099-01-01",
+			name: "zero", version: "2026-12-25",
 			payload: `{
 				"balance":"0","balance_status":"available","balance_mode":"standard","currency":"USD",
 				"workspace_balance":"0","granted_balance":"0","billing_mode":"prepaid",
@@ -74,15 +74,19 @@ func TestGetBillingBalance(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			client, seen := recordingServer(t, http.StatusOK, tt.payload)
-			if tt.version != DefaultAPIVersion {
+			if tt.version != "" {
 				WithAPIVersion(tt.version)(client)
 			}
 			result, err := client.GetBillingBalance(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
+			wantVersion := tt.version
+			if wantVersion == "" {
+				wantVersion = "2026-12-25"
+			}
 			if len(*seen) != 1 || (*seen)[0].method != http.MethodGet || (*seen)[0].path != "/billing/balance" ||
-				(*seen)[0].header.Get("X-Phala-Version") != tt.version {
+				(*seen)[0].header.Get("X-Phala-Version") != wantVersion {
 				t.Fatalf("unexpected request: %+v", *seen)
 			}
 			if !reflect.DeepEqual(result, &tt.want) {
@@ -135,10 +139,33 @@ func TestGetBillingBalanceMalformedResponse(t *testing.T) {
 	}
 }
 
+func TestDefaultAuthKeepsCredits(t *testing.T) {
+	client, seen := recordingServer(t, http.StatusOK, `{"credits":{"balance":"0","is_post_paid":false}}`)
+	me, err := client.GetCurrentUser(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (*seen)[0].header.Get("X-Phala-Version"); got != "2026-12-25" {
+		t.Fatalf("unexpected auth version: %q", got)
+	}
+	want := CreditsInfo{Balance: String("0"), IsPostPaid: Bool(false)}
+	if !reflect.DeepEqual(me.Credits, want) {
+		t.Fatalf("credits = %+v, want %+v", me.Credits, want)
+	}
+}
+
 func TestMissingAuthCreditsAreNotZero(t *testing.T) {
-	client, _ := recordingServer(t, http.StatusOK, `{"workspace":{"tier":"LEVEL_1"}}`)
+	client, seen := recordingServer(t, http.StatusOK, `{"workspace":{"tier":"LEVEL_1"}}`)
+	WithAPIVersion("2027-01-25")(client)
 	me, err := client.GetCurrentUser(context.Background())
 	if err != nil || me.Workspace.Tier != "LEVEL_1" || me.Credits.Balance != nil || me.Credits.IsPostPaid != nil {
 		t.Fatalf("unexpected auth: %+v, %v", me, err)
+	}
+	if got := (*seen)[0].header.Get("X-Phala-Version"); got != "2027-01-25" {
+		t.Fatalf("unexpected auth version: %q", got)
+	}
+	encoded, err := json.Marshal(me)
+	if err != nil || strings.Contains(string(encoded), `"credits"`) {
+		t.Fatalf("auth without credits: %s, %v", encoded, err)
 	}
 }

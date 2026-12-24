@@ -2,7 +2,10 @@ import { z } from "zod";
 import { type Client, type SafeResult } from "../client";
 import type { ApiVersion } from "../types/client";
 import type { GetCurrentUserResponse } from "../types/version-mappings";
-import { CurrentUserV20260121Schema } from "../credentials/current_user_v20260121";
+import {
+  CurrentUserV20260121Schema,
+  CurrentUserV20270125Schema,
+} from "../credentials/current_user_v20260121";
 import { CurrentUserV20251028Schema } from "../credentials/current_user_v20251028";
 
 /**
@@ -10,14 +13,15 @@ import { CurrentUserV20251028Schema } from "../credentials/current_user_v2025102
  *
  * Returns information about the current authenticated user.
  * The response format depends on the API version:
- * - v20260121 (default): Three-layer structure with `user`, `workspace`, and optional `credits`
+ * - 2027-01-25: Identity without billing information
+ * - 2026-01-21 through 2026-12-25 (default): Three-layer structure with `user`, `workspace`, and optional `credits`
  * - v20251028 (legacy): Flat structure with all fields at top level
  *
  * @example
  * ```typescript
  * import { createClient, getCurrentUser } from '@phala/cloud'
  *
- * // Default (v20260121) - three-layer response
+ * // Default (2026-12-25) - three-layer response
  * const client = createClient({ apiKey: 'your-api-key' })
  * const auth = await getCurrentUser(client)
  * console.log(auth.user.username)
@@ -75,6 +79,7 @@ export {
 // --- Version-aware schema selection ---
 
 function getSchemaForVersion(version: ApiVersion) {
+  if (version === "2027-01-25") return CurrentUserV20270125Schema;
   return version === "2025-10-28" ? CurrentUserV20251028Schema : CurrentUserV20260121Schema;
 }
 

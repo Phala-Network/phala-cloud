@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from phala_cloud import (
+    DEFAULT_API_VERSION,
     ApiError,
     AsyncPhalaCloud,
     CvmIdRequest,
@@ -86,7 +87,7 @@ def test_sync_detail_and_gpu_status() -> None:
         assert gpu.compose_file == {"name": "test"}
         client.get_cvm_info({"id": "cpu", "include_compose": False})
         assert requests[-1].url.params["include_compose"] == "false"
-        assert all(r.headers["x-phala-version"] == "2026-11-11" for r in requests)
+        assert all(r.headers["x-phala-version"] == DEFAULT_API_VERSION for r in requests)
         assert get_cvm_gpu_status(client, {"id": "gpu"}).observed[0].cc_mode == "unknown"
         assert client.get_cvm_gpu_status({"id": "unavailable"}).observed is None
         with pytest.raises(ApiError) as exc:

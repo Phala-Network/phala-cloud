@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from datetime import date
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, TypeVar, get_args
 
 import httpx
 from pydantic import BaseModel, TypeAdapter
@@ -45,15 +45,17 @@ from .models import (
 from .result import SafeResult
 from .user_agent import default_user_agent
 
-ApiVersion = Literal["2025-10-28", "2026-01-21", "2026-05-22", "2026-06-23", "2026-11-11"]
-SUPPORTED_API_VERSIONS: tuple[ApiVersion, ...] = (
+ApiVersion = Literal[
     "2025-10-28",
     "2026-01-21",
     "2026-05-22",
     "2026-06-23",
     "2026-11-11",
-)
-DEFAULT_API_VERSION: ApiVersion = "2026-11-11"
+    "2026-12-25",
+    "2027-01-25",
+]
+SUPPORTED_API_VERSIONS: tuple[ApiVersion, ...] = get_args(ApiVersion)
+DEFAULT_API_VERSION: ApiVersion = "2026-12-25"
 DEFAULT_BASE_URL = "https://cloud-api.phala.com/api/v1"
 # Per-request HTTP timeout, matching the JS and Go SDKs. Provisioning and
 # attestation calls routinely exceed the previous 30s.

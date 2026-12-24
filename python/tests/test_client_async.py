@@ -7,6 +7,7 @@ from phala_cloud.models.auth import CurrentUserV20260121
 async def test_get_current_user_without_credits() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v1/auth/me"
+        assert request.headers["X-Phala-Version"] == "2027-01-25"
         return httpx.Response(
             200,
             json={
@@ -27,7 +28,7 @@ async def test_get_current_user_without_credits() -> None:
     async with httpx.AsyncClient(
         base_url="https://example.com/api/v1", transport=httpx.MockTransport(handler)
     ) as raw:
-        me = await AsyncPhalaCloud(http_client=raw).get_current_user()
+        me = await AsyncPhalaCloud(http_client=raw, version="2027-01-25").get_current_user()
         assert isinstance(me, CurrentUserV20260121)
         assert me.user.username == "alice"
         assert me.credits is None

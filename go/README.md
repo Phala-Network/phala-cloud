@@ -81,9 +81,17 @@ client, err := phala.NewClient(
 )
 ```
 
-`WithAPIVersion` must be `YYYY-MM-DD`. Go types follow the default version (`2026-11-11`) and the pinned `*V20260121` methods. Other well-formed dates are sent as-is; the server ignores unknown versions and answers with the latest shapes.
+`WithAPIVersion` must be `YYYY-MM-DD`. The SDK sends `X-Phala-Version: 2026-12-25` by default. Methods pinned to a specific version, such as `*V20260121`, override this setting.
 
 The default User-Agent is `phala-cloud-sdk-go/<version> go/<go version>`. `DefaultUserAgent()` returns that value so wrappers can prepend their own product token. `WithUserAgent` replaces it. A `User-Agent` set with `WithHeader` wins over both.
+
+## How do I request a balance snapshot?
+
+Call `client.GetBillingBalance(ctx)` with `usage:read` permission. The default API version returns a balance snapshot. If `Balance` is `nil`, the balance is unavailable, not zero.
+
+To preview either version, pass its exact date to `phala.NewClient`. With `phala.WithAPIVersion("2026-12-25")`, `GetCurrentUser` still returns credits. With `phala.WithAPIVersion("2027-01-25")`, the response omits credits and the fields in `Credits` are `nil`. Both versions return balance snapshots.
+
+For the legacy workspace balance, use `phala.WithAPIVersion("2026-11-11")`.
 
 ## Does the SDK follow redirects?
 
@@ -146,8 +154,7 @@ _, err = client.ShutdownCVM(ctx, "cvm-id")
 err = client.DeleteCVM(ctx, "cvm-id")
 ```
 
-API version `2026-11-11` is the default. To use an older version, set it explicitly with `phala.WithAPIVersion("2026-06-23")`.
-CVM details omit `compose_file` by default in the new version. To include it:
+From API version `2026-11-11`, CVM details omit `compose_file` by default. To include it:
 
 ```go
 includeCompose := true

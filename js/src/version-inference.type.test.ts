@@ -35,11 +35,10 @@ describe("versioned client type inference", () => {
       expectTypeOf(client.config.version).toEqualTypeOf<"2025-10-28">();
     });
 
-    it("should default to latest version when no version specified", () => {
+    it("defaults to the balance release rather than the identity preview", () => {
       const client = createClient({ apiKey: "test" });
 
-      // Default should be the latest supported version
-      expectTypeOf(client.config.version).toEqualTypeOf<"2026-05-22">();
+      expectTypeOf(client.config.version).toEqualTypeOf<"2026-12-25">();
     });
   });
 
