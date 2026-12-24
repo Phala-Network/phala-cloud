@@ -30,7 +30,7 @@ export const BillingBalanceSnapshotSchema = z
     outstanding_debt: amount.nullable(),
     unbilled_amount: amount.nullable(),
     is_stale: z.boolean(),
-    read_at: z.string().datetime({ offset: true }),
+    read_at: z.iso.datetime({ offset: true }),
   })
   .passthrough();
 
