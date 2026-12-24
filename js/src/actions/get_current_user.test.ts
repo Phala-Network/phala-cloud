@@ -63,12 +63,19 @@ describe("getCurrentUser", () => {
   });
 
   describe("v20260121 (default) - three-layer response", () => {
-    it.each([null, undefined])("keeps absent credits as %s", async (credits) => {
-      vi.mocked(mockClient.get!).mockResolvedValue({ ...mockAuthResponse, credits });
-      const result = await getCurrentUser(mockClient as Client);
-      expect(result.credits).toBe(credits);
-      expect(result.workspace.tier).toBe("PRO");
-    });
+    it.each([{ credits: null }, { credits: undefined }, {}])(
+      "preserves nullish or omitted credits: %o",
+      async (fields) => {
+        const { user, workspace } = mockAuthResponse;
+        const response = { user, workspace, ...fields };
+        vi.mocked(mockClient.get!).mockResolvedValue(response);
+        expect(await getCurrentUser(mockClient as Client)).toStrictEqual(response);
+        expect(await safeGetCurrentUser(mockClient as Client)).toStrictEqual({
+          success: true,
+          data: response,
+        });
+      },
+    );
 
     it("should call correct endpoint and return auth response", async () => {
       (mockClient.get as jest.Mock).mockResolvedValue(mockAuthResponse);

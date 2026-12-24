@@ -1,36 +1,142 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { createClient, getBillingBalance, safeGetBillingBalance } from "../index";
+import { createServer } from "node:http";
+import { expect, expectTypeOf, it, onTestFinished } from "vitest";
+import { z } from "zod";
+import {
+  AuthError,
+  type BillingBalance,
+  createClient,
+  getBillingBalance,
+  ApiVersionDateSchema,
+  safeGetBillingBalance,
+} from "../index";
 
-const snapshot = {
-  balance: "2.379184", balance_status: "available", balance_mode: "one_balance",
-  currency: "USD", workspace_balance: "3.379184", granted_balance: "0.000000",
-  billing_mode: "prepaid_auto_topup", outstanding_debt: "1.000000", unbilled_amount: null,
-  tier: "LEVEL_1", is_stale: true, read_at: "2026-01-01T00:00:00Z",
+const version = "2028-02-29";
+const legacy = {
+  balance: "3.379184",
+  granted_balance: "0",
+  is_post_paid: false,
+  outstanding_amount: "1.000000",
+  tier: "NEW_TIER",
+  extra: "legacy",
 };
-afterEach(() => vi.unstubAllGlobals());
+const snapshot = {
+  balance: "-0.000078",
+  balance_status: "available",
+  balance_mode: "one_balance",
+  currency: "USD",
+  workspace_balance: "0.999922",
+  granted_balance: "0.000000",
+  billing_mode: "prepaid_auto_topup",
+  outstanding_debt: "1.000000",
+  unbilled_amount: null,
+  tier: "NEW_TIER",
+  is_stale: true,
+  read_at: "2026-01-01T00:00:00.123456+00:00",
+  extra: { source: "snapshot" },
+};
 
-it("keeps the client pin and exact legacy ledger fields", async () => {
-  const legacy = { balance: "3.379184", granted_balance: "0", is_post_paid: false,
-    outstanding_amount: "1.000000", tier: "LEVEL_1" };
-  const fetch = vi.fn().mockResolvedValue(Response.json(legacy));
-  vi.stubGlobal("fetch", fetch);
-  const client = createClient({ version: "2026-01-21" });
-  expect(await client.getBillingBalance()).toEqual(legacy);
-  const [url, init] = fetch.mock.calls[0];
-  expect(String(url)).toMatch(/\/billing\/balance$/);
-  expect(new Headers(init.headers).get("X-Phala-Version")).toBe("2026-01-21");
+async function serveBalance(body: unknown, status = 200) {
+  const versions: (string | string[] | undefined)[] = [];
+  const server = createServer((request, response) => {
+    if (request.method !== "GET" || request.url !== "/billing/balance") {
+      response.writeHead(404).end();
+      return;
+    }
+    versions.push(request.headers["x-phala-version"]);
+    response.writeHead(status, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing server address");
+  return { baseURL: `http://127.0.0.1:${address.port}`, versions };
+}
+
+it("keeps default and known pins and preserves additive legacy fields", async () => {
+  const { baseURL, versions } = await serveBalance(legacy);
+  const client = createClient({ baseURL });
+  expectTypeOf(client.config.version).toEqualTypeOf<"2026-11-11">();
+  expect(await client.getBillingBalance()).toStrictEqual(legacy);
+  const older = client.withVersion("2026-01-21");
+  expectTypeOf(older.config.version).toEqualTypeOf<"2026-01-21">();
+  expect(await getBillingBalance(older)).toStrictEqual(legacy);
+  expect(versions).toEqual(["2026-11-11", "2026-01-21"]);
 });
 
-it("preserves nullable balances and rejects missing snapshot fields", async () => {
+it("sends a future date for one call without changing the client pin", async () => {
+  const { baseURL, versions } = await serveBalance(snapshot);
+  const client = createClient({ baseURL });
+  expect(ApiVersionDateSchema.safeParse(version).success).toBe(true);
+  const data = await client.getBillingBalance({ version });
+  expectTypeOf(data).toEqualTypeOf<BillingBalance>();
+  expect(data).toStrictEqual(snapshot);
+  expect(await safeGetBillingBalance(client, { version })).toMatchObject({
+    success: true,
+    data: snapshot,
+  });
+  await client.getBillingBalance();
+  expect(versions).toEqual([version, version, "2026-11-11"]);
+});
+
+it.each(["", "2027-02-29", "2028-2-01", "2028-04-31", "0000-01-01", "2028-02-29T00:00:00Z"])(
+  "rejects invalid version %j before making a request",
+  async (version) => {
+    const { baseURL, versions } = await serveBalance(snapshot);
+    const client = createClient({ baseURL });
+    expect(ApiVersionDateSchema.safeParse(version).success).toBe(false);
+    await expect(getBillingBalance(client, { version })).rejects.toBeInstanceOf(z.ZodError);
+    const result = await client.safeGetBillingBalance({ version });
+    expect(result.error).toBeInstanceOf(z.ZodError);
+    expect(versions).toEqual([]);
+  },
+);
+
+it("preserves custom schema inference and raw responses with a version override", async () => {
+  const { baseURL, versions } = await serveBalance(snapshot);
+  const client = createClient({ baseURL });
+  const schema = z.object({ balance: z.string() });
+  const data = await getBillingBalance(client, { version, schema });
+  expectTypeOf(data).toEqualTypeOf<{ balance: string }>();
+  expect(data).toStrictEqual({ balance: snapshot.balance });
+  const raw = await client.safeGetBillingBalance({ version, schema: false });
+  expectTypeOf(raw.data).toBeUnknown();
+  expect(raw).toStrictEqual({ success: true, data: snapshot });
+  expect(versions).toEqual([version, version]);
+});
+
+it("preserves unavailable balances as null", async () => {
   const unavailable = { ...snapshot, balance: null, balance_status: "unavailable", is_stale: false };
-  vi.stubGlobal("fetch", vi.fn()
-    .mockResolvedValueOnce(Response.json(snapshot))
-    .mockResolvedValueOnce(Response.json(unavailable))
-    .mockResolvedValueOnce(Response.json({ ...snapshot, unbilled_amount: undefined }))
-    .mockResolvedValueOnce(Response.json({ detail: "usage:read required" }, { status: 403 })));
-  const client = createClient();
-  expect(await getBillingBalance(client)).toEqual(snapshot);
-  expect(await client.safeGetBillingBalance()).toMatchObject({ success: true, data: unavailable });
-  expect((await safeGetBillingBalance(client)).success).toBe(false);
-  expect(await client.safeGetBillingBalance()).toMatchObject({ success: false, error: { status: 403 } });
+  const { baseURL } = await serveBalance(unavailable);
+  const result = await createClient({ baseURL }).safeGetBillingBalance({ version });
+  expect(result).toStrictEqual({ success: true, data: unavailable });
+});
+
+it.each([
+  ["balance", 2.37],
+  ["is_stale", "true"],
+  ["unbilled_amount", undefined],
+] as const)("reports a validation error for invalid or missing %s", async (field, value) => {
+  const { baseURL } = await serveBalance({ ...snapshot, [field]: value });
+  const result = await safeGetBillingBalance(createClient({ baseURL }), { version });
+  expect(result.success).toBe(false);
+  expect(result.error).toBeInstanceOf(z.ZodError);
+  if (!(result.error instanceof z.ZodError)) throw new Error("Expected a validation error");
+  const issue = result.error.issues[0];
+  expect(issue?.code).toBe("invalid_union");
+  if (issue?.code === "invalid_union") {
+    expect(issue.errors[0]).toMatchObject([{ code: "invalid_type", path: [field] }]);
+  }
+});
+
+it("reports HTTP 403 as an authorization error rather than a validation error", async () => {
+  const { baseURL, versions } = await serveBalance({ detail: "usage:read required" }, 403);
+  const result = await createClient({ baseURL }).safeGetBillingBalance({ version });
+  expect(result.success).toBe(false);
+  expect(result.error).toBeInstanceOf(AuthError);
+  expect(result.error).toMatchObject({ status: 403, detail: "usage:read required" });
+  expect(versions).toEqual([version]);
 });

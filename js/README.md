@@ -119,6 +119,14 @@ The SDK enforces `redirect: "manual"` at the fetch boundary, even if configurati
 - `client.safePatch<T>(request, body?, options?): Promise<SafeResult<T>>`
 - `client.safeDelete<T>(request, options?): Promise<SafeResult<T>>`
 
+### How do I read the workspace balance?
+
+Call `client.getBillingBalance()` with a key that has `usage:read`. The default API version (`2026-11-11`) returns the workspace ledger balance.
+
+To request a balance snapshot, pass the published snapshot API date (`YYYY-MM-DD`) to `client.getBillingBalance({ version })` or `client.safeGetBillingBalance({ version })`. Use this option instead of setting an unknown date on `createClient`. Only the balance request uses that date. The SDK checks the date format and leaves version support to the server.
+
+Amounts are decimal strings. A snapshot with `balance: null` means the balance is unavailable, not zero.
+
 ### How do I get an encryption key after on-chain registration?
 
 Use `waitForAppEnvEncryptPubKey` to wait for the app's registration to finalize.

@@ -51,7 +51,6 @@ describe.skipIf(skipIntegrationTests)("getCurrentUser Integration Tests", () => 
       expect(result).toBeDefined();
       expect(result.user).toBeDefined();
       expect(result.workspace).toBeDefined();
-      expect(result.credits).toBeDefined();
 
       // User layer
       expect(typeof result.user.username).toBe("string");
@@ -69,10 +68,11 @@ describe.skipIf(skipIntegrationTests)("getCurrentUser Integration Tests", () => 
       expect(typeof result.workspace.tier).toBe("string");
       expect(typeof result.workspace.role).toBe("string");
 
-      // Credits layer
-      expect(typeof result.credits.balance).toBe("number");
-      expect(typeof result.credits.granted_balance).toBe("number");
-      expect(typeof result.credits.is_post_paid).toBe("boolean");
+      if (result.credits != null) {
+        expect(["string", "number"]).toContain(typeof result.credits.balance);
+        expect(["string", "number"]).toContain(typeof result.credits.granted_balance);
+        expect(typeof result.credits.is_post_paid).toBe("boolean");
+      }
 
       // Log results for debugging
       console.log("✅ User data fetched successfully:", {
@@ -80,7 +80,7 @@ describe.skipIf(skipIntegrationTests)("getCurrentUser Integration Tests", () => 
         email: result.user.email,
         workspace: result.workspace.name,
         tier: result.workspace.tier,
-        balance: result.credits.balance,
+        balance: result.credits?.balance,
       });
     }, 30000); // 30 second timeout
 
@@ -104,7 +104,9 @@ describe.skipIf(skipIntegrationTests)("getCurrentUser Integration Tests", () => 
         expect(typeof result.data.user.username).toBe("string");
         expect(typeof result.data.user.email).toBe("string");
         expect(typeof result.data.workspace.name).toBe("string");
-        expect(typeof result.data.credits.balance).toBe("number");
+        if (result.data.credits != null) {
+          expect(["string", "number"]).toContain(typeof result.data.credits.balance);
+        }
 
         console.log("✅ Safe user data fetched successfully:", {
           username: result.data.user.username,
