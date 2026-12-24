@@ -85,7 +85,10 @@ it("requests identity without credits only on the explicit identity release", as
   const current = await client.getCurrentUser();
   expectTypeOf(current).toEqualTypeOf<AuthResponse>();
   expect(current).toStrictEqual(mockAuthResponse);
-  expect(versions).toEqual(["2027-01-25", "2026-12-25"]);
+  const previous = await preview.withVersion("2026-11-11").getCurrentUser();
+  expectTypeOf(previous).toEqualTypeOf<AuthResponse>();
+  expect(previous).toStrictEqual(mockAuthResponse);
+  expect(versions).toEqual(["2027-01-25", "2026-12-25", "2026-11-11"]);
 });
 
 describe("getCurrentUser", () => {

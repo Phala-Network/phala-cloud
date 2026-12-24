@@ -32,7 +32,10 @@ import type {
   RefreshCvmInstanceIdsResponseV20260522,
 } from "../actions/cvms/refresh_cvm_instance_ids";
 import type { CurrentUserV20251028 } from "../credentials/current_user_v20251028";
-import type { CurrentUserV20260121, CurrentUserV20270125 } from "../credentials/current_user_v20260121";
+import type {
+  CurrentUserV20260121,
+  CurrentUserV20270125,
+} from "../credentials/current_user_v20260121";
 import type {
   DstackAppListResponseV20251028,
   DstackAppWithCvmResponseV20251028,
