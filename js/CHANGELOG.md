@@ -1,3 +1,22 @@
+## [0.9.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/js-v0.8.0...js-v0.9.0-beta.1) (2026-12-22)
+
+### feat
+
+- **cli:** make GPU rental fallback opt-in ([94b755d](https://github.com/Phala-Network/phala-cloud/commit/94b755d256c44c2832ceb3915f3a469eb769d1ac))
+- **domains:** upgrade dstack-ingress to 2.9 and add acme_profile support ([67493fc](https://github.com/Phala-Network/phala-cloud/commit/67493fcddd7cdc3551088a0daa39c6ee813c4ed1))
+- issue CVM SSH certificates in JavaScript, Python and Go ([c4442e0](https://github.com/Phala-Network/phala-cloud/commit/c4442e0217cc8c8f0152798bd29b659830b13440))
+- **sdk:** expose KMS policy separately from Cloud identity ([93a7686](https://github.com/Phala-Network/phala-cloud/commit/93a7686b544619b2b76387d85abd959038796149))
+- **sdk:** parse dns_setup_step and dns_checked_at on domains ([436e9d4](https://github.com/Phala-Network/phala-cloud/commit/436e9d42de287c8c27ddf31a4167871a838ec16a))
+- **sdk:** support GPU rental launch and payment stages ([de1b06f](https://github.com/Phala-Network/phala-cloud/commit/de1b06f595eeca0b806d7853774cc1d6ce6d4e19))
+
+### fix
+
+- restore SDK and CLI dependency checks ([e4aaeba](https://github.com/Phala-Network/phala-cloud/commit/e4aaeba7e58c8a6d904710f191a7863e299ab816))
+- **sdk:** contain GPU stage credentials across hooks and retries ([ad1ebc4](https://github.com/Phala-Network/phala-cloud/commit/ad1ebc4c1a34c3a03c901c7530f5c772a60efa12))
+- **sdk:** keep guest GPU polling separate from workspace requests ([2bc79c0](https://github.com/Phala-Network/phala-cloud/commit/2bc79c0df7367b4b3474291d1e261f59c825c1dd))
+- **sdk:** preserve GPU stage request hooks and sanitize errors ([e84108d](https://github.com/Phala-Network/phala-cloud/commit/e84108dc0dfb6b5192d9dc91e9b03599634d091f))
+- **sdk:** protect GPU rental stage credentials and complete the API ([d701594](https://github.com/Phala-Network/phala-cloud/commit/d701594d212212a6b0ccdbc1b76609bebbfb0d9d))
+- **sdk:** reject unknown GPU rental options ([2284eb9](https://github.com/Phala-Network/phala-cloud/commit/2284eb97b6409485b5b6b0c0a0822a44bb46dfaf))
 ## [0.8.0](https://github.com/Phala-Network/phala-cloud/compare/js-v0.7.0...js-v0.8.0) (2026-12-09)
 
 ### ⚠ BREAKING CHANGE
