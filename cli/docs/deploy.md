@@ -210,10 +210,10 @@ $ phala deploy --instance-type h200.small
 
 A new CVM on a GPU instance type is placed as a GPU rental order with default terms (on demand). If your workspace has reserved GPUs, the CVM is created on them directly, as with any other instance type. The CLI looks the instance type up in the catalog (`phala instance-types`); a type the catalog does not list, or a catalog the CLI cannot read, deploys without an order.
 
-Before the order is placed, the CLI prints the hourly rate, the upfront charge (provisioning fee and prepaid usage) and your available balance; when the balance falls short, it says how much goes to a payment link. In an interactive terminal it then asks `Place this GPU rental order? [y/N]`; any answer but yes stops the deployment before anything is charged. `--yes` skips the question. With `--json`, or when the CLI does not run in a terminal (for example in a script), it does not ask.
+Before the order is placed, the CLI prints the hourly rate, the upfront charge (provisioning fee and prepaid usage) and your available balance; when the balance does not cover the upfront charge, it says the full upfront charge is paid by card through a payment link and the balance is not used. In an interactive terminal it then asks `Place this GPU rental order? [y/N]`; any answer but yes stops the deployment before anything is charged. `--yes` skips the question. With `--json`, or when the CLI does not run in a terminal (for example in a script), it does not ask.
 
 - If your balance covers the upfront charge, the order is placed at once.
-- If it does not, the CLI prints a payment link. Open it in a browser and pay; the CLI waits until the payment is confirmed or the link expires.
+- If it does not, nothing is taken from your balance. The CLI prints a payment link for the full upfront charge, paid by card. Open it in a browser and pay; the CLI waits until the payment is confirmed or the link expires.
 - With `--json`, the CLI does not wait. It prints the payment details and exits with code 3 (see [Exit codes](#exit-codes)). Nothing is ordered until the link is paid.
 
 ```json
@@ -241,6 +241,8 @@ Once the order is placed, the CLI prints the order ID and how to check it, and e
 ```bash
 $ phala api /gpu-rental/orders/<order-id>
 ```
+
+If the deploy used a profile other than the current one (`--profile`, `PHALA_CLOUD_PROFILE` or `profile` in `phala.toml`), both printed commands, this one and `check_orders_command` in the `--json` output, carry `--profile <name>`, so they query the same workspace as the deploy.
 
 `--generate-launch-token` also deploys without a rental order, because a rental launch accepts only a launch token you supply (`--launch-token`); passing `--gpu-rental` with it is refused by Phala Cloud. Pass `--no-gpu-rental` to deploy without a rental order; without reserved or free GPUs that deployment fails. Placing an order needs a verified account and, for an API key with scopes, the `gpu_rental:write` scope.
 

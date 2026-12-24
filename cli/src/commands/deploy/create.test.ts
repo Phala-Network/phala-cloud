@@ -284,6 +284,8 @@ let respondCommit: (() => Response | Promise<Response>) | undefined;
 let rpcCalls: string[] = [];
 // Set to run deploy in an interactive terminal that answers prompts with it.
 let terminalAnswer: string | undefined;
+/** The global --profile a test deploys with; undefined deploys under the current profile. */
+let globalProfile: string | undefined;
 
 beforeAll(async () => {
 	server = Bun.serve({
@@ -407,6 +409,7 @@ afterEach(() => {
 	respondCommit = undefined;
 	rpcCalls = [];
 	terminalAnswer = undefined;
+	globalProfile = undefined;
 });
 
 async function deploy(
@@ -426,7 +429,10 @@ async function deploy(
 		},
 		rawFlags: parseCommandArguments(argv, deployCommandMeta.options).flags,
 		projectConfig,
-		globalOptions: { timeout: timeoutSeconds },
+		globalOptions: {
+			timeout: timeoutSeconds,
+			...(globalProfile !== undefined ? { profile: globalProfile } : {}),
+		},
 		cvmId: cvmId ? { id: cvmId } : undefined,
 		stdin: { isTTY: false },
 		stdout: {
@@ -1781,7 +1787,7 @@ describe("phala deploy (create)", () => {
 		},
 	);
 
-	test("says before confirming that a shortfall goes to a payment link", async () => {
+	test("says before confirming that a short balance means the full charge goes to a card", async () => {
 		provisionOverride = {
 			gpu_rental_quote: {
 				...RENTAL_QUOTE,
@@ -1799,8 +1805,9 @@ describe("phala deploy (create)", () => {
 		});
 
 		const notice =
-			"Your available balance is $2.00; the remaining $5.98 is paid through a payment link.";
+			"Your available balance ($2.00) does not cover it, so the full upfront charge of $7.98 is paid by card through a payment link. Your balance is not used.";
 		expect(stderr).toContain(notice);
+		expect(stderr).not.toContain("$5.98");
 		expect(stderr.indexOf(notice)).toBeLessThan(
 			stderr.indexOf("Place this GPU rental order?"),
 		);
@@ -1939,6 +1946,18 @@ describe("phala deploy (create)", () => {
 		});
 	});
 
+	test("with --json and --profile names the profile in the order check command", async () => {
+		globalProfile = "team-b";
+		respondCommit = () => requireGpuRentalPayment(Date.now() + 60_000);
+
+		const { exitCode } = await deployGpuFromFlags(["--gpu-rental"]);
+
+		expect(exitCode).toBe(3);
+		expect(JSON.parse(stdout).check_orders_command).toBe(
+			"phala api /gpu-rental/orders --profile team-b",
+		);
+	});
+
 	test.each([
 		"https://elsewhere.example/api/v1/gpu-rental/stages/token/status",
 		"/api/v1/gpu-rental/stages/token/status?next=//elsewhere.example",
@@ -1975,7 +1994,20 @@ describe("phala deploy (create)", () => {
 		expect(exitCode).toBe(0);
 		expect(JSON.parse(stdout)).toEqual({ success: true, ...order });
 		expect(stderr).toContain(CHECK_ORDER);
+		expect(stderr).not.toContain("--profile");
 		expect(requests.filter((r) => r.method === "GET")).toEqual([]);
+	});
+
+	test("names the --profile the deploy used in how to check the order", async () => {
+		globalProfile = "team-b";
+		respondCommit = () => Response.json(PLACED_ORDER);
+
+		const { exitCode } = await deploy({ compose: composePath });
+
+		expect(exitCode).toBe(0);
+		expect(stderr).toContain(
+			`Check it later with: ${CHECK_ORDER} --profile team-b`,
+		);
 	});
 
 	test.each([
