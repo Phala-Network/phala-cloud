@@ -382,6 +382,39 @@ describe("defineAction - error handling (common for all actions)", () => {
     expect(result.error.status).toBe(503);
   });
 
+  it("safeAction preserves status-bearing errors without isRequestError", async () => {
+    const schema = z.object({ ok: z.boolean() });
+    const httpError = Object.assign(new Error("Conflict"), {
+      status: 409,
+      code: "CVM_BUSY",
+    });
+    const { safeAction: simpleSafe } = defineSimpleAction(schema, async () => {
+      throw httpError;
+    });
+    const { safeAction: paramSafe } = defineAction<
+      { id: string },
+      typeof schema
+    >(schema, async () => {
+      throw httpError;
+    });
+    const client = createClient({
+      apiKey: "test",
+      baseURL: "https://test.com",
+    });
+
+    const simpleResult = await simpleSafe(client);
+    assert(simpleResult.success === false);
+    expect(simpleResult.error).toBe(httpError);
+    assert("status" in simpleResult.error);
+    expect(simpleResult.error.status).toBe(409);
+
+    const paramResult = await paramSafe(client, { id: "cvm-1" });
+    assert(paramResult.success === false);
+    expect(paramResult.error).toBe(httpError);
+    assert("status" in paramResult.error);
+    expect(paramResult.error.status).toBe(409);
+  });
+
   it("safeAction should preserve ZodError with issues field", async () => {
     const schema = z.object({
       email: z.string().email(),
