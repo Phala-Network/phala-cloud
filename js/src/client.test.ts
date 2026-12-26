@@ -1,4 +1,4 @@
-import { describe, expect, test, vi, beforeEach, afterEach } from "vitest";
+import { assert, describe, expect, test, vi, beforeEach, afterEach } from "vitest";
 import { createClient, Client } from "./client";
 import { type SafeResult, type ClientConfig } from "./types";
 import { PhalaCloudError, RequestError } from "./utils";
@@ -173,6 +173,14 @@ describe("ClientConfig", () => {
 	});
 });
 
+function createdHeaders(): Headers {
+	const call = vi.mocked(ofetch.create).mock.calls[0];
+	assert.isDefined(call);
+	const headers = call[0]?.headers;
+	assert.instanceOf(headers, Headers);
+	return headers;
+}
+
 describe("Client", () => {
 	let mockFetchInstance: any;
 	let client: Client;
@@ -221,7 +229,7 @@ describe("Client", () => {
 				}),
 				expect.objectContaining({ fetch: expect.any(Function) }),
 			);
-			const headers = vi.mocked(ofetch.create).mock.calls[0][0].headers as Headers;
+			const headers = createdHeaders();
 			expect(headers.get("X-API-Key")).toBe("test-key");
 			expect(headers.get("Content-Type")).toBe("application/json");
 			expect(headers.get("Custom")).toBe("header");
@@ -250,7 +258,7 @@ describe("Client", () => {
 				}),
 				expect.objectContaining({ fetch: expect.any(Function) }),
 			);
-			const headers = vi.mocked(ofetch.create).mock.calls[0][0].headers as Headers;
+			const headers = createdHeaders();
 			expect(headers.get("X-API-Key")).toBe("test-key");
 			expect(headers.get("Content-Type")).toBe("application/json");
 
@@ -265,7 +273,7 @@ describe("Client", () => {
 		test("sets the default SDK User-Agent", () => {
 			vi.clearAllMocks();
 			createClient({ apiKey: "test-key" });
-			const headers = vi.mocked(ofetch.create).mock.calls[0][0].headers as Headers;
+			const headers = createdHeaders();
 			expect(headers.get("User-Agent")).toBe(defaultUserAgent());
 		});
 
@@ -275,7 +283,7 @@ describe("Client", () => {
 				apiKey: "test-key",
 				headers: { "User-Agent": "MyApp/1.0" },
 			});
-			const headers = vi.mocked(ofetch.create).mock.calls[0][0].headers as Headers;
+			const headers = createdHeaders();
 			expect(headers.get("User-Agent")).toBe("MyApp/1.0");
 		});
 	});
@@ -624,10 +632,10 @@ describe("Type safety and API design", () => {
 });
 
 describe("Client Event System", () => {
-	let mockFetchInstance: ReturnType<typeof vi.fn>;
+	let mockFetchInstance: ReturnType<typeof vi.fn<typeof ofetch>>;
 
 	beforeEach(() => {
-		mockFetchInstance = vi.fn();
+		mockFetchInstance = vi.fn<typeof ofetch>();
 		Object.assign(mockFetchInstance, {
 			raw: async (...args: Parameters<typeof ofetch.raw>) => ({
 				status: 200,
@@ -660,6 +668,7 @@ describe("Client Event System", () => {
 
 		await expect(client.get("/test")).rejects.toThrow();
 		expect(errorHandler).toHaveBeenCalledOnce();
+		assert.isDefined(errorHandler.mock.calls[0]);
 		expect(errorHandler.mock.calls[0][0]).toHaveProperty("status", 404);
 	});
 
@@ -677,6 +686,7 @@ describe("Client Event System", () => {
 
 		await expect(client.post("/test", {})).rejects.toThrow();
 		expect(wildcardHandler).toHaveBeenCalledOnce();
+		assert.isDefined(wildcardHandler.mock.calls[0]);
 		expect(wildcardHandler.mock.calls[0][0]).toBe("error");
 	});
 

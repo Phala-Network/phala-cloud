@@ -4,7 +4,7 @@
  * These tests verify that the correct schema is used based on API version.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { assert, describe, it, expect, vi, beforeEach } from "vitest";
 import { createClient } from "./create-client";
 import {
   AppCvmsBatchIsAllowedResponseSchema,
@@ -269,6 +269,7 @@ describe("version-based schema validation", () => {
         PaginatedCvmInfosV20251028Schema.safeParse(mockCvmListV20251028);
       expect(result.success).toBe(true);
       if (result.success) {
+        assert.isDefined(result.data.items[0]);
         expect(result.data.items[0].node?.region_identifier).toBe("us-east-1");
       }
     });
@@ -326,6 +327,7 @@ describe("version-based schema validation", () => {
         PaginatedCvmInfosV20260121Schema.safeParse(mockCvmListV20260121);
       expect(result.success).toBe(true);
       if (result.success) {
+        assert.isDefined(result.data.items[0]);
         expect(result.data.items[0].node_info?.region).toBe("us-east-1");
       }
     });

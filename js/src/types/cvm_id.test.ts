@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   CvmIdObjectSchema,
@@ -39,7 +39,9 @@ describe("CvmIdObjectSchema", () => {
     const result = CvmIdObjectSchema.safeParse({ uuid: "invalid-uuid" });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues[0].message).toContain("Invalid UUID format");
+      const [issue] = result.error.issues;
+      assert.isDefined(issue);
+      expect(issue.message).toContain("Invalid UUID format");
     }
   });
 
@@ -79,7 +81,9 @@ describe("CvmIdObjectSchema", () => {
     const result = CvmIdObjectSchema.safeParse({ name: "app" });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues[0].message).toContain("5-63 characters");
+      const [issue] = result.error.issues;
+      assert.isDefined(issue);
+      expect(issue.message).toContain("5-63 characters");
     }
   });
 
@@ -142,7 +146,9 @@ describe("refineCvmId", () => {
     const result = TestSchema.safeParse({ other_field: "value" });
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues[0].message).toContain("One of id, uuid, app_id, instance_id, or name must be provided");
+      const [issue] = result.error.issues;
+      assert.isDefined(issue);
+      expect(issue.message).toContain("One of id, uuid, app_id, instance_id, or name must be provided");
     }
   });
 
@@ -150,7 +156,9 @@ describe("refineCvmId", () => {
     const result = TestSchema.safeParse({});
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues[0].message).toContain("One of id, uuid, app_id, instance_id, or name must be provided");
+      const [issue] = result.error.issues;
+      assert.isDefined(issue);
+      expect(issue.message).toContain("One of id, uuid, app_id, instance_id, or name must be provided");
     }
   });
 
@@ -169,7 +177,9 @@ describe("CvmIdBaseSchema", () => {
     const result = CvmIdBaseSchema.safeParse({});
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues[0].message).toContain("One of id, uuid, app_id, instance_id, or name must be provided");
+      const [issue] = result.error.issues;
+      assert.isDefined(issue);
+      expect(issue.message).toContain("One of id, uuid, app_id, instance_id, or name must be provided");
     }
   });
 

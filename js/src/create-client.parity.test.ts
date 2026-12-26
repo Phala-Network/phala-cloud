@@ -205,9 +205,10 @@ it("binds SSH certificate issuance to the createClient transport and supports sc
     });
   }));
   const client = createClient({ baseURL: "https://example.test" });
-  expectTypeOf(client.issueCvmSshCertificate).returns.toEqualTypeOf<Promise<import("./actions/ssh_keys/issue_cvm_ssh_certificate").CvmSshCertificateResponse>>();
   const request = { id: "cvm-123", public_key: "ssh-ed25519 AAAA test" };
-  const certificate = await client.issueCvmSshCertificate(request);
+  const issued = client.issueCvmSshCertificate(request);
+  expectTypeOf(issued).toEqualTypeOf<Promise<import("./actions/ssh_keys/issue_cvm_ssh_certificate").CvmSshCertificateResponse>>();
+  const certificate = await issued;
   const safeCertificate = await client.safeIssueCvmSshCertificate(request, { schema: z.object({ key_id: z.string() }) });
   expect(certificate.principal).toBe(appID);
   expect(safeCertificate).toEqual({ success: true, data: { key_id: "ca-1" } });

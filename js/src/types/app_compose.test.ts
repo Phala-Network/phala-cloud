@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { assert, describe, it, expect } from "vitest";
 import {
   LooseAppComposeSchema,
   MAX_COMPOSE_PAYLOAD_BYTES,
@@ -49,7 +49,9 @@ describe("validateComposePayloadSize", () => {
     const result = runValidation(compose, undefined);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues[0].message).toContain("must not exceed 200KB");
+      const [issue] = result.error.issues;
+      assert.isDefined(issue);
+      expect(issue.message).toContain("must not exceed 200KB");
     }
   });
 
@@ -59,8 +61,10 @@ describe("validateComposePayloadSize", () => {
     const result = runValidation(compose, script);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues[0].message).toContain("must not exceed 200KB");
-      expect(result.error.issues[0].message).toContain("210KB");
+      const [issue] = result.error.issues;
+      assert.isDefined(issue);
+      expect(issue.message).toContain("must not exceed 200KB");
+      expect(issue.message).toContain("210KB");
     }
   });
 
