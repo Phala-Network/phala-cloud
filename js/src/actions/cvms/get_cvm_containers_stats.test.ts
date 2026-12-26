@@ -1,20 +1,19 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { assert, describe, it, expect, vi, beforeEach } from "vitest";
 import {
   getCvmContainersStats,
   safeGetCvmContainersStats,
   GetCvmContainersStatsRequestSchema,
 } from "./get_cvm_containers_stats";
-import type { Client } from "../../client";
+import { Client } from "../../client";
 
 describe("getCvmContainersStats", () => {
-  let mockClient: Partial<Client>;
+  let mockClient: Client;
 
   beforeEach(() => {
     vi.clearAllMocks();
 
-    mockClient = {
-      get: vi.fn(),
-    };
+    mockClient = new Client({ apiKey: "test-api-key" });
+    vi.spyOn(mockClient, "get").mockResolvedValue(undefined);
   });
 
   describe("GetCvmContainersStatsRequestSchema", () => {
@@ -55,14 +54,16 @@ describe("getCvmContainersStats", () => {
         ],
       };
 
-      (mockClient.get as jest.Mock).mockResolvedValue(mockResponse);
+      vi.mocked(mockClient.get).mockResolvedValue(mockResponse);
 
-      const result = await getCvmContainersStats(mockClient as Client, { id: "test-cvm-id" });
+      const result = await getCvmContainersStats(mockClient, { id: "test-cvm-id" });
 
       expect(mockClient.get).toHaveBeenCalledWith("/cvms/test-cvm-id/composition");
       expect(result.is_online).toBe(true);
       expect(result.containers?.length).toBe(1);
-      expect(result.containers?.[0].names).toEqual(["/app"]);
+      const container = result.containers?.[0];
+      assert.isDefined(container);
+      expect(container.names).toEqual(["/app"]);
       // Numeric manifest_version (legacy composes) is preserved as a number
       expect(result.manifest_version).toBe(1);
     });
@@ -93,16 +94,16 @@ describe("getCvmContainersStats", () => {
         ],
       };
 
-      (mockClient.get as jest.Mock).mockResolvedValue(mockResponse);
+      vi.mocked(mockClient.get).mockResolvedValue(mockResponse);
 
-      const result = await getCvmContainersStats(mockClient as Client, { id: "test-cvm-id" });
+      const result = await getCvmContainersStats(mockClient, { id: "test-cvm-id" });
 
       // String manifest_version must be preserved as-is, not coerced to a number
       expect(result.manifest_version).toBe("3");
     });
 
     it("should throw error for invalid id", async () => {
-      await expect(getCvmContainersStats(mockClient as Client, { id: "" })).rejects.toThrow();
+      await expect(getCvmContainersStats(mockClient, { id: "" })).rejects.toThrow();
     });
   });
 
@@ -120,9 +121,9 @@ describe("getCvmContainersStats", () => {
         containers: [],
       };
 
-      (mockClient.get as jest.Mock).mockResolvedValue(mockResponse);
+      vi.mocked(mockClient.get).mockResolvedValue(mockResponse);
 
-      const result = await safeGetCvmContainersStats(mockClient as Client, { id: "test-cvm-id" });
+      const result = await safeGetCvmContainersStats(mockClient, { id: "test-cvm-id" });
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -131,7 +132,7 @@ describe("getCvmContainersStats", () => {
     });
 
     it("should return error result for invalid id", async () => {
-      const result = await safeGetCvmContainersStats(mockClient as Client, { id: "" });
+      const result = await safeGetCvmContainersStats(mockClient, { id: "" });
 
       expect(result.success).toBe(false);
       if (!result.success) {

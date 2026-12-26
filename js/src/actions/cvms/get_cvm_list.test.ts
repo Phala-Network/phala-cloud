@@ -1,12 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createClient } from "../../client";
-import {
-  getCvmList,
-  GetCvmListRequestSchema,
-  safeGetCvmList,
-  type GetCvmListResponse,
-} from "./get_cvm_list";
-import type { CvmInfoV20251028 } from "../../types/cvm_info_v20251028";
+import { describe, it, expect, vi, beforeEach, type MockInstance } from "vitest";
+import { type Client, createClient } from "../../client";
+import { getCvmList, GetCvmListRequestSchema, safeGetCvmList } from "./get_cvm_list";
+import type { CvmInfoV20251028, PaginatedCvmInfosV20251028 } from "../../types/cvm_info_v20251028";
 
 // Mock response data matching the API structure
 const mockCvmData: CvmInfoV20251028 = {
@@ -51,7 +46,7 @@ const mockCvmData: CvmInfoV20251028 = {
     version: "1.0.0",
     chain_id: 1,
     kms_contract_address: "0x1234567890123456789012345678901234567890",
-    gateway_app_id: "gateway-123",
+    gateway_app_id: "0x1234567890abcdef1234567890abcdef12345678",
   },
   vcpu: 2,
   memory: 4096,
@@ -65,7 +60,7 @@ const mockCvmData: CvmInfoV20251028 = {
   ],
 };
 
-const mockCvmListData: GetCvmListResponse = {
+const mockCvmListData: PaginatedCvmInfosV20251028 = {
   items: [mockCvmData],
   total: 1,
   page: 1,
@@ -74,9 +69,8 @@ const mockCvmListData: GetCvmListResponse = {
 };
 
 describe("getCvmList", () => {
-  let client: ReturnType<typeof createClient>;
-  let mockSafeGet: any;
-  let mockGet: any;
+  let client: Client<"2025-10-28">;
+  let mockGet: MockInstance<typeof client.get>;
 
   beforeEach(() => {
     // Use v20251028 version since mock data is in that format
@@ -85,8 +79,7 @@ describe("getCvmList", () => {
       baseURL: "https://api.test.com",
       version: "2025-10-28",
     });
-    mockSafeGet = vi.spyOn(client, "safeGet");
-    mockGet = vi.spyOn(client, "get");
+    mockGet = vi.spyOn(client, "get").mockResolvedValue(undefined);
   });
 
   describe("API routing & basic success", () => {
@@ -109,7 +102,7 @@ describe("getCvmList", () => {
         },
       });
       expect(result).toMatchObject(mockCvmListData);
-      expect((result as GetCvmListResponse).items).toHaveLength(1);
+      expect(result.items).toHaveLength(1);
     });
   });
 
@@ -159,7 +152,7 @@ describe("getCvmList", () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toMatchObject(mockCvmListData);
-        expect((result.data as GetCvmListResponse).items).toHaveLength(1);
+        expect(result.data.items).toHaveLength(1);
       }
     });
 
