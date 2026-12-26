@@ -1,5 +1,7 @@
 import debug from "debug";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { assert, describe, it, expect, vi, beforeEach, type MockInstance } from "vitest";
+import { ZodError } from "zod";
+import { type PhalaCloudError, RequestError } from "../../utils/errors";
 import { createClient } from "../../client";
 import { createClient as createActionClient, type Client } from "../../create-client";
 import { provisionCvm } from "./provision_cvm";
@@ -52,7 +54,7 @@ const mockCvmData: CommitCvmProvision = {
 
 describe("commitCvmProvision", () => {
   let client: ReturnType<typeof createClient>;
-  let mockPost: any;
+  let mockPost: MockInstance<typeof client.post>;
 
   beforeEach(() => {
     client = createClient({ apiKey: "test-api-key", baseURL: "https://api.test.com" });
@@ -142,6 +144,7 @@ describe("commitCvmProvision", () => {
     try {
       const actionClient: Client = createActionClient(config);
       expect(await actionClient.getGpuRentalStageStatus(poll, { signal })).toEqual(status);
+      assert.isDefined(fetch.mock.calls[0]);
       const [url, init] = fetch.mock.calls[0];
       expect(url).toBe(`https://api.test.com${poll}`);
       const headers = new Headers(init?.headers);
@@ -232,7 +235,7 @@ describe("commitCvmProvision", () => {
     const otherToken = "private-stage-token-other";
     const linkedToken = "linked-stage-token";
     const poll = `/api/v1/gpu-rental/stages/${token}/status`;
-    const onError = vi.fn();
+    const onError = vi.fn<(error: PhalaCloudError) => void>();
     client.on("error", onError);
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
       Response.json({
@@ -265,6 +268,7 @@ describe("commitCvmProvision", () => {
         }],
       });
       expect(onError).toHaveBeenCalledTimes(1);
+      assert.isDefined(onError.mock.calls[0]);
       const emitted = JSON.stringify(onError.mock.calls[0][0]);
       for (const secret of [token, otherToken, linkedToken]) {
         expect(emitted).not.toContain(secret);
@@ -312,6 +316,7 @@ describe("commitCvmProvision", () => {
 
       const result = await commitCvmProvision(client, mockPayload);
 
+      assert(!isCreatedGpuRentalOrder(result));
       expect(result.manifest_version).toBe("3");
     });
 
@@ -320,6 +325,7 @@ describe("commitCvmProvision", () => {
 
       const result = await commitCvmProvision(client, mockPayload);
 
+      assert(!isCreatedGpuRentalOrder(result));
       expect(result.manifest_version).toBe(2);
     });
   });
@@ -360,19 +366,16 @@ describe("commitCvmProvision", () => {
     });
 
     it("should return error result when API call fails", async () => {
-      const error = new Error("Validation error");
-      (error as any).isRequestError = true;
-      (error as any).status = 422;
+      const error = new RequestError("Validation error", { status: 422 });
       mockPost.mockRejectedValueOnce(error);
 
       const result = await safeCommitCvmProvision(client, mockPayload);
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        if ("isRequestError" in result.error) {
-          expect(result.error.isRequestError).toBe(true);
-          expect(result.error.status).toBe(422);
-        }
+        assert.instanceOf(result.error, RequestError);
+        expect(result.error.isRequestError).toBe(true);
+        expect(result.error.status).toBe(422);
       }
     });
 
@@ -383,9 +386,8 @@ describe("commitCvmProvision", () => {
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        if (!("isRequestError" in result.error)) {
-          expect(result.error.issues).toBeDefined();
-        }
+        assert.instanceOf(result.error, ZodError);
+        expect(result.error.issues).toBeDefined();
       }
     });
   });

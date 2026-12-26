@@ -49,8 +49,8 @@ describe("commitCvmComposeFileUpdate E2E", () => {
 
     try {
       const result = await commitCvmComposeFileUpdate(client, {
-        cvm_id: testCvmId,
-        request: testCommitRequest,
+        ...testCommitRequest,
+        id: testCvmId,
       });
 
       // HTTP 202 Accepted - no response body expected
@@ -77,8 +77,8 @@ describe("commitCvmComposeFileUpdate E2E", () => {
     }
 
     const result = await safeCommitCvmComposeFileUpdate(client, {
-      cvm_id: testCvmId,
-      request: testCommitRequest,
+      ...testCommitRequest,
+      id: testCvmId,
     });
 
     if (result.success) {
@@ -86,7 +86,7 @@ describe("commitCvmComposeFileUpdate E2E", () => {
       expect(result.data).toBeUndefined();
     } else {
       // Handle expected errors
-      if ("isRequestError" in result.error) {
+      if ("status" in result.error) {
         if (result.error.status === 404) {
           console.warn("Test CVM not found - this is expected in E2E testing");
           expect(result.error.status).toBe(404);
@@ -117,8 +117,8 @@ describe("commitCvmComposeFileUpdate E2E", () => {
 
       try {
         await commitCvmComposeFileUpdate(client, {
-          cvm_id: testCvmId,
-          request: invalidRequest,
+          ...invalidRequest,
+          id: testCvmId,
         });
         // If no error is thrown, that's unexpected for invalid hash
       } catch (error: any) {
@@ -138,8 +138,8 @@ describe("commitCvmComposeFileUpdate E2E", () => {
 
       try {
         await commitCvmComposeFileUpdate(invalidClient, {
-          cvm_id: testCvmId,
-          request: testCommitRequest,
+          ...testCommitRequest,
+          id: testCvmId,
         });
         // If no error is thrown, that's unexpected for invalid auth
       } catch (error: any) {
@@ -156,8 +156,8 @@ describe("commitCvmComposeFileUpdate E2E", () => {
 
       try {
         await commitCvmComposeFileUpdate(client, {
-          cvm_id: "non-existent-cvm-999999",
-          request: testCommitRequest,
+          ...testCommitRequest,
+          id: "non-existent-cvm-999999",
         });
         // If no error is thrown, that's unexpected for non-existent CVM
       } catch (error: any) {
@@ -178,8 +178,8 @@ describe("commitCvmComposeFileUpdate E2E", () => {
 
       try {
         await commitCvmComposeFileUpdate(client, {
-          cvm_id: testCvmId,
-          request: nonProvisionedRequest,
+          ...nonProvisionedRequest,
+          id: testCvmId,
         });
         // If no error is thrown, that's unexpected for non-provisioned hash
       } catch (error: any) {
@@ -200,10 +200,9 @@ describe("commitCvmComposeFileUpdate E2E", () => {
       };
 
       try {
-        // @ts-expect-error
-        await commitCvmComposeFileUpdate({
-          cvm_id: testCvmId,
-          request: malformedRequest,
+        await commitCvmComposeFileUpdate(client, {
+          ...malformedRequest,
+          id: testCvmId,
         });
         // If no error is thrown, that's unexpected for empty hash
       } catch (error: any) {
@@ -226,13 +225,13 @@ describe("commitCvmComposeFileUpdate E2E", () => {
       }
 
       const result = await safeCommitCvmComposeFileUpdate(client, {
-        cvm_id: "non-existent-cvm-999999",
-        request: testCommitRequest,
+        ...testCommitRequest,
+        id: "non-existent-cvm-999999",
       });
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        if ("isRequestError" in result.error) {
+        if ("status" in result.error) {
           expect(result.error.status).toBeGreaterThanOrEqual(400);
           expect(result.error.status).toBeLessThanOrEqual(500);
           expect(result.error.detail).toBeDefined();
@@ -250,11 +249,11 @@ describe("commitCvmComposeFileUpdate E2E", () => {
     }
 
     try {
-      const result = await commitCvmComposeFileUpdate(client, {
-        cvm_id: testCvmId,
-        request: testCommitRequest,
-        schema: false,
-      });
+      const result = await commitCvmComposeFileUpdate(
+        client,
+        { ...testCommitRequest, id: testCvmId },
+        { schema: false },
+      );
       
       // Should return raw data without validation (still void for 202 response)
       expect(result).toBeUndefined();
@@ -283,12 +282,10 @@ describe("commitCvmComposeFileUpdate E2E", () => {
     try {
       // Try to commit first (should fail if not provisioned)
       await commitCvmComposeFileUpdate(client, {
-        cvm_id: testCvmId,
-        request: {
-          compose_hash: "workflow-test-hash-123456",
-          encrypted_env: "deadbeef",
-          env_keys: ["TEST_KEY"],
-        },
+        id: testCvmId,
+        compose_hash: "workflow-test-hash-123456",
+        encrypted_env: "deadbeef",
+        env_keys: ["TEST_KEY"],
       });
 
       console.log("Workflow test: commit succeeded (or provision existed)");
