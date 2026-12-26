@@ -1,15 +1,15 @@
 import { safeGetCvmInfo, safeRestartCvm, type VM } from "@phala/cloud";
-import { CLOUD_URL } from "@/src/utils/constants";
-import { waitForCvmReady } from "@/src/utils/cvms";
-import { getClient } from "@/src/lib/client";
-import { logger } from "@/src/utils/logger";
-import { retryOnConflict } from "@/src/utils/retry";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
+import { getClient } from "@/src/lib/client";
+import { CLOUD_URL } from "@/src/utils/constants";
+import { waitForCvmReady } from "@/src/utils/cvms";
+import { logger } from "@/src/utils/logger";
+import { retryOnConflict } from "@/src/utils/retry";
 import {
+	type CvmsRestartCommandInput,
 	cvmsRestartCommandMeta,
 	cvmsRestartCommandSchema,
-	type CvmsRestartCommandInput,
 } from "./command";
 
 async function runCvmsRestartCommand(
@@ -46,7 +46,7 @@ async function runCvmsRestartCommand(
 			);
 
 			// Wait for CVM to be ready using existing utility
-			await waitForCvmReady(cvmInfo.vm_uuid, 300000, context);
+			await waitForCvmReady(cvmInfo.vm_uuid ?? cvmInfo.id, 300000, context);
 		}
 
 		const spinner = logger.startSpinner("Restarting CVM");
