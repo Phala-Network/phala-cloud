@@ -1,4 +1,22 @@
-from phala_cloud import actions
+import inspect
+
+from phala_cloud import AsyncPhalaCloud, PhalaCloud, actions
+
+
+def test_sync_and_async_client_action_signatures_match() -> None:
+    def signatures(client: type) -> dict[str, inspect.Signature]:
+        return {
+            name: inspect.signature(method)
+            for name, method in inspect.getmembers(client, inspect.isfunction)
+            if not name.startswith("_")
+        }
+
+    sync = signatures(PhalaCloud)
+    async_ = signatures(AsyncPhalaCloud)
+    assert sync.keys() - {"close"} == async_.keys() - {"aclose"}
+    # These methods expose client- or iterator-specific types.
+    for name in sync.keys() - {"close", "with_version", "fetch_cvm_logs", "follow_cvm_logs"}:
+        assert sync[name] == async_[name], name
 
 
 def test_actions_exports_have_core_entries() -> None:
