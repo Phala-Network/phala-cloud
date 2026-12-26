@@ -362,6 +362,20 @@ async def test_patch_cvm_does_not_coerce_a_bool_event_log_version(use_async: boo
 
 
 @pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize("value", [1.0, 2.0])
+@pytest.mark.asyncio
+async def test_patch_cvm_rejects_float_event_log_version(use_async: bool, value: float) -> None:
+    recorder = _Recorder()
+    request = {"id": "cvm-1", "compose": {"event_log_version": value}}
+    with pytest.raises(ValidationError):
+        if use_async:
+            await _async_client(recorder).patch_cvm(request)
+        else:
+            _sync_client(recorder).patch_cvm(request)
+    assert recorder.requests == []
+
+
+@pytest.mark.parametrize("use_async", [False, True])
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status", "payload", "expected_cls"),
