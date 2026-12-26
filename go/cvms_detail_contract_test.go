@@ -17,8 +17,9 @@ func TestSharedCVMResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	var shared struct {
-		Detail  json.RawMessage
-		Replica json.RawMessage
+		Detail         json.RawMessage
+		Replica        json.RawMessage
+		SNPAttestation json.RawMessage `json:"snp_attestation"`
 	}
 	if err := json.Unmarshal(raw, &shared); err != nil {
 		t.Fatal(err)
@@ -47,6 +48,20 @@ func TestSharedCVMResponses(t *testing.T) {
 	}
 	if instance.ID != "cvm_a1b2c3d4" || string(instance.ManifestVersion) != `"3"` {
 		t.Fatalf("replica = %+v", instance)
+	}
+
+	client, _ = recordingServer(t, http.StatusOK, string(shared.SNPAttestation))
+	report, err := client.GetCVMAttestation(t.Context(), "cvm_ykL5lbAn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcb := report.TCBInfo
+	if tcb == nil || tcb.AppCompose != "{}" || tcb.EventLog == nil {
+		t.Fatalf("missing SEV-SNP guest data: %+v", tcb)
+	}
+	// The existing Go string fields use their zero value for absent TDX measurements.
+	if tcb.MRTD != "" || tcb.RTMR0 != "" || tcb.RTMR1 != "" || tcb.RTMR2 != "" || tcb.RTMR3 != "" || tcb.RootfsHash != nil {
+		t.Fatalf("unexpected SEV-SNP measurements: %+v", tcb)
 	}
 }
 

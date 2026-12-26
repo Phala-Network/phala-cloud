@@ -1,4 +1,22 @@
 {
+  "snp_attestation": {
+    "name": "example",
+    "is_online": true,
+    "is_public": true,
+    "error": null,
+    "app_certificates": null,
+    "tcb_info": {
+      "mrtd": null,
+      "rootfs_hash": null,
+      "rtmr0": null,
+      "rtmr1": null,
+      "rtmr2": null,
+      "rtmr3": null,
+      "event_log": [],
+      "app_compose": "{}"
+    },
+    "compose_file": "{}"
+  },
   "detail": {
     "id": "cvm_ykL5lbAn",
     "name": "example",

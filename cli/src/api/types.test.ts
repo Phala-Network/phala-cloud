@@ -1,12 +1,23 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
-import { detail, replica } from "../../../test-vectors/cvm_responses.json";
+import {
+	detail,
+	replica,
+	snp_attestation,
+} from "../../../test-vectors/cvm_responses.json";
 
 import {
 	type ComposeFile,
 	composeFileSchema,
+	cvmAttestationResponseSchema,
 	type ReplicateCvmResponse,
 	replicateCvmResponseSchema,
 } from "./types";
+
+test("SEV-SNP reports preserve the compose without TDX measurements", () => {
+	const report = cvmAttestationResponseSchema.parse(snp_attestation);
+	expect(report.tcb_info).toEqual(snp_attestation.tcb_info);
+	expect(report.compose_file).toBe(snp_attestation.compose_file);
+});
 
 // dstack serialises manifest_version as a JSON number (2) for legacy
 // composes and as a JSON string ("3") from manifest v3 on.

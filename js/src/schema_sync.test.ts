@@ -47,7 +47,8 @@ describe("schema sync", () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(Response.json(shared.detail))
-      .mockResolvedValueOnce(Response.json(shared.replica));
+      .mockResolvedValueOnce(Response.json(shared.replica))
+      .mockResolvedValueOnce(Response.json(shared.snp_attestation));
     onTestFinished(() => fetch.mockRestore());
     const client = createClient({ baseURL: "https://example.test" });
     const detail = await client.getCvmInfo({ id: shared.detail.id, include_compose: true });
@@ -60,6 +61,9 @@ describe("schema sync", () => {
 
     const instance = await client.createAppInstance({ appId: shared.detail.app_id });
     expect(instance).toMatchObject(shared.replica);
+
+    const report = await client.getCvmAttestation({ id: shared.detail.id });
+    expect(report).toEqual(shared.snp_attestation);
   });
 
   it("accepts CVM list filters the API already reads", () => {

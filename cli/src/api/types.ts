@@ -97,15 +97,7 @@ export interface TCBEventLogEntry {
 /**
  * Trusted Computing Base (TCB) information
  */
-export interface TCBInfo {
-	mrtd: string;
-	rootfs_hash: string;
-	rtmr0: string;
-	rtmr1: string;
-	rtmr2: string;
-	rtmr3: string;
-	event_log: TCBEventLogEntry[];
-}
+export type TCBInfo = NonNullable<CvmAttestationResponse["tcb_info"]>;
 
 // Replicate CVM Response Schema
 export const replicateCvmResponseSchema = z.object({
@@ -171,12 +163,13 @@ export const cvmAttestationResponseSchema = z.object({
 		.nullable(),
 	tcb_info: z
 		.object({
-			mrtd: z.string(),
-			rootfs_hash: z.string(),
-			rtmr0: z.string(),
-			rtmr1: z.string(),
-			rtmr2: z.string(),
-			rtmr3: z.string(),
+			mrtd: z.string().nullable(),
+			rootfs_hash: z.string().nullable(),
+			rtmr0: z.string().nullable(),
+			rtmr1: z.string().nullable(),
+			rtmr2: z.string().nullable(),
+			rtmr3: z.string().nullable(),
+			app_compose: z.string().optional(),
 			event_log: z.array(
 				z.object({
 					imr: z.number(),
