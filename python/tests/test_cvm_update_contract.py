@@ -10,6 +10,13 @@ import pytest
 from pydantic import ValidationError
 
 from phala_cloud import AsyncPhalaCloud, PhalaCloud
+from phala_cloud.client import (
+    AsyncPhalaCloud as ClientModuleAsyncPhalaCloud,
+)
+from phala_cloud.client import (
+    PhalaCloud as ClientModulePhalaCloud,
+)
+from phala_cloud.errors import ApiError, AuthError, BusinessError, ResourceError, ServerError
 
 _BASE_URL = "https://cloud-api.phala.com/api/v1"
 _ACCEPTED = {"message": "CVM update initiated", "correlation_id": "corr-1", "status": "in_progress"}
@@ -352,3 +359,50 @@ async def test_patch_cvm_does_not_coerce_a_bool_event_log_version(use_async: boo
         else:
             _sync_client(recorder).patch_cvm(request)
     assert recorder.requests == []
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "payload", "expected_cls"),
+    [
+        (401, {"detail": "bad token"}, AuthError),
+        (400, {"detail": "bad input"}, BusinessError),
+        (503, {"detail": "upstream failed"}, ServerError),
+        (
+            400,
+            {"error_code": "ERR-TEST-400", "message": "structured failure"},
+            ResourceError,
+        ),
+    ],
+)
+async def test_client_module_error_subclass_dispatch(
+    use_async: bool,
+    status: int,
+    payload: dict[str, Any],
+    expected_cls: type[ApiError],
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json=payload)
+
+    if use_async:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            base_url="https://cloud-api.phala.com/api/v1",
+        ) as raw:
+            client = ClientModuleAsyncPhalaCloud(api_key="test-key", http_client=raw)
+            with pytest.raises(expected_cls) as exc_info:
+                await client.request("GET", "/error-probe")
+    else:
+        with httpx.Client(
+            transport=httpx.MockTransport(handler),
+            base_url="https://cloud-api.phala.com/api/v1",
+        ) as raw:
+            client = ClientModulePhalaCloud(api_key="test-key", http_client=raw)
+            with pytest.raises(expected_cls) as exc_info:
+                client.request("GET", "/error-probe")
+
+    assert type(exc_info.value) is expected_cls
+    assert exc_info.value.status_code == status
+    if expected_cls is ResourceError:
+        assert exc_info.value.error_code == "ERR-TEST-400"
