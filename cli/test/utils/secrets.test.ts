@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { describe, expect, test } from "bun:test";
 import { parseEnv } from "../../src/utils/secrets";
 
 // Helper to create a temporary file for testing

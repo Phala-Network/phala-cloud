@@ -40,7 +40,7 @@
 		"fmt": "biome format --write .",
 		"lint": "biome lint .",
 		"lint:fix": "biome lint --write .",
-		"type-check": "tsc --noEmit",
+		"type-check": "tsc --noEmit -p tsconfig.typecheck.json",
 		"check": "bun run fmt && bun run lint && bun run type-check && bun run test"
 	},
 	"dependencies": {

@@ -37,7 +37,7 @@ describe("normalizeDeviceId", () => {
 	});
 
 	test("already-normalized value is unchanged", () => {
-		const normalized = `0x${"ab".repeat(32)}`;
+		const normalized: `0x${string}` = `0x${"ab".repeat(32)}`;
 		expect(normalizeDeviceId(normalized)).toBe(normalized);
 	});
 });
@@ -289,6 +289,7 @@ describe("allow-devices epoch option", () => {
 		expect(epochOption.name).toBe("epoch");
 		expect(epochOption.type).toBe("number");
 		expect(epochOption.target).toBe("epoch");
+		if (!epochOption.target) throw new Error("Missing epoch target");
 		expect(Object.keys(allowDevicesAddSchema.shape)).toContain(
 			epochOption.target,
 		);

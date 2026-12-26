@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	type Hex,
+	concatHex,
 	encodeAbiParameters,
 	numberToHex,
 	parseTransaction,
@@ -24,7 +25,7 @@ const BASE_HASH = "b".repeat(64);
 const PREVIEW_HASH = "c".repeat(64);
 const DRAFT_PATH = `/api/v1/cvms/${CVM}/draft`;
 const APP_PATH = `/api/v1/apps/${APP_ID}`;
-const APP_CONTRACT = `0x${"1".repeat(40)}`;
+const APP_CONTRACT: Hex = `0x${"1".repeat(40)}`;
 const PRIVATE_KEY = `0x${"0".repeat(63)}1` as const;
 const OWNER = privateKeyToAccount(PRIVATE_KEY).address;
 const TX = `0x${"2".repeat(64)}`;
@@ -57,14 +58,16 @@ const draft = {
 	entries,
 };
 /** One test's fake API, so the tests can run concurrently. */
-interface FakeApi {
+interface FakeApiState {
 	route: (request: Request, url: URL) => Response | Promise<Response>;
 	requests: Array<{ method: string; path: string }>;
+}
+interface FakeApi extends FakeApiState {
 	base: string;
 	dir: string;
 	run: (...args: string[]) => ReturnType<typeof run>;
 }
-const scopes = new RequestScopes<FakeApi>();
+const scopes = new RequestScopes<FakeApiState>();
 const server = Bun.serve({
 	port: 0,
 	fetch(request) {
@@ -76,13 +79,15 @@ const server = Bun.serve({
 });
 
 function fakeApi(): FakeApi {
-	const api = {
+	const state: FakeApiState = {
 		route: () => new Response("Unexpected request", { status: 500 }),
 		requests: [],
+	};
+	const api: FakeApi = Object.assign(state, {
+		base: `http://127.0.0.1:${server.port}${scopes.add(state)}`,
 		dir: mkdtempSync(join(dir, "scope-")),
 		run: (...args: string[]) => run(api, ...args),
-	} as FakeApi;
-	api.base = `http://127.0.0.1:${server.port}${scopes.add(api)}`;
+	});
 	return api;
 }
 
@@ -283,7 +288,7 @@ test.concurrent("does not retry a stale draft with a different basis", async () 
 test.concurrent("applies without a basis override or prepare-only header and waits for the accepted operation", async () => {
 	const api = fakeApi();
 	let submitted: unknown;
-	let queriedCorrelation: string | null;
+	const queriedCorrelations: (string | null)[] = [];
 	api.route = async (request, url) => {
 		if (request.method === "POST") {
 			submitted = {
@@ -296,7 +301,7 @@ test.concurrent("applies without a basis override or prepare-only header and wai
 				{ status: 202 },
 			);
 		}
-		queriedCorrelation = url.searchParams.get("correlation_id");
+		queriedCorrelations.push(url.searchParams.get("correlation_id"));
 		return Response.json({
 			items: [
 				{
@@ -322,7 +327,7 @@ test.concurrent("applies without a basis override or prepare-only header and wai
 	);
 	expect(result.code).toBe(0);
 	expect(submitted).toEqual({ body: "", prepare: null, compose: null });
-	expect(queriedCorrelation).toBe(CORRELATION);
+	expect(queriedCorrelations).toEqual([CORRELATION]);
 	expect(JSON.parse(result.stdout)).toEqual({
 		success: true,
 		correlation_id: CORRELATION,
@@ -668,14 +673,15 @@ test.concurrent("revokes on the API-selected chain and contract, then reports re
 	expect(writes).toEqual([
 		{
 			to: APP_CONTRACT,
-			calldata:
+			calldata: concatHex([
 				toFunctionSelector(
 					"removeComposeHashAtEpochs(uint256,uint256,bytes32)",
-				) +
+				),
 				encodeAbiParameters(
 					[{ type: "uint256" }, { type: "uint256" }, { type: "bytes32" }],
 					[0n, 4n, `0x${PREVIEW_HASH}`],
-				).slice(2),
+				),
+			]),
 		},
 	]);
 	expect(rpcMethods).not.toContain("eth_getCode");

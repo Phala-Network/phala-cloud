@@ -62,7 +62,7 @@ export async function runCommand(
 	const { expectError = false, env = {}, timeout = 3000, stdin } = options;
 	using dir = cloudDir();
 
-	const execOptions: ExecaOptions = {
+	const execOptions = {
 		reject: false, // Don't throw on non-zero exit
 		timeout,
 		env: {
@@ -73,7 +73,7 @@ export async function runCommand(
 			...env,
 		},
 		input: stdin,
-	};
+	} satisfies ExecaOptions;
 
 	const fullCommand = `${CLI_CMD} ${command}`;
 
