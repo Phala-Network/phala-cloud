@@ -3,6 +3,7 @@
 	"compilerOptions": {
 		"isolatedModules": false,
 		"strict": false,
+		"strictNullChecks": true,
 		"strictPropertyInitialization": false,
 		"target": "ES2022",
 		"lib": ["ES2022"],

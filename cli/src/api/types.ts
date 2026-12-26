@@ -105,10 +105,12 @@ export const replicateCvmResponseSchema = z.object({
 	name: z.string(),
 	status: z.string(),
 	teepod_id: z.number(),
-	teepod: z.object({
-		id: z.number(),
-		name: z.string(),
-	}),
+	teepod: z
+		.object({
+			id: z.number(),
+			name: z.string(),
+		})
+		.nullish(),
 	user_id: z.string().nullable().optional(),
 	app_id: z.string(),
 	vm_uuid: z.string().nullable().optional(),
@@ -219,7 +221,7 @@ export const teepodSchema = z.object({
 	remaining_memory: z.number().optional(),
 	remaining_cvm_slots: z.number().optional(),
 	images: z.array(imageSchema).optional(),
-	region_identifier: z.string().optional(),
+	region_identifier: z.string().nullish(),
 	dedicated_for_team_id: z.number().nullable().optional(),
 	support_onchain_kms: z.boolean().optional(),
 	fmspc: z.string().nullable().optional(),
@@ -234,7 +236,7 @@ export interface KmsListItem {
 	id?: string;
 	slug?: string | null;
 	url: string;
-	version: string;
+	version?: string | null;
 	kms_type?: string;
 	kms_contract_id?: string | null;
 	chain_id?: number | null;

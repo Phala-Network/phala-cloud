@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
+import type { Client, CvmCreateResourceGraph } from "@phala/cloud";
 import {
 	detail,
 	replica,
@@ -7,11 +8,41 @@ import {
 
 import {
 	type ComposeFile,
+	type CvmCreateResourcesResponse,
 	composeFileSchema,
 	cvmAttestationResponseSchema,
 	type ReplicateCvmResponse,
 	replicateCvmResponseSchema,
+	teepodSchema,
 } from "./types";
+
+test("the CLI accepts the SDK resource graph and replica output types", () => {
+	expectTypeOf<CvmCreateResourceGraph>().toExtend<CvmCreateResourcesResponse>();
+	expectTypeOf<
+		Awaited<ReturnType<Client["replicateCvm"]>>
+	>().toExtend<ReplicateCvmResponse>();
+});
+
+test("node region can be absent or explicitly null", () => {
+	const node = { teepod_id: 42, name: "worker", node: "node-42" };
+	expect(teepodSchema.parse({ ...node, region_identifier: null })).toEqual({
+		...node,
+		region_identifier: null,
+	});
+	expect(teepodSchema.parse(node)).toEqual(node);
+});
+
+test("replica responses preserve both null and omitted teepods", () => {
+	const { teepod, ...withoutPlacement } = replica;
+	expect(teepod).toBeDefined();
+	expect(replicateCvmResponseSchema.parse(withoutPlacement)).toEqual(
+		withoutPlacement,
+	);
+	const pendingPlacement = { ...replica, teepod: null };
+	expect(replicateCvmResponseSchema.parse(pendingPlacement)).toEqual(
+		pendingPlacement,
+	);
+});
 
 test("SEV-SNP reports preserve the compose without TDX measurements", () => {
 	const report = cvmAttestationResponseSchema.parse(snp_attestation);
