@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { CommandContext } from "@/src/core/types";
 import type { RevokeTokenResult } from "@/src/lib/client";
+import { profilesRefreshCommandSchema } from "./command";
 
 const mockTryRevokeApiToken = mock(
 	(): Promise<RevokeTokenResult> => Promise.resolve({ outcome: "revoked" }),
@@ -272,5 +273,14 @@ describe("profiles refresh command", () => {
 		expect(loadCredentialsFile()?.profiles.alpha.token).toBe(
 			"phak_manualtoken",
 		);
+	});
+});
+
+describe("profilesRefreshCommandSchema profileName", () => {
+	test("allows omitted profileName and still rejects an empty string", () => {
+		expect(profilesRefreshCommandSchema.safeParse({}).success).toBe(true);
+		expect(
+			profilesRefreshCommandSchema.safeParse({ profileName: "" }).success,
+		).toBe(false);
 	});
 });
