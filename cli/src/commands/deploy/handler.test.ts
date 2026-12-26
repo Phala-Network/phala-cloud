@@ -1576,3 +1576,10 @@ describe("parseDiskSizeInput disk limit", () => {
 		expect(parseDiskSizeInput("1T")).toBe(1024);
 	});
 });
+
+describe("deployCommandSchema json default", () => {
+	test("defaults json to false when omitted and preserves explicit true", () => {
+		expect(deployCommandSchema.parse({}).json).toBe(false);
+		expect(deployCommandSchema.parse({ json: true }).json).toBe(true);
+	});
+});
