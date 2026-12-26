@@ -6,6 +6,7 @@ on:
     paths:
       - 'cli/**'
       - 'js/**'
+      - 'test-vectors/**'
       - 'package.json'
       - 'bun.lock'
       - '.bun-version'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'cli/**'
       - 'js/**'
+      - 'test-vectors/**'
       - 'package.json'
       - 'bun.lock'
       - '.bun-version'

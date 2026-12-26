@@ -1,0 +1,91 @@
+{
+  "detail": {
+    "id": "cvm_ykL5lbAn",
+    "name": "example",
+    "status": "running",
+    "app_id": "app_1",
+    "listed": true,
+    "managed_env": false,
+    "enabled_ssh_access": false,
+    "resource": {
+      "instance_type": "tdx.medium",
+      "vcpu": 4,
+      "memory_in_gb": 4.5,
+      "memory_in_mb": 4608,
+      "disk_in_gb": 40
+    },
+    "node_info": {
+      "object_type": "node",
+      "id": 7,
+      "node_id": 42,
+      "name": "node-1",
+      "region": "us"
+    },
+    "kms_type": "future-kms-v2",
+    "kms_info": {
+      "slug": "fast-eth",
+      "chain_id": 1,
+      "encrypted_env_pubkey": "example-env-key",
+      "k256_pubkey": "example-kms-key",
+      "block_tag": "safe",
+      "finality_eta_seconds": 12
+    },
+    "gateway": {
+      "base_domain": "example.test",
+      "cname": "app.example.test"
+    },
+    "logs": {
+      "serial": "https://example.test/serial",
+      "container_log_base": "https://example.test/logs",
+      "auth_query": "token=example&expires=1924992000"
+    },
+    "compose_file": {
+      "name": "example",
+      "manifest_version": "3",
+      "docker_compose_file": "services: {}",
+      "features": [],
+      "kms_enabled": true,
+      "public_logs": true,
+      "public_sysinfo": false,
+      "tproxy_enabled": false,
+      "swap_size": null,
+      "bash_script": null,
+      "storage_discard": null,
+      "event_log_version": null,
+      "snapshotter": null,
+      "verity_volumes": null,
+      "port_policy": {
+        "ports": [
+          {
+            "port": 8080
+          }
+        ]
+      },
+      "requirements": {
+        "gpu_policy": {
+          "rego": null
+        }
+      }
+    }
+  },
+  "replica": {
+    "id": "cvm_a1b2c3d4",
+    "name": "replica",
+    "status": "starting",
+    "teepod_id": 7,
+    "teepod": {
+      "id": 7,
+      "name": "node-1"
+    },
+    "user_id": "usr_1",
+    "app_id": "app_1",
+    "vm_uuid": null,
+    "instance_id": null,
+    "vcpu": 4,
+    "memory": 4608,
+    "disk_size": 40,
+    "manifest_version": "3",
+    "created_at": "2026-11-11T00:00:00Z",
+    "encrypted_env_pubkey": null
+  }
+}

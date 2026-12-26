@@ -5,6 +5,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'js/**'
+      - 'test-vectors/**'
       - 'python/**'
       - 'go/**'
       - '.bun-version'
@@ -12,6 +13,7 @@ on:
   push:
     paths:
       - 'js/**'
+      - 'test-vectors/**'
       - 'python/**'
       - 'go/**'
       - '.bun-version'
@@ -34,13 +36,16 @@ jobs:
           filters: |
             js:
               - 'js/**'
+              - 'test-vectors/**'
               - '.bun-version'
               - '.github/workflows/pr-checks.yml'
             python:
               - 'python/**'
+              - 'test-vectors/**'
               - '.github/workflows/pr-checks.yml'
             go:
               - 'go/**'
+              - 'test-vectors/**'
               - '.github/workflows/pr-checks.yml'
 
   js-sdk-checks:

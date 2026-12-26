@@ -7,8 +7,48 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
+
+func TestSharedCVMResponses(t *testing.T) {
+	raw, err := os.ReadFile("../test-vectors/cvm_responses.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared struct {
+		Detail  json.RawMessage
+		Replica json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &shared); err != nil {
+		t.Fatal(err)
+	}
+
+	client, _ := recordingServer(t, http.StatusOK, string(shared.Detail))
+	info, err := client.GetCVMInfoWithOptions(t.Context(), "cvm_ykL5lbAn", &GetCVMInfoOptions{IncludeCompose: boolPointer(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Go ignores undeclared response fields, so a successful decode alone is not enough.
+	encoded, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	assertBody(t, decoded, string(shared.Detail))
+
+	client, _ = recordingServer(t, http.StatusOK, string(shared.Replica))
+	instance, err := client.CreateAppInstance(t.Context(), "app_1", &CreateAppInstanceRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if instance.ID != "cvm_a1b2c3d4" || string(instance.ManifestVersion) != `"3"` {
+		t.Fatalf("replica = %+v", instance)
+	}
+}
 
 func TestCVMDetailVersionAndOptions(t *testing.T) {
 	var version, query string
