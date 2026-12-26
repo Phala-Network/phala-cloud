@@ -410,6 +410,58 @@ describe("Client", () => {
 			}
 		});
 
+		test("safe request wrappers and requestFull preserve data and non-2xx envelopes", async () => {
+			const rawMock = vi
+				.fn()
+				.mockResolvedValueOnce({
+					status: 200,
+					statusText: "OK",
+					headers: new Headers(),
+					ok: true,
+					_data: { value: 42 },
+				})
+				.mockResolvedValue({
+					status: 409,
+					statusText: "Conflict",
+					headers: new Headers(),
+					ok: false,
+					_data: { detail: "busy" },
+				});
+			mockFetchInstance.raw = rawMock;
+
+			const safeMethod = await client.safeRequestMethod<{ value: number }>(
+				"/widgets",
+				{ method: "POST" },
+			);
+			assert(safeMethod.success === true);
+			expect(safeMethod.data).toEqual({ value: 42 });
+			expect(rawMock).toHaveBeenNthCalledWith(
+				1,
+				"/widgets",
+				expect.objectContaining({ method: "POST" }),
+			);
+
+			const full = await client.requestFull<{ detail: string }>("/widgets");
+			expect(full.status).toBe(409);
+			expect(full.statusText).toBe("Conflict");
+			expect(full.ok).toBe(false);
+			expect(full.data).toEqual({ detail: "busy" });
+
+			const safeFull = await client.safeRequestFull<{ detail: string }>(
+				"/widgets",
+			);
+			assert(safeFull.success === true);
+			expect(safeFull.data.status).toBe(409);
+			expect(safeFull.data.ok).toBe(false);
+			expect(safeFull.data.data).toEqual({ detail: "busy" });
+			expect(rawMock).toHaveBeenNthCalledWith(
+				2,
+				"/widgets",
+				expect.objectContaining({ ignoreResponseError: true }),
+			);
+			expect(rawMock).toHaveBeenCalledTimes(3);
+		});
+
 		test("safePost should return success result", async () => {
 			const mockResponse: TestResponse = { id: "2", name: "created" };
 			const requestBody = { name: "created" };
