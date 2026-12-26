@@ -1,12 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createClient } from "../../client";
-import {
-  getKmsInfo,
-  safeGetKmsInfo,
-  type GetKmsInfoRequest,
-} from "./get_kms_info";
-import type { KmsInfo } from "../../types/kms_info";
-import { SUPPORTED_CHAINS } from "../../types/supported_chains";
+import { describe, it, expect, expectTypeOf, vi, beforeEach, type MockInstance } from "vitest";
+import type { Address, Hex } from "viem";
+import { mainnet } from "viem/chains";
+import type { z } from "zod";
+import { createClient, type Client } from "../../client";
+import { getKmsInfo, safeGetKmsInfo } from "./get_kms_info";
+import type { KmsInfo, KmsInfoSchema } from "../../types/kms_info";
 
 // Mock response data matching the API structure
 const mockKmsInfoData: KmsInfo = {
@@ -15,23 +13,21 @@ const mockKmsInfoData: KmsInfo = {
   url: "https://kms.example.com",
   version: "1.0.0",
   chain_id: 1,
-  kms_contract_address: "0x1234567890123456789012345678901234567890" as any,
-  gateway_app_id: "0x123456789abcdef" as any,
-  chain: SUPPORTED_CHAINS[1],
+  kms_contract_address: "0x1234567890123456789012345678901234567890",
+  gateway_app_id: "0x123456789abcdef",
+  chain: mainnet,
 };
 
 describe("getKmsInfo", () => {
-  let client: ReturnType<typeof createClient>;
-  let mockSafeGet: any;
-  let mockGet: any;
+  let client: Client;
+  let mockGet: MockInstance<Client["get"]>;
 
   beforeEach(() => {
     client = createClient({
       apiKey: "test-api-key",
       baseURL: "https://api.test.com",
     });
-    mockSafeGet = vi.spyOn(client, "safeGet");
-    mockGet = vi.spyOn(client, "get");
+    mockGet = vi.spyOn(client, "get").mockResolvedValue(mockKmsInfoData);
   });
 
   describe("API routing & basic success", () => {
@@ -42,7 +38,7 @@ describe("getKmsInfo", () => {
 
       expect(mockGet).toHaveBeenCalledWith("/kms/test-kms-id", { headers: { "X-Phala-Version": "2026-05-22" } });
       expect(result).toEqual(mockKmsInfoData);
-      expect((result as KmsInfo).id).toBe("kms-123");
+      expect(result.id).toBe("kms-123");
     });
   });
 
@@ -63,15 +59,13 @@ describe("getKmsInfo", () => {
 
   describe("edge cases", () => {
     it("should handle KMS with null optional fields", async () => {
-      const kmsWithNulls: KmsInfo = {
+      const kmsWithNulls: z.input<typeof KmsInfoSchema> = {
         id: "kms-123",
         slug: null,
         url: "https://kms.example.com",
         version: "1.0.0",
         chain_id: null,
-        // @ts-expect-error
         kms_contract_address: null,
-        // @ts-expect-error
         gateway_app_id: null,
       };
 
@@ -80,8 +74,12 @@ describe("getKmsInfo", () => {
       const result = await getKmsInfo(client, { kms_id: "test-kms-id" });
 
       expect(result).toEqual(kmsWithNulls);
-      expect((result as KmsInfo).slug).toBeNull();
-      expect((result as KmsInfo).chain_id).toBeNull();
+      expect(result.slug).toBeNull();
+      expect(result.chain_id).toBeNull();
+      expectTypeOf(result.kms_contract_address).toEqualTypeOf<Address | null>();
+      expectTypeOf(result.gateway_app_id).toEqualTypeOf<Hex | null>();
+      expect(result.kms_contract_address).toBeNull();
+      expect(result.gateway_app_id).toBeNull();
     });
 
     it("should handle KMS ID with special characters", async () => {
@@ -112,20 +110,18 @@ describe("getKmsInfo", () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual(mockKmsInfoData);
-        expect((result.data as KmsInfo).id).toBe("kms-123");
+        expect(result.data.id).toBe("kms-123");
       }
     });
 
     it("should handle KMS with minimal data", async () => {
-      const minimalKms: KmsInfo = {
+      const minimalKms: z.input<typeof KmsInfoSchema> = {
         id: "minimal-kms",
         slug: null,
         url: "https://minimal.kms.com",
         version: "0.1.0",
         chain_id: null,
-        // @ts-expect-error
         kms_contract_address: null,
-        // @ts-expect-error
         gateway_app_id: null,
       };
 
