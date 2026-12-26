@@ -243,10 +243,10 @@ describe("hostname utilities", () => {
 
         testCases.forEach((testCase) => {
           const result = convertToHostname(testCase);
-          expect(isValidHostname(result)).toBe(
-            true,
-            `convertToHostname("${testCase}") = "${result}" is not valid`
-          );
+          expect(
+            isValidHostname(result),
+            `convertToHostname("${testCase}") = "${result}" is not valid`,
+          ).toBe(true);
         });
       });
     });

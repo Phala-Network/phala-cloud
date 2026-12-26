@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { assert, describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { defineSimpleAction, defineAction } from "./define-action";
 import { createClient } from "../client";
@@ -280,13 +280,10 @@ describe("defineAction - schema validation (common for all actions)", () => {
 
     const result = await safeAction(client);
 
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      if (!("isRequestError" in result.error)) {
-        expect(result.error.issues).toBeDefined();
-        expect(Array.isArray(result.error.issues)).toBe(true);
-      }
-    }
+    assert(result.success === false);
+    assert(result.error instanceof z.ZodError);
+    expect(result.error.issues).toBeDefined();
+    expect(Array.isArray(result.error.issues)).toBe(true);
   });
 
   it("action should throw when custom schema validation fails", async () => {
@@ -332,12 +329,9 @@ describe("defineAction - schema validation (common for all actions)", () => {
 
     const result = await safeAction(client, { schema: customSchema });
 
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      if (!("isRequestError" in result.error)) {
-        expect(result.error.issues).toBeDefined();
-      }
-    }
+    assert(result.success === false);
+    assert(result.error instanceof z.ZodError);
+    expect(result.error.issues).toBeDefined();
   });
 });
 
@@ -353,9 +347,10 @@ describe("defineAction - error handling (common for all actions)", () => {
       baseURL: "https://test.com",
     });
 
-    const error = new Error("Not found");
-    (error as any).isRequestError = true;
-    (error as any).status = 404;
+    const error = Object.assign(new Error("Not found"), {
+      isRequestError: true,
+      status: 404,
+    });
     vi.spyOn(client, "get").mockRejectedValue(error);
 
     await expect(action(client)).rejects.toThrow("Not found");
@@ -372,21 +367,19 @@ describe("defineAction - error handling (common for all actions)", () => {
       baseURL: "https://test.com",
     });
 
-    const error = new Error("Service unavailable");
-    (error as any).isRequestError = true;
-    (error as any).status = 503;
+    const error = Object.assign(new Error("Service unavailable"), {
+      isRequestError: true,
+      status: 503,
+    });
     vi.spyOn(client, "get").mockRejectedValue(error);
 
     const result = await safeAction(client);
 
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.message).toBe("Service unavailable");
-      if ("isRequestError" in result.error) {
-        expect(result.error.isRequestError).toBe(true);
-        expect(result.error.status).toBe(503);
-      }
-    }
+    assert(result.success === false);
+    expect(result.error.message).toBe("Service unavailable");
+    assert("isRequestError" in result.error && "status" in result.error);
+    expect(result.error.isRequestError).toBe(true);
+    expect(result.error.status).toBe(503);
   });
 
   it("safeAction should preserve ZodError with issues field", async () => {
@@ -411,14 +404,11 @@ describe("defineAction - error handling (common for all actions)", () => {
 
     const result = await safeAction(client);
 
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      if (!("isRequestError" in result.error)) {
-        expect(result.error.issues).toBeDefined();
-        expect(Array.isArray(result.error.issues)).toBe(true);
-        expect(result.error.issues.length).toBeGreaterThan(0);
-      }
-    }
+    assert(result.success === false);
+    assert(result.error instanceof z.ZodError);
+    expect(result.error.issues).toBeDefined();
+    expect(Array.isArray(result.error.issues)).toBe(true);
+    expect(result.error.issues.length).toBeGreaterThan(0);
   });
 });
 
@@ -566,12 +556,9 @@ describe("defineAction - with parameters - common patterns", () => {
 
     const result = await safeAction(client, { id: "test-id" });
 
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      if (!("isRequestError" in result.error)) {
-        expect(result.error.issues).toBeDefined();
-      }
-    }
+    assert(result.success === false);
+    assert(result.error instanceof z.ZodError);
+    expect(result.error.issues).toBeDefined();
   });
 
   it("action with params and schema: false should return raw", async () => {

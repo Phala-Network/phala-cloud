@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { assert, describe, it, expect } from "vitest";
 import {
   parseApiError,
   PhalaCloudError,
@@ -379,13 +379,10 @@ describe("Error type discriminator properties", () => {
 
     const error = parseApiError(requestError);
 
-    if (error.isValidationError) {
-      // TypeScript should know this is ValidationError
-      expect(error.validationErrors).toBeDefined();
-      expect(error.validationErrors).toHaveLength(1);
-    } else {
-      throw new Error("Expected ValidationError");
-    }
+    assert(error instanceof ValidationError, "Expected ValidationError");
+    expect(error.isValidationError).toBe(true);
+    expect(error.validationErrors).toBeDefined();
+    expect(error.validationErrors).toHaveLength(1);
   });
 
   it("should have isAuthError property", () => {
@@ -396,11 +393,9 @@ describe("Error type discriminator properties", () => {
 
     const error = parseApiError(requestError);
 
-    if (error.isAuthError) {
-      expect(error.status).toBe(401);
-    } else {
-      throw new Error("Expected AuthError");
-    }
+    assert(error instanceof AuthError, "Expected AuthError");
+    expect(error.isAuthError).toBe(true);
+    expect(error.status).toBe(401);
   });
 
   it("should have isBusinessError property", () => {
@@ -411,11 +406,9 @@ describe("Error type discriminator properties", () => {
 
     const error = parseApiError(requestError);
 
-    if (error.isBusinessError) {
-      expect(error.status).toBe(400);
-    } else {
-      throw new Error("Expected BusinessError");
-    }
+    assert(error instanceof BusinessError, "Expected BusinessError");
+    expect(error.isBusinessError).toBe(true);
+    expect(error.status).toBe(400);
   });
 
   it("should have isServerError property", () => {
@@ -426,11 +419,9 @@ describe("Error type discriminator properties", () => {
 
     const error = parseApiError(requestError);
 
-    if (error.isServerError) {
-      expect(error.status).toBe(500);
-    } else {
-      throw new Error("Expected ServerError");
-    }
+    assert(error instanceof ServerError, "Expected ServerError");
+    expect(error.isServerError).toBe(true);
+    expect(error.status).toBe(500);
   });
 
   it("should have isUnknownError property", () => {
@@ -440,11 +431,9 @@ describe("Error type discriminator properties", () => {
 
     const error = parseApiError(requestError);
 
-    if (error.isUnknownError) {
-      expect(error.status).toBe(0);
-    } else {
-      throw new Error("Expected UnknownError");
-    }
+    assert(error instanceof UnknownError, "Expected UnknownError");
+    expect(error.isUnknownError).toBe(true);
+    expect(error.status).toBe(0);
   });
 
   it("should only have one discriminator property set", () => {
@@ -456,11 +445,11 @@ describe("Error type discriminator properties", () => {
     const error = parseApiError(requestError);
 
     // Only isValidationError should be true
-    expect(error.isValidationError).toBe(true);
-    expect(error.isAuthError).toBeUndefined();
-    expect(error.isBusinessError).toBeUndefined();
-    expect(error.isServerError).toBeUndefined();
-    expect(error.isUnknownError).toBeUndefined();
+    expect(error).toHaveProperty("isValidationError", true);
+    expect(error).not.toHaveProperty("isAuthError");
+    expect(error).not.toHaveProperty("isBusinessError");
+    expect(error).not.toHaveProperty("isServerError");
+    expect(error).not.toHaveProperty("isUnknownError");
   });
 });
 
