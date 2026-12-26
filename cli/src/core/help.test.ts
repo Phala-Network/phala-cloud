@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import { formatCommandHelp } from "./help";
+import { formatCommandHelp, formatGlobalHelp } from "./help";
 import type { CommandDefinition } from "./types";
 import { CommandRegistry } from "./registry";
 
@@ -145,5 +145,28 @@ describe("formatCommandHelp", () => {
 
 		expect(text).toContain("Basic options:");
 		expect(text).toContain("-j, --jot");
+	});
+});
+
+describe("formatGlobalHelp descriptions", () => {
+	test("lists only the first line of a multi-line command description", () => {
+		const definition: CommandDefinition = {
+			path: ["demo"],
+			meta: {
+				name: "demo",
+				description: "Short summary\nDetailed explanation paragraph",
+				stability: "stable",
+				options: [],
+			},
+			schema: z.object({}),
+			run: () => undefined,
+		};
+		const registry = new CommandRegistry();
+		registry.registerCommand(definition);
+
+		const text = formatGlobalHelp({ executableName: "phala", registry });
+
+		expect(text).toContain("Short summary");
+		expect(text).not.toContain("Detailed explanation paragraph");
 	});
 });
