@@ -1,6 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, expectTypeOf, test } from "bun:test";
 
-import { composeFileSchema, replicateCvmResponseSchema } from "./types";
+import {
+	type ComposeFile,
+	type ReplicateCvmResponse,
+	composeFileSchema,
+	replicateCvmResponseSchema,
+} from "./types";
 
 // dstack serialises manifest_version as a JSON number (2) for legacy
 // composes and as a JSON string ("3") from manifest v3 on.
@@ -27,6 +32,15 @@ describe("manifest_version accepts int or string", () => {
 		disk_size: 40,
 		created_at: "2026-01-01T00:00:00Z",
 	};
+
+	test("preserves both manifest versions in the public types", () => {
+		expectTypeOf<ComposeFile["manifest_version"]>().toEqualTypeOf<
+			number | string
+		>();
+		expectTypeOf<ReplicateCvmResponse["manifest_version"]>().toEqualTypeOf<
+			number | string | null | undefined
+		>();
+	});
 
 	test("composeFileSchema", () => {
 		expect(
