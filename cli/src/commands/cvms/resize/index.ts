@@ -1,19 +1,18 @@
+import { safeGetCvmInfo } from "@phala/cloud";
 import chalk from "chalk";
 import inquirer from "inquirer";
-import { safeGetCvmInfo } from "@phala/cloud";
 import { resizeCvm } from "@/src/api/cvms";
-import { CLOUD_URL } from "@/src/utils/constants";
+import { defineCommand } from "@/src/core/define-command";
+import { isInteractive } from "@/src/core/json-mode";
+import type { CommandContext } from "@/src/core/types";
 import { getClient } from "@/src/lib/client";
-
+import { CLOUD_URL } from "@/src/utils/constants";
 import { logger } from "@/src/utils/logger";
 import { retryOnConflict } from "@/src/utils/retry";
-import { defineCommand } from "@/src/core/define-command";
-import type { CommandContext } from "@/src/core/types";
-import { isInteractive } from "@/src/core/json-mode";
 import {
+	type CvmsResizeCommandInput,
 	cvmsResizeCommandMeta,
 	cvmsResizeCommandSchema,
-	type CvmsResizeCommandInput,
 } from "./command";
 
 function parseIntegerOption(
@@ -32,7 +31,7 @@ function parseIntegerOption(
 
 async function promptForNumber(
 	message: string,
-	defaultValue: number,
+	defaultValue: number | undefined,
 ): Promise<number> {
 	const response = await inquirer.prompt<{ value: number }>([
 		{
@@ -85,6 +84,10 @@ async function runCvmsResizeCommand(
 
 		// Store app_id for resize API call
 		const resolvedAppId = cvm.app_id;
+		if (!resolvedAppId) {
+			context.fail("CVM has no app_id assigned yet.");
+			return 1;
+		}
 
 		let vcpu: number | undefined;
 		let memory: number | undefined;

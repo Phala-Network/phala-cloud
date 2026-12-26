@@ -1,22 +1,22 @@
 import fs from "node:fs";
 import {
+	type EnvVar,
 	encryptEnvVars,
 	safeGetCvmInfo,
 	safePatchCvm,
-	type EnvVar,
 } from "@phala/cloud";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
+import { getClient } from "@/src/lib/client";
 import { CLOUD_URL } from "@/src/utils/constants";
+import { logger } from "@/src/utils/logger";
 import { detectFileInCurrentDir, promptForFile } from "@/src/utils/prompts";
 import { parseEnv } from "@/src/utils/secrets";
 import { deleteSimulatorEndpointEnv } from "@/src/utils/simulator";
-import { getClient } from "@/src/lib/client";
-import { logger } from "@/src/utils/logger";
 import {
+	type CvmsUpgradeCommandInput,
 	cvmsUpgradeCommandMeta,
 	cvmsUpgradeCommandSchema,
-	type CvmsUpgradeCommandInput,
 } from "./command";
 
 async function ensureComposePath(
@@ -76,7 +76,6 @@ async function runCvmsUpgradeCommand(
 		}
 
 		const resolvedAppId = cvm.app_id;
-		const currentCvm = cvm;
 
 		const composePath = await ensureComposePath(input);
 		let composeString = "";
@@ -117,12 +116,16 @@ async function runCvmsUpgradeCommand(
 		let envKeys: string[] | undefined;
 
 		if (input.envFile) {
+			const pubkey = cvm.kms_info?.encrypted_env_pubkey;
+			if (!pubkey) {
+				context.fail(
+					"Cannot update environment variables: the CVM has no encryption key.",
+				);
+				return 1;
+			}
 			try {
 				const envs: EnvVar[] = parseEnv([], input.envFile);
-				encryptedEnv = await encryptEnvVars(
-					envs,
-					currentCvm.kms_info?.encrypted_env_pubkey,
-				);
+				encryptedEnv = await encryptEnvVars(envs, pubkey);
 				envKeys = envs.map((env) => env.key);
 			} catch (error) {
 				logger.error(

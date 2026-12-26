@@ -1,50 +1,50 @@
-import inquirer from "inquirer";
 import {
-	safeGetCvmInfo,
-	safeGetAppDeviceAllowlist,
-	safeGetAvailableNodes,
-	safeAddDevice,
-	safeRemoveDevice,
-	safeSetAllowAnyDevice,
-	getAllowedDevices,
-	SUPPORTED_CHAINS,
 	type AddDevice,
+	getAllowedDevices,
 	type RemoveDevice,
 	type SetAllowAnyDevice,
+	SUPPORTED_CHAINS,
+	safeAddDevice,
+	safeGetAppDeviceAllowlist,
+	safeGetAvailableNodes,
+	safeGetCvmInfo,
+	safeRemoveDevice,
+	safeSetAllowAnyDevice,
 } from "@phala/cloud";
+import inquirer from "inquirer";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
-import { getClient } from "@/src/lib/client";
 import {
 	type AppEpochPlan,
-	type EpochsWritten,
 	detectAppEpochPlan,
+	type EpochsWritten,
 	formatAppEpochPlan,
 	formatEpochsWritten,
 	legacyEpochUnsupportedMessage,
 	readEpochsWritten,
 } from "@/src/lib/app-epoch";
+import { getClient } from "@/src/lib/client";
 import { printTable } from "@/src/lib/table";
 import {
+	type AllowDevicesAddInput,
+	type AllowDevicesAllowAnyInput,
+	type AllowDevicesDisallowAnyInput,
+	type AllowDevicesListInput,
+	type AllowDevicesRemoveInput,
+	type AllowDevicesToggleAllowAnyInput,
+	allowDevicesAddMeta,
+	allowDevicesAddSchema,
+	allowDevicesAllowAnyMeta,
+	allowDevicesAllowAnySchema,
+	allowDevicesDisallowAnyMeta,
+	allowDevicesDisallowAnySchema,
 	allowDevicesGroup,
 	allowDevicesListMeta,
 	allowDevicesListSchema,
-	type AllowDevicesListInput,
-	allowDevicesAddMeta,
-	allowDevicesAddSchema,
-	type AllowDevicesAddInput,
 	allowDevicesRemoveMeta,
 	allowDevicesRemoveSchema,
-	type AllowDevicesRemoveInput,
-	allowDevicesAllowAnyMeta,
-	allowDevicesAllowAnySchema,
-	type AllowDevicesAllowAnyInput,
-	allowDevicesDisallowAnyMeta,
-	allowDevicesDisallowAnySchema,
-	type AllowDevicesDisallowAnyInput,
 	allowDevicesToggleAllowAnyMeta,
 	allowDevicesToggleAllowAnySchema,
-	type AllowDevicesToggleAllowAnyInput,
 } from "./command";
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -511,11 +511,11 @@ async function resolveAppContract(
 			return null;
 		}
 
-		appId = cvm.app_id;
-		if (!appId) {
+		if (!cvm.app_id) {
 			context.fail("CVM has no app_id assigned yet.");
 			return null;
 		}
+		appId = cvm.app_id;
 	}
 
 	const allowlistResult = await safeGetAppDeviceAllowlist(client, {

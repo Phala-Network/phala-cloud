@@ -49,6 +49,7 @@ mock.module("@/src/lib/client", () => ({ ...realClient }));
 afterAll(() => {
 	mock.module("@/src/lib/client", () => previousClient);
 });
+const { cvmsAttestationCommand } = await import("./attestation/index");
 const { cvmsResizeCommand } = await import("./resize/index");
 const { cvmsUpgradeCommand } = await import("./upgrade/index");
 
@@ -176,6 +177,64 @@ function makeContext(): { context: CommandContext; failure: () => unknown } {
 function patches(): Recorded[] {
 	return requests.filter((r) => r.method === "PATCH");
 }
+
+describe("CVM commands without a provisioned identity", () => {
+	for (const appId of [null, undefined]) {
+		for (const command of ["resize", "attestation"]) {
+			test(`${command} stops before using a ${String(appId)} app ID`, async () => {
+				respond = (method) =>
+					method === "GET"
+						? Response.json({
+								id: CVM_ID,
+								name: "my-app",
+								app_id: appId,
+								status: "creating",
+								resource: {
+									vcpu: 2,
+									memory_in_gb: 4,
+									memory_in_mb: 4096,
+									disk_in_gb: 20,
+								},
+								gateway: {},
+							})
+						: undefined;
+				const { context, failure } = makeContext();
+				const exitCode =
+					command === "resize"
+						? await cvmsResizeCommand.run(
+								cvmsResizeCommand.schema.parse({ vcpu: "4", yes: true }),
+								context,
+							)
+						: await cvmsAttestationCommand.run(
+								cvmsAttestationCommand.schema.parse({ json: true }),
+								context,
+							);
+
+				expect(exitCode).toBe(1);
+				expect(failure()).toEqual(new Error("CVM has no app_id assigned yet."));
+				expect(requests.map(({ method }) => method)).toEqual(["GET"]);
+			});
+		}
+	}
+
+	test("upgrade rejects an env file without an encryption key before PATCH", async () => {
+		const envFile = path.join(tmpDir, "missing-key.env");
+		await fs.writeFile(envFile, "DEMO=value\n");
+		const { context, failure } = makeContext();
+		const input = cvmsUpgradeCommand.schema.parse({
+			compose: composePath,
+			envFile,
+		});
+		const exitCode = await cvmsUpgradeCommand.run(input, context);
+		expect(exitCode).toBe(1);
+		expect(failure()).toEqual(
+			new Error(
+				"Cannot update environment variables: the CVM has no encryption key.",
+			),
+		);
+		expect(requests.map(({ method }) => method)).toEqual(["GET"]);
+	});
+});
 
 describe("phala cvms resize", () => {
 	test("does not send allow_restart", async () => {
