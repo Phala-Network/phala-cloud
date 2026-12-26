@@ -5,17 +5,17 @@ import * as path from "node:path";
 import { SUPPORTED_API_VERSIONS } from "@phala/cloud";
 import { z } from "zod";
 import { getApiVersionOverride } from "./api-version";
-import { dispatchCommand } from "./dispatcher";
 import {
 	cvmIdArgument,
 	globalCommandOptions,
 	interactiveOption,
 } from "./common-flags";
+import { dispatchCommand } from "./dispatcher";
 import { buildCommandSchemaInput } from "./input-builder";
 import { parseCommandArguments } from "./parser";
-import { toCamelCase } from "./utils";
 import { CommandRegistry } from "./registry";
 import type { CommandDefinition } from "./types";
+import { toCamelCase } from "./utils";
 
 function makeOutput() {
 	let text = "";
@@ -356,10 +356,10 @@ describe("dispatchCommand offlineWhenOption", () => {
 		const env = { ...process.env };
 		delete env.CI;
 		delete env.PHALA_DISABLE_UPDATE_CHECK;
-		env.PHALA_CLOUD_DIR = fs.mkdtempSync(
+		const directory = fs.mkdtempSync(
 			path.join(os.tmpdir(), "phala-dispatcher-test-"),
 		);
-		return env;
+		return { ...env, PHALA_CLOUD_DIR: directory };
 	}
 
 	async function dispatchOffline(argv: string[], env: NodeJS.ProcessEnv) {

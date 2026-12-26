@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+	type ConfigValue,
 	checkForUpdates,
 	getCachedUpdateNotice,
-	type ConfigValue,
 } from "./update-check";
 
 function createMemoryConfigStore(initial: Record<string, ConfigValue> = {}): {
@@ -226,7 +226,7 @@ describe("checkForUpdates", () => {
 	});
 
 	test("encodes scoped package names for registry URL", async () => {
-		let requestedUrl: string | null = null;
+		const requestedUrls: string[] = [];
 		const configStore = createMemoryConfigStore();
 		const result = await checkForUpdates({
 			executableName: "phala",
@@ -239,12 +239,13 @@ describe("checkForUpdates", () => {
 			ttlMs: 0,
 			configStore,
 			fetchImpl: async (url) => {
-				requestedUrl = url;
+				requestedUrls.push(url);
 				return createFakeResponse({ "dist-tags": { latest: "1.0.1" } });
 			},
 		});
 
-		expect(requestedUrl).toContain("registry.npmjs.org/@phala%2Fcli");
+		expect(requestedUrls).toHaveLength(1);
+		expect(requestedUrls[0]).toContain("registry.npmjs.org/@phala%2Fcli");
 		expect(result?.message).toContain("self update");
 	});
 

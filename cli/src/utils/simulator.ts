@@ -1,4 +1,4 @@
-import { type StdioOptions, execSync, spawn } from "node:child_process";
+import { execSync, type StdioOptions, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -378,7 +378,7 @@ export async function runSimulator(
 /**
  * Ensures the simulator is installed and running
  * @param options Configuration options for running the simulator
- * @returns A promise that resolves to a child process representing the running simulator
+ * @returns The child process, or null if the simulator was already running.
  */
 export async function ensureSimulatorRunning(
 	options: {
@@ -387,7 +387,7 @@ export async function ensureSimulatorRunning(
 		logFilePath?: string;
 		verbose?: boolean;
 	} = {},
-): Promise<ReturnType<typeof spawn>> {
+): Promise<ReturnType<typeof spawn> | null> {
 	if (!isSimulatorInstalled()) {
 		if (options.verbose) {
 			logger.info("Simulator not installed. Installing now...");
