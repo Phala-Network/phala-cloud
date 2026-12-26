@@ -17,6 +17,7 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
+			"correctness": { "noUndeclaredDependencies": "error" },
 			"suspicious": {
 				"noImplicitAnyLet": "off"
 			},
