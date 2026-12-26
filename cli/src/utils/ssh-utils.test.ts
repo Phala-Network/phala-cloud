@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
 	buildSshOptions,
-	hasSshAccess,
 	formatOpensslProxyArg,
+	hasSshAccess,
+	normalizeCvmInfo,
 	resolveHttpsProxy,
 	sshKeyFingerprint,
 } from "./ssh-utils";
@@ -249,5 +250,27 @@ describe("hasSshAccess", () => {
 		expect(
 			hasSshAccess({ baseImage: "dstack-dev-0.5.7", isDevImage: false }),
 		).toBe(false);
+	});
+});
+
+describe("normalizeCvmInfo gateway domain", () => {
+	test("uses base_domain and ignores cname-only gateways", () => {
+		const both = normalizeCvmInfo(
+			{
+				app_id: "app_abc123",
+				gateway: {
+					cname: "cname-gateway.example.com",
+					base_domain: "base-gateway.example.com",
+				},
+			},
+			"abc123",
+		);
+		expect(both.gatewayDomain).toBe("base-gateway.example.com");
+
+		const cnameOnly = normalizeCvmInfo(
+			{ app_id: "app_abc123", gateway: { cname: "cname-only.example.com" } },
+			"abc123",
+		);
+		expect(cnameOnly.gatewayDomain).toBeUndefined();
 	});
 });
