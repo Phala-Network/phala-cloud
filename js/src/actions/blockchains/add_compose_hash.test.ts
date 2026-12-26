@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it, vi, type MockedFunction } from "vitest";
 import { z } from "zod";
-import { ContractFunctionZeroDataError, createPublicClient, createWalletClient, parseEventLogs, parseEther, type PublicClient, type WalletClient, type Hash, type TransactionReceipt } from "viem";
+import {
+  ContractFunctionZeroDataError,
+  createPublicClient,
+  createWalletClient,
+  parseEventLogs,
+  parseEther,
+  type PublicClient,
+  type WalletClient,
+  type Hash,
+  type TransactionReceipt,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import {
@@ -26,6 +36,10 @@ vi.mock("viem", async () => {
   };
 });
 
+vi.mock("viem/accounts", () => ({
+  privateKeyToAccount: vi.fn(),
+}));
+
 // Mock utility functions
 vi.mock("../../utils", async () => {
   const actual = await vi.importActual("../../utils");
@@ -44,10 +58,11 @@ vi.mock("../../utils", async () => {
 });
 
 // Import mocked utilities
-import { 
-  validateNetworkPrerequisites, 
-  createTransactionTracker, 
-  executeTransactionWithRetry 
+import {
+  validateNetworkPrerequisites,
+  createTransactionTracker,
+  executeTransactionWithRetry,
+  type TransactionTracker,
 } from "../../utils";
 
 /** Simulate a call to a function the contract does not have: the node answers with empty data. */
@@ -56,35 +71,32 @@ function missingFunction(functionName: string): ContractFunctionZeroDataError {
 }
 
 // Type-safe mocks
-const mockCreatePublicClient = createPublicClient as MockedFunction<typeof createPublicClient>;
-const mockCreateWalletClient = createWalletClient as MockedFunction<typeof createWalletClient>;
-const mockParseEventLogs = parseEventLogs as MockedFunction<typeof parseEventLogs>;
-const mockValidateNetworkPrerequisites = validateNetworkPrerequisites as MockedFunction<typeof validateNetworkPrerequisites>;
-const mockCreateTransactionTracker = createTransactionTracker as MockedFunction<typeof createTransactionTracker>;
-const mockExecuteTransactionWithRetry = executeTransactionWithRetry as MockedFunction<typeof executeTransactionWithRetry>;
+const mockCreatePublicClient = vi.mocked(createPublicClient, { partial: true });
+const mockCreateWalletClient = vi.mocked(createWalletClient, { partial: true });
+const mockPrivateKeyToAccount = vi.mocked(privateKeyToAccount, { partial: true });
+const mockParseEventLogs = vi.mocked(parseEventLogs);
+const mockValidateNetworkPrerequisites = vi.mocked(validateNetworkPrerequisites);
+const mockCreateTransactionTracker = vi.mocked(createTransactionTracker, { partial: true });
+const mockExecuteTransactionWithRetry = vi.mocked(executeTransactionWithRetry);
 
-// Address derived from validRequest.privateKey via privateKeyToAccount; the
-// addComposeHash owner pre-check compares this against the contract's owner()
-// return value, so the readContract mock below must return the same address.
-const TEST_SENDER_ADDRESS = "0x1Be31A94361a391bBaFB2a4CCd704F57dc04d4bb" as `0x${string}`;
+// The mocked account and owner() must agree for the ownership pre-check.
+const TEST_SENDER_ADDRESS = "0x1Be31A94361a391bBaFB2a4CCd704F57dc04d4bb";
+const TEST_TRANSACTION_HASH: Hash = `0x${"12".repeat(32)}`;
+const TEST_COMPOSE_HASH: Hash = "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef12345678";
 
 describe("addComposeHash", () => {
-  let mockPublicClient: Partial<PublicClient>;
-  let mockWalletClient: Partial<WalletClient>;
-  let mockTransactionTracker: {
-    status: { state: string };
-    isComplete: boolean;
-    execute: MockedFunction<(operation: any, clients: any, args: any[], options: any) => Promise<{ hash: Hash; receipt: TransactionReceipt; success: boolean }>>;
-  };
+  let mockPublicClient: Pick<PublicClient, "readContract">;
+  let mockWalletClient: Pick<WalletClient, "account" | "chain" | "writeContract" | "getChainId">;
+  let mockTransactionTracker: Pick<TransactionTracker, "status" | "isComplete" | "execute">;
   let validRequest: AddComposeHashRequest;
 
   const mockReceipt: TransactionReceipt = {
-    transactionHash: "0x123...abc" as `0x${string}`,
+    transactionHash: TEST_TRANSACTION_HASH,
     blockNumber: BigInt(1234567),
     gasUsed: BigInt(21000),
     logs: [],
     status: "success",
-    blockHash: "0xabcd1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcd" as `0x${string}`,
+    blockHash: `0x${"34".repeat(32)}`,
     contractAddress: null,
     cumulativeGasUsed: BigInt(21000),
     effectiveGasPrice: BigInt(1000000000),
@@ -92,7 +104,12 @@ describe("addComposeHash", () => {
     logsBloom: "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" as `0x${string}`,
     to: "0x1234567890abcdef1234567890abcdef12345678" as `0x${string}`,
     transactionIndex: 0,
-    type: "eip1559" as const,
+    type: "eip1559",
+  };
+
+  const executeOperation: TransactionTracker["execute"] = async (operation, clients, args) => {
+    const hash = await operation(clients, ...args);
+    return { hash, receipt: mockReceipt, success: true };
   };
 
   beforeEach(() => {
@@ -124,12 +141,11 @@ describe("addComposeHash", () => {
     };
 
     // Mock WalletClient
+    mockPrivateKeyToAccount.mockReturnValue({ address: TEST_SENDER_ADDRESS });
     mockWalletClient = {
-      account: {
-        address: TEST_SENDER_ADDRESS,
-      },
+      account: { address: TEST_SENDER_ADDRESS, type: "json-rpc" },
       chain: base,
-      writeContract: vi.fn().mockResolvedValue("0x123...abc" as `0x${string}`),
+      writeContract: vi.fn().mockResolvedValue(TEST_TRANSACTION_HASH),
       getChainId: vi.fn().mockResolvedValue(base.id),
     };
 
@@ -137,16 +153,17 @@ describe("addComposeHash", () => {
     mockTransactionTracker = {
       status: { state: "idle" },
       isComplete: false,
-      execute: vi.fn().mockResolvedValue({
-        hash: "0x123...abc" as `0x${string}`,
-        receipt: mockReceipt,
-        success: true,
-      }),
+      execute: vi.fn(),
     };
+    vi.mocked(mockTransactionTracker.execute).mockResolvedValue({
+      hash: TEST_TRANSACTION_HASH,
+      receipt: mockReceipt,
+      success: true,
+    });
 
     // Setup mock returns
-    mockCreatePublicClient.mockReturnValue(mockPublicClient as PublicClient);
-    mockCreateWalletClient.mockReturnValue(mockWalletClient as WalletClient);
+    mockCreatePublicClient.mockReturnValue(mockPublicClient);
+    mockCreateWalletClient.mockReturnValue(mockWalletClient);
     mockCreateTransactionTracker.mockReturnValue(mockTransactionTracker);
 
     // Mock network validation
@@ -163,7 +180,7 @@ describe("addComposeHash", () => {
 
     // Mock executeTransactionWithRetry
     mockExecuteTransactionWithRetry.mockResolvedValue({
-      hash: "0x123...abc" as `0x${string}`,
+      hash: TEST_TRANSACTION_HASH,
       receipt: mockReceipt,
       success: true,
     });
@@ -174,41 +191,29 @@ describe("addComposeHash", () => {
     // Valid request template
     validRequest = {
       chain: base,
-      kmsContractAddress: "0x1234567890abcdef1234567890abcdef12345678" as `0x${string}`,
-      appId: "0xabcdef1234567890abcdef1234567890abcdef12" as `0x${string}`,
-      composeHash: "deadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+      appId: "0xabcdef1234567890abcdef1234567890abcdef12",
+      composeHash: "deadbeef1234567890abcdef1234567890abcdef1234567890abcdef12345678",
       privateKey: "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef" as `0x${string}`,
     };
   });
 
   describe("Standard Version", () => {
     it("should add compose hash successfully with default parameters", async () => {
-      // Set up the execution spy to capture the operation and call it
-      let capturedOperation: any;
-      mockTransactionTracker.execute.mockImplementation(async (operation: any, clients: any, args: any[], options: any) => {
-        capturedOperation = operation;
-        // Call the operation to test the actual logic
-        await operation(clients);
-        return {
-          hash: "0x123...abc" as `0x${string}`,
-          receipt: mockReceipt,
-          success: true,
-        };
-      });
+      const execute = vi.mocked(mockTransactionTracker.execute).mockImplementation(executeOperation);
 
       const result = await addComposeHash(validRequest);
 
       expect(result).toEqual({
-        composeHash: "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+        composeHash: TEST_COMPOSE_HASH,
         appAuthAddress: "0xabcdef1234567890abcdef1234567890abcdef12",
         appId: "0xabcdef1234567890abcdef1234567890abcdef12",
-        transactionHash: "0x123...abc",
+        transactionHash: TEST_TRANSACTION_HASH,
         blockNumber: BigInt(1234567),
         gasUsed: BigInt(21000),
       });
 
       // Verify App Auth contract was called via the captured operation
-      expect(capturedOperation).toBeDefined();
+      expect(execute.mock.calls[0]?.[0]).toBeDefined();
       expect(mockWalletClient.writeContract).toHaveBeenCalledWith({
         address: "0xabcdef1234567890abcdef1234567890abcdef12",
         abi: expect.arrayContaining([
@@ -218,7 +223,7 @@ describe("addComposeHash", () => {
           }),
         ]),
         functionName: "addComposeHash",
-        args: ["0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"],
+        args: [TEST_COMPOSE_HASH],
         account: expect.any(Object),
         chain: base,
       });
@@ -250,7 +255,7 @@ describe("addComposeHash", () => {
       };
 
       // Mock transaction tracker to simulate abort
-      mockTransactionTracker.execute.mockImplementation(async () => {
+      vi.mocked(mockTransactionTracker.execute).mockImplementation(async () => {
         abortController.abort();
         throw new Error("AbortError");
       });
@@ -288,8 +293,8 @@ describe("addComposeHash", () => {
       const result = await addComposeHash(validRequest, { schema: customSchema });
 
       expect(result).toEqual({
-        composeHash: "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
-        transactionHash: "0x123...abc",
+        composeHash: TEST_COMPOSE_HASH,
+        transactionHash: TEST_TRANSACTION_HASH,
       });
     });
 
@@ -297,10 +302,10 @@ describe("addComposeHash", () => {
       const result = await addComposeHash(validRequest, { schema: false });
 
       expect(result).toEqual({
-        composeHash: "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+        composeHash: TEST_COMPOSE_HASH,
         appAuthAddress: "0xabcdef1234567890abcdef1234567890abcdef12",
         appId: "0xabcdef1234567890abcdef1234567890abcdef12",
-        transactionHash: "0x123...abc",
+        transactionHash: TEST_TRANSACTION_HASH,
         blockNumber: BigInt(1234567),
         gasUsed: BigInt(21000),
       });
@@ -326,10 +331,10 @@ describe("addComposeHash", () => {
       const result = await addComposeHash(walletRequest);
 
       expect(result).toEqual({
-        composeHash: "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+        composeHash: TEST_COMPOSE_HASH,
         appAuthAddress: "0xabcdef1234567890abcdef1234567890abcdef12",
         appId: "0xabcdef1234567890abcdef1234567890abcdef12",
-        transactionHash: "0x123...abc",
+        transactionHash: TEST_TRANSACTION_HASH,
         blockNumber: BigInt(1234567),
         gasUsed: BigInt(21000),
       });
@@ -353,7 +358,7 @@ describe("addComposeHash", () => {
 
     it("should throw when transaction fails", async () => {
       // Mock the transaction tracker to simulate a failed transaction
-      mockTransactionTracker.execute.mockRejectedValue(
+      vi.mocked(mockTransactionTracker.execute).mockRejectedValue(
         new Error("Transaction failed: contract call reverted")
       );
 
@@ -364,18 +369,12 @@ describe("addComposeHash", () => {
 
     it("should throw when wallet client throws error", async () => {
       // Mock the wallet client to throw an error during contract write
-      mockWalletClient.writeContract?.mockRejectedValue(
+      vi.mocked(mockWalletClient.writeContract).mockRejectedValue(
         new Error("Insufficient funds for transaction")
       );
 
       // Mock the transaction tracker to propagate the error
-      mockTransactionTracker.execute.mockImplementation(async (operation: any, clients: any) => {
-        try {
-          await operation(clients);
-        } catch (error) {
-          throw error;
-        }
-      });
+      vi.mocked(mockTransactionTracker.execute).mockImplementation(executeOperation);
 
       await expect(addComposeHash(validRequest)).rejects.toThrow(
         "Insufficient funds for transaction",
@@ -383,9 +382,8 @@ describe("addComposeHash", () => {
     });
 
     it("should handle validation errors", async () => {
-      const error = new Error("Validation error");
-      (error as any).status = 422;
-      mockTransactionTracker.execute.mockRejectedValue(error);
+      const error = Object.assign(new Error("Validation error"), { status: 422 });
+      vi.mocked(mockTransactionTracker.execute).mockRejectedValue(error);
 
       await expect(addComposeHash(validRequest)).rejects.toEqual(error);
     });
@@ -521,10 +519,10 @@ describe("addComposeHash", () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual({
-          composeHash: "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+          composeHash: TEST_COMPOSE_HASH,
           appAuthAddress: "0xabcdef1234567890abcdef1234567890abcdef12",
           appId: "0xabcdef1234567890abcdef1234567890abcdef12",
-          transactionHash: "0x123...abc",
+          transactionHash: TEST_TRANSACTION_HASH,
           blockNumber: BigInt(1234567),
           gasUsed: BigInt(21000),
         });
@@ -570,8 +568,8 @@ describe("addComposeHash", () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual({
-          composeHash: "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
-          transactionHash: "0x123...abc",
+          composeHash: TEST_COMPOSE_HASH,
+          transactionHash: TEST_TRANSACTION_HASH,
         });
       }
     });
@@ -582,10 +580,10 @@ describe("addComposeHash", () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toEqual({
-          composeHash: "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+          composeHash: TEST_COMPOSE_HASH,
           appAuthAddress: "0xabcdef1234567890abcdef1234567890abcdef12",
           appId: "0xabcdef1234567890abcdef1234567890abcdef12",
-          transactionHash: "0x123...abc",
+          transactionHash: TEST_TRANSACTION_HASH,
           blockNumber: BigInt(1234567),
           gasUsed: BigInt(21000),
         });
@@ -615,8 +613,8 @@ describe("addComposeHash", () => {
         extraField2: { nested: "data" },
       };
 
-      mockTransactionTracker.execute.mockResolvedValue({
-        hash: "0x123...abc" as `0x${string}`,
+      vi.mocked(mockTransactionTracker.execute).mockResolvedValue({
+        hash: TEST_TRANSACTION_HASH,
         receipt: receiptWithExtra,
         success: true,
       });
@@ -624,22 +622,22 @@ describe("addComposeHash", () => {
       const result = await addComposeHash(validRequest);
 
       expect(result).toBeDefined();
-      expect(result.composeHash).toBe("0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890");
+      expect(result.composeHash).toBe(TEST_COMPOSE_HASH);
     });
 
     it("should handle ComposeHashAdded event when present", async () => {
       mockParseEventLogs.mockReturnValue([
         {
           address: "0x1234567890abcdef1234567890abcdef12345678" as `0x${string}`,
-          blockHash: "0xabcd1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcd" as `0x${string}`,
-          blockNumber: BigInt(1234567),
-          data: "0x" as `0x${string}`,
+          blockHash: mockReceipt.blockHash,
+          blockNumber: mockReceipt.blockNumber,
+          data: "0x",
           logIndex: 0,
-          transactionHash: "0x123...abc" as `0x${string}`,
+          transactionHash: TEST_TRANSACTION_HASH,
           transactionIndex: 0,
           removed: false,
           args: {
-            composeHash: "0xdeadbeef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+            composeHash: TEST_COMPOSE_HASH,
           },
           eventName: "ComposeHashAdded",
           topics: [] as const,
@@ -755,7 +753,7 @@ describe("addComposeHash epoch handling", () => {
   // The file-level asHex mock only pads short values; a full 32-byte value passes through.
   const COMPOSE_HASH_INPUT = COMPOSE_HASH_HEX.slice(2);
   const RECEIPT = {
-    transactionHash: "0x123...abc" as `0x${string}`,
+    transactionHash: TEST_TRANSACTION_HASH,
     blockNumber: 1234567n,
     gasUsed: 21000n,
     logs: [],
@@ -798,9 +796,9 @@ describe("addComposeHash epoch handling", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    writeContract = vi.fn().mockResolvedValue("0x123...abc" as `0x${string}`);
+    writeContract = vi.fn().mockResolvedValue(TEST_TRANSACTION_HASH);
     walletClient = {
-      account: { address: TEST_SENDER_ADDRESS },
+      account: { address: TEST_SENDER_ADDRESS, type: "json-rpc" },
       chain: base,
       writeContract,
       getChainId: vi.fn().mockResolvedValue(base.id),
@@ -815,10 +813,10 @@ describe("addComposeHash epoch handling", () => {
     mockCreateTransactionTracker.mockReturnValue({
       status: { state: "idle" },
       isComplete: false,
-      execute: vi.fn(async (operation: any, clients: any) => {
-        await operation(clients);
-        return { hash: "0x123...abc" as `0x${string}`, receipt: RECEIPT, success: true };
-      }),
+      execute: async (operation, clients, args) => {
+        const hash = await operation(clients, ...args);
+        return { hash, receipt: RECEIPT, success: true };
+      },
     });
 
     useContract("legacy");

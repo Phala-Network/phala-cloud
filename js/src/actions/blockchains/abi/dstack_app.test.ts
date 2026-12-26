@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeFunctionData, getAbiItem, toFunctionSelector, type Hex } from "viem";
+import { encodeFunctionData, getAbiItem, toFunctionSelector, type ContractEventName, type Hex } from "viem";
 import { dstackAppAbi } from "./dstack_app";
 
 /**
@@ -68,7 +68,7 @@ describe("dstackAppAbi", () => {
     expect(EPOCH_MANAGEMENT_ID).toBe("0x8c0524c4");
   });
 
-  const epochEvents = [
+  const epochEvents: ContractEventName<typeof dstackAppAbi>[] = [
     "AppEpochAdvanced",
     "EpochPolicyChanged",
     "PolicyChanged",
@@ -77,12 +77,18 @@ describe("dstackAppAbi", () => {
   ];
 
   it.each(epochEvents)("declares the %s event", (eventName) => {
-    expect(getAbiItem({ abi: dstackAppAbi, name: eventName, type: "event" })).toBeDefined();
+    expect(getAbiItem({ abi: dstackAppAbi, name: eventName })).toMatchObject({ type: "event" });
   });
 
   it("declares the legacy event pair used to parse write receipts", () => {
-    for (const eventName of ["DeviceAdded", "DeviceRemoved", "ComposeHashAdded", "ComposeHashRemoved"]) {
-      expect(getAbiItem({ abi: dstackAppAbi, name: eventName, type: "event" })).toBeDefined();
+    const legacyEvents: ContractEventName<typeof dstackAppAbi>[] = [
+      "DeviceAdded",
+      "DeviceRemoved",
+      "ComposeHashAdded",
+      "ComposeHashRemoved",
+    ];
+    for (const eventName of legacyEvents) {
+      expect(getAbiItem({ abi: dstackAppAbi, name: eventName })).toMatchObject({ type: "event" });
     }
   });
 

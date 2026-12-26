@@ -1,30 +1,30 @@
-import { z } from "zod";
-import { callbackSchema } from "../../types/common";
 import {
-  type Chain,
   type Address,
-  type Hash,
-  type Hex,
-  type TransactionReceipt,
-  type PublicClient,
-  type WalletClient,
+  type Chain,
   createPublicClient,
   createWalletClient,
+  type Hash,
+  type Hex,
   http,
-  parseEventLogs,
+  type PublicClient,
   parseEther,
+  parseEventLogs,
+  type TransactionReceipt,
+  type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { z } from "zod";
 import { type SafeResult } from "../../client";
+import { callbackSchema } from "../../types/common";
 import {
   asHex,
-  type NetworkClients,
-  validateNetworkPrerequisites,
-  type TransactionTracker,
   createTransactionTracker,
-  type RetryOptions,
   executeTransactionWithRetry,
+  type NetworkClients,
+  type RetryOptions,
   type TransactionOptions,
+  type TransactionTracker,
+  validateNetworkPrerequisites,
 } from "../../utils";
 import { dstackAppAbi } from "./abi/dstack_app";
 import {
@@ -317,6 +317,7 @@ export const AddComposeHashSchema = z
   .object({
     composeHash: z.string(),
     appId: z.string(),
+    appAuthAddress: z.string(),
     transactionHash: z.string(),
     blockNumber: z.bigint().optional(),
     gasUsed: z.bigint().optional(),
