@@ -2,10 +2,18 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { SUPPORTED_API_VERSIONS } from "@phala/cloud";
 import { z } from "zod";
 import { getApiVersionOverride } from "./api-version";
 import { dispatchCommand } from "./dispatcher";
-import { cvmIdArgument, interactiveOption } from "./common-flags";
+import {
+	cvmIdArgument,
+	globalCommandOptions,
+	interactiveOption,
+} from "./common-flags";
+import { buildCommandSchemaInput } from "./input-builder";
+import { parseCommandArguments } from "./parser";
+import { toCamelCase } from "./utils";
 import { CommandRegistry } from "./registry";
 import type { CommandDefinition } from "./types";
 
@@ -139,6 +147,169 @@ describe("dispatchCommand validation errors under --json", () => {
 		expect(payload.error).toContain("no-such-flag");
 	});
 });
+
+// Inspect the exported command definitions, including groups that export their
+// children only in a commands array. Never import the process entry point or
+// run an actual command handler.
+async function loadCommands() {
+	const commands = new Set<CommandDefinition>();
+	const cwd = path.join(import.meta.dir, "../commands");
+	function collect(value: unknown) {
+		if (!value || typeof value !== "object") return;
+		if ("commands" in value && Array.isArray(value.commands)) {
+			for (const command of value.commands) collect(command);
+		}
+		if (
+			"path" in value &&
+			"meta" in value &&
+			"run" in value &&
+			"schema" in value
+		) {
+			commands.add(value as CommandDefinition);
+		}
+	}
+	for (const file of new Bun.Glob("**/index.ts").scanSync({
+		cwd,
+		absolute: true,
+	})) {
+		const exports = await import(file);
+		for (const value of Object.values(exports)) collect(value);
+	}
+	return [...commands].map((command) => ({
+		...command,
+		run() {
+			throw new Error(`Unexpected handler: ${command.path.join(" ")}`);
+		},
+	}));
+}
+
+const commands = await loadCommands();
+
+test("exported command flags agree with help, the parser and schema targets", async () => {
+	expect(commands.length).toBeGreaterThan(0);
+	for (const command of commands) {
+		const { meta, schema } = command;
+		const name = command.path.join(" ");
+		const help = await dispatch(command, [...command.path, "--help"]);
+		expect(help.code, name).toBe(0);
+		const signatures = help.stdout
+			.split("\n")
+			.filter((line) => line.startsWith("  -"))
+			.map((line) => line.trimStart().split(/\s{2,}/)[0]);
+		const shown = new Set(signatures.flatMap((line) => line.split(/[, ]+/)));
+		if (!(schema instanceof z.ZodObject))
+			throw new Error(`Expected object input: ${name}`);
+		// The long form is global; commands declaring interactive input must also expose -i.
+		if ("interactive" in schema.shape) {
+			expect(signatures, name).toContain("-i, --interactive");
+		}
+		// Only parse example arguments, never execute the shell or expand variables.
+		for (const { value } of meta.examples ?? []) {
+			if (!value.startsWith("phala ")) continue;
+			const words = value.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+			const argv = words.slice(1 + command.path.length);
+			const parsed = parseCommandArguments(argv, meta.options);
+			// arg accepts --flag=false but actually treats it as true.
+			for (const word of argv) {
+				if (word === "--") break;
+				const match = /^(--[\w-]+)=(true|false)$/.exec(word);
+				if (
+					match &&
+					parsed.flagConfig.descriptors.get(match[1])?.option.type === "boolean"
+				)
+					expect(parsed.flags[match[1]], value).toBe(match[2] === "true");
+			}
+		}
+		for (const option of meta.options ?? []) {
+			const target = option.target ?? toCamelCase(option.name);
+			const flags = [
+				`--${option.name}`,
+				...(option.aliases ?? []).map((alias) => `--${alias}`),
+			];
+			if (option.shorthand) flags.push(`-${option.shorthand}`);
+			if (option.negatedName) flags.push(`--${option.negatedName}`);
+			for (const flag of flags) {
+				const label = `${name} ${flag}`;
+				if (!option.hidden) expect(shown.has(flag), label).toBe(true);
+				const args = option.type === "boolean" ? [flag] : [flag, "42"];
+				const parsed = parseCommandArguments(args, meta.options);
+				const input = buildCommandSchemaInput(meta, parsed);
+				const value =
+					option.type === "boolean"
+						? flag !== `--${option.negatedName}`
+						: option.type.startsWith("number")
+							? 42
+							: "42";
+				expect(input.options, label).toEqual({
+					[target]: option.type.endsWith("[]") ? [value] : value,
+				});
+				if (!globalCommandOptions.some((o) => o.target === target)) {
+					expect(Object.hasOwn(schema.shape, target), label).toBe(true);
+				}
+			}
+		}
+	}
+});
+
+test("invalid command paths and missing flag values never reach a handler", async () => {
+	for (const command of commands) {
+		const name = command.path.join(" ");
+		if (!command.meta.arguments?.length) {
+			const result = await dispatch(command, [
+				...command.path,
+				"unknown-child",
+			]);
+			expect(result.code, name).toBe(1);
+			expect(result.stderr, name).toContain("unknown-child");
+		}
+		for (const option of command.meta.options ?? []) {
+			if (option.type === "boolean") continue;
+			const flag = `--${option.name}`;
+			const result = await dispatch(command, ["--json", ...command.path, flag]);
+			expect(result.code, name).toBe(1);
+			expect(result.stderr, name).toBe("");
+			expect(JSON.parse(result.stdout), name).toMatchObject({
+				success: false,
+				error: expect.stringContaining(flag),
+			});
+		}
+	}
+});
+
+test.each(["success", "fail", "failWithError"] as const)(
+	"nested dispatches keep API pins and %s output modes separate",
+	async (method) => {
+		const inner: CommandDefinition = {
+			...makeDefinition(z.object({ target: z.string() })),
+			run() {
+				expect(getApiVersionOverride()).toBeUndefined();
+				return 0;
+			},
+		};
+		const outer: CommandDefinition = {
+			...inner,
+			async run(_, context) {
+				expect(getApiVersionOverride()).toBe(SUPPORTED_API_VERSIONS[0]);
+				const other = await dispatch(inner, ["demo", "inner"]);
+				expect(other.code).toBe(0);
+				if (method === "failWithError")
+					context.failWithError(new Error("outer"));
+				else context[method]("outer");
+				return method === "success" ? 0 : 1;
+			},
+		};
+		const result = await dispatch(outer, [
+			"demo",
+			"outer",
+			"--json",
+			"--api-version",
+			SUPPORTED_API_VERSIONS[0],
+		]);
+		expect(result.stderr).toBe("");
+		expect(JSON.parse(result.stdout).success).toBe(method === "success");
+		expect(result.stdout).toContain("outer");
+	},
+);
 
 describe("dispatchCommand offlineWhenOption", () => {
 	function makeOfflineDefinition(): CommandDefinition {
