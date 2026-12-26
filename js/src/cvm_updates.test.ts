@@ -5,9 +5,14 @@ import { createClient } from "./index";
 const { id, resources, visibility, gpu, accepted, approval, confirmation, unchanged } = updates;
 const baseURL = "https://example.test/api/v1";
 
+function createTestClient(fetch: typeof globalThis.fetch) {
+  vi.stubGlobal("fetch", fetch);
+  return createClient({ baseURL, apiKey: "test-key" });
+}
+
 function setup(...responses: Response[]) {
   const seen: unknown[] = [];
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+  const client = createTestClient(async (input, init) => {
     const request = new Request(input, init);
     const response = responses.shift();
     if (!response) throw new Error(`Unexpected request: ${request.url}`);
@@ -24,7 +29,7 @@ function setup(...responses: Response[]) {
     });
     return response;
   });
-  return { client: createClient({ baseURL, apiKey: "test-key" }), seen };
+  return { client, seen };
 }
 
 function patch(body: object | string, suffix = "") {
@@ -40,6 +45,60 @@ function patch(body: object | string, suffix = "") {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("posts the VM UUIDs to the batch status route outside /cvms", async () => {
+  const { client, seen } = setup(Response.json({}));
+  const vmUuids = ["uuid-1", "uuid-2"];
+  await client.getCvmStatusBatch({ vmUuids });
+  expect(seen).toEqual([
+    expect.objectContaining({
+      method: "POST",
+      url: `${baseURL}/status/batch`,
+      body: { vm_uuids: vmUuids },
+    }),
+  ]);
+});
+
+it("lets Fetch encode multipart boundaries for POST, PUT and PATCH", async () => {
+  const uploads: Array<{ contentType: string | null; request: Request }> = [];
+  const client = createTestClient(async (input, init) => {
+    uploads.push({
+      contentType: new Headers(init?.headers).get("Content-Type"),
+      request: new Request(input, init),
+    });
+    return new Response(null, { status: 204 });
+  });
+  const form = new FormData();
+  form.append("name", "example");
+  const bytes = new Uint8Array([0, 255, 1, 2]);
+  form.append("file", new Blob([bytes]), "upload.bin");
+  await client.post("/upload", form);
+  await client.put("/upload", form);
+  await client.patch("/upload", form);
+
+  expect(uploads.map(({ request }) => request.method)).toEqual(["POST", "PUT", "PATCH"]);
+  for (const { contentType, request } of uploads) {
+    expect(contentType).toBeNull();
+    expect(request.headers.get("Content-Type")).toMatch(/^multipart\/form-data; boundary=.+/);
+    const decoded = await request.formData();
+    expect(decoded.get("name")).toBe("example");
+    const file = decoded.get("file");
+    if (!(file instanceof Blob)) throw new Error("Expected an uploaded file");
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+  }
+});
+
+it.each([
+  { input: { update_env_vars: true }, expected: { update_env_vars: true } },
+  { input: { update_env_vars: false }, expected: { update_env_vars: false } },
+  { input: { update_env_vars: null }, expected: {} },
+  { input: {}, expected: {} },
+])("serializes the compose commit environment flag for $input", async ({ input, expected }) => {
+  const { client, seen } = setup(Response.json(accepted, { status: 202 }));
+  const body = { compose_hash: "abcd1234", encrypted_env: "deadbeef", env_keys: ["APP_ENV"] };
+  await client.commitCvmComposeFileUpdate({ id, ...body, ...input });
+  expect(seen).toEqual([patch({ ...body, ...expected }, "/compose_file")]);
+});
 
 it("sends the same unified PATCH through the resource and visibility helpers and patchCvm", async () => {
   const { client, seen } = setup(
