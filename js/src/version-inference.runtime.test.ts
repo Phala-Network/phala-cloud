@@ -281,6 +281,16 @@ describe("version-based schema validation", () => {
       }
     });
 
+    it("normalizes absent gateway URLs on v20251028 CVM detail", () => {
+      for (const public_urls of [null, undefined, []]) {
+        const detail = CvmDetailV20251028Schema.parse({
+          ...mockCvmDetailV20251028,
+          public_urls,
+        });
+        expect(detail.public_urls).toEqual([]);
+      }
+    });
+
     it("keeps public_tcbinfo false on v20251028 CVM detail", () => {
       const result = CvmDetailV20251028Schema.safeParse({
         ...mockCvmDetailV20251028,
