@@ -58,6 +58,36 @@ it("exposes every missing named action on the default client and its version clo
   }
 });
 
+it("filters GET /apps by node and rejects incomplete app records", async () => {
+  const app = {
+    id: "app_1",
+    app_id: "app-1",
+    name: "web",
+    created_at: "2026-01-01T00:00:00Z",
+    kms_type: "phala",
+  };
+  const requests: string[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    requests.push(`${request.method} ${request.url}`);
+    return Response.json({
+      dstack_apps: [requests.length === 1 ? app : { app_id: "app-2" }],
+      page: 1,
+      page_size: 20,
+      total: 1,
+      total_pages: 1,
+    });
+  });
+  const client = createClient({ baseURL: "https://example.test", version: "2026-01-21" });
+  const page = await client.getAppList({ node: "usw5" });
+  expect(page.dstack_apps).toMatchObject([app]);
+  await expect(client.getAppList()).rejects.toBeInstanceOf(z.ZodError);
+  expect(requests).toEqual([
+    "GET https://example.test/apps?node=usw5",
+    "GET https://example.test/apps",
+  ]);
+});
+
 it("binds draft and finality actions with their signatures and selected API version", async () => {
   const operation = { operation_type: "compose_update", correlation_id: "correlation", status: "completed" };
   const versions: Array<string | null> = [];
