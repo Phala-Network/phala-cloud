@@ -570,7 +570,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
   // biome-ignore lint/suspicious/noExplicitAny: ofetch generic variance
   private buildRequestOptions<T = any>(
     method: string,
-    body: RequestInit["body"] | Record<string, unknown> | undefined,
+    body: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Parameters<typeof this.fetchInstance<T>>[1] {
     const opts = { ...options, method, body } as Parameters<typeof this.fetchInstance<T>>[1];
@@ -591,7 +591,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async post<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<T> {
     try {
@@ -608,7 +608,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async put<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<T> {
     try {
@@ -625,7 +625,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async patch<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<T> {
     try {
@@ -725,7 +725,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async safePost<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<SafeResult<T, PhalaCloudError>> {
     return this.safeRequest(() => this.post<T>(request, body, options));
@@ -736,7 +736,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async safePut<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<SafeResult<T, PhalaCloudError>> {
     return this.safeRequest(() => this.put<T>(request, body, options));
@@ -747,7 +747,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async safePatch<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<SafeResult<T, PhalaCloudError>> {
     return this.safeRequest(() => this.patch<T>(request, body, options));

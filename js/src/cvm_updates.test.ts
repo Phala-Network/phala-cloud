@@ -59,6 +59,29 @@ it("posts the VM UUIDs to the batch status route outside /cvms", async () => {
   ]);
 });
 
+it("sends top-level arrays as JSON through raw and typed request methods", async () => {
+  const requests: Request[] = [];
+  const client = createTestClient(async (input, init) => {
+    requests.push(new Request(input, init));
+    return new Response(null, { status: 204 });
+  });
+  const rows: readonly { id: number; enabled: boolean }[] = [{ id: 1, enabled: false }];
+  await client.requestFull("/batch", { method: "POST", body: [1, 2, 3] });
+  await client.post("/batch", rows);
+  await client.put("/batch", []);
+  await client.patch("/batch", rows);
+  expect(requests.map((request) => request.method)).toEqual(["POST", "POST", "PUT", "PATCH"]);
+  for (const request of requests) {
+    expect(request.headers.get("Content-Type")).toMatch(/^application\/json\b/);
+  }
+  expect(await Promise.all(requests.map((request) => request.json()))).toEqual([
+    [1, 2, 3],
+    rows,
+    [],
+    rows,
+  ]);
+});
+
 it("lets Fetch encode multipart boundaries for POST, PUT and PATCH", async () => {
   const uploads: Array<{ contentType: string | null; request: Request }> = [];
   const client = createTestClient(async (input, init) => {
