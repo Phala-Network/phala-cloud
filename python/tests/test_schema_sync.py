@@ -117,6 +117,40 @@ def test_workspace_types_viewer() -> None:
     assert workspace.viewer is not None
 
 
+@pytest.mark.parametrize("app_key", ["appId", "app_id"])
+def test_get_app_revisions_returns_typed_rows(app_key: str) -> None:
+    revision = {
+        "revision_id": "rev_2",
+        "app_id": "app-1",
+        "vm_uuid": "vm-1",
+        "compose_hash": "h",
+        "created_at": "2026-01-01T00:00:00Z",
+        "operation_type": "deploy",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path == "/api/v1/apps/app-1/revisions"
+        assert dict(request.url.params) == {"page": "2", "page_size": "1"}
+        return httpx.Response(
+            200,
+            json={"revisions": [revision], "total": 2, "page": 2, "page_size": 1, "total_pages": 2},
+        )
+
+    with httpx.Client(
+        transport=httpx.MockTransport(handler), base_url="https://example.test/api/v1"
+    ) as raw:
+        client = PhalaCloud(http_client=raw)
+        result = client.get_app_revisions({app_key: "app-1", "page": 2, "page_size": 1})
+
+    assert result.total_pages == 2
+    assert len(result.revisions) == 1
+    row = result.revisions[0]
+    assert isinstance(row, AppRevisionResponse)
+    assert row.revision_id == "rev_2"
+    assert row.app_id == "app-1"
+
+
 def test_revision_types_oidc_provenance() -> None:
     rev = AppRevisionResponse.model_validate(
         {
