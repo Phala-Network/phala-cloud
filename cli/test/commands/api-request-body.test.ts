@@ -51,6 +51,9 @@ function makeApiCommandContext(rawPositionals: string[]): {
 			},
 			success: () => {},
 			fail: () => {},
+			failWithError: (error) => {
+				throw error;
+			},
 		},
 		readStderr: () => stderr,
 	};
