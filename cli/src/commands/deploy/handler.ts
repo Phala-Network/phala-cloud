@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { CommandContext } from "@/src/core/types";
 import {
 	DEFAULT_TIMEOUT_SECONDS,
+	type AuthContextLike,
 	type CliApiClient,
 	getClient,
 	getClientWithKey,
@@ -496,7 +497,7 @@ async function getApiClient({
 	interactive,
 }: Readonly<
 	Pick<Options, "apiToken" | "interactive"> & {
-		context?: Pick<CommandContext, "env" | "projectConfig" | "globalOptions">;
+		context: AuthContextLike;
 	}
 >): Promise<CliApiClient> {
 	const resolved = resolveAuthForContext(context, { apiToken });
@@ -929,7 +930,7 @@ export function resolveKmsSelection(options: Options): {
 	return { kmsSlug: raw, explicitKms: true };
 }
 
-const validateName = async (options: Options): Promise<string | undefined> => {
+const validateName = async (options: Options): Promise<string> => {
 	let name = options.name;
 
 	// If name was explicitly provided via --name flag, validate it strictly
@@ -951,7 +952,7 @@ const validateName = async (options: Options): Promise<string | undefined> => {
 		name = convertedName;
 	} else {
 		// Interactive mode: prompt with converted name as default
-		const result = await inquirer.prompt([
+		const result = await inquirer.prompt<{ name: string }>([
 			{
 				type: "input",
 				name: "name",
@@ -1810,7 +1811,10 @@ const deployNewCvm = async (
 	devOsMode: DevOsMode | undefined,
 	sshKeyChannel: SshKeyChannel,
 	context: CommandContext,
-) => {
+): Promise<
+	| { vmUuid: string | undefined; appId?: string | null }
+	| { vmUuid: undefined; exitCode: number }
+> => {
 	const { stdout, stderr } = context;
 	const onProgress = deployProgress(stderr);
 	// Resolve KMS selection once at the start to avoid duplicate calls and warnings
@@ -1885,12 +1889,11 @@ const deployNewCvm = async (
 
 	const provisionKmsInfo = app.kms_info;
 
-	const needsOnchainKms =
+	if (
 		!app.app_id &&
-		!!provisionKmsInfo?.chain_id &&
-		!!provisionKmsInfo?.kms_contract_address;
-
-	if (needsOnchainKms) {
+		provisionKmsInfo?.chain_id &&
+		provisionKmsInfo.kms_contract_address
+	) {
 		if (validatedOptions.customAppId) {
 			throw new Error(
 				`Phala Cloud did not return the existing app ${validatedOptions.customAppId}. No new contract was registered.`,
@@ -2017,7 +2020,7 @@ const deployNewCvm = async (
 		commit_result = await safeCommitCvmProvision(client, {
 			// Same-path two-phase create: prefer the one-time commit token.
 			token: app.token,
-			app_id: app.app_id,
+			app_id: app.app_id ?? undefined,
 			encrypted_env: encrypted_env_vars,
 			compose_hash: app.compose_hash,
 		});
@@ -2436,11 +2439,12 @@ const updateCvm = async (
 		(outcome.transactionHash && correlationId
 			? { correlation_id: correlationId }
 			: undefined);
-	const pending = trackedOperation && !validatedOptions.wait;
 	const untracked =
 		!correlationId && outcome.status !== "no_change"
 			? untrackedCvmOperationFields(cvmId)
 			: undefined;
+	const pending =
+		untracked ?? (validatedOptions.wait ? undefined : trackedOperation);
 
 	await applyListedAfterUpdate(
 		client,
@@ -2540,10 +2544,11 @@ const updateCvm = async (
 				2,
 			)}\n`,
 		);
-	} else if (untracked || pending) {
-		const message = untracked
-			? untracked.message
-			: formatAcceptedCvmOperation(cvmId, trackedOperation);
+	} else if (pending) {
+		const message =
+			"tracking" in pending
+				? pending.message
+				: formatAcceptedCvmOperation(cvmId, pending);
 		stdout.write(`${message}\nApp ID: ${cvm.app_id}\n`);
 		if (outcome.composeHash)
 			stdout.write(`Compose hash: ${outcome.composeHash}\n`);
@@ -2555,7 +2560,7 @@ const updateCvm = async (
 	} else {
 		stdout.write("CVM updated successfully!\n");
 	}
-	return !pending && !untracked;
+	return !pending;
 };
 
 async function waitForUpdatedCvmReady(
@@ -2653,11 +2658,11 @@ const commitCvmUpdate = async (
 	const { status, finalityWait } = commitResult.data;
 	const correlationId = getCvmOperationId(commitResult.data.correlationId);
 	const acceptance = readFinalityAcceptance(correlationId, finalityWait);
-	const pending = acceptance && !validatedOptions.wait;
 	const untracked =
 		!correlationId && status !== "no_change"
 			? untrackedCvmOperationFields(cvmId)
 			: undefined;
+	const pending = untracked ?? (validatedOptions.wait ? undefined : acceptance);
 	await applyListedAfterUpdate(
 		client,
 		validatedOptions,
@@ -2729,10 +2734,11 @@ const commitCvmUpdate = async (
 				2,
 			)}\n`,
 		);
-	} else if (untracked || pending) {
-		const message = untracked
-			? untracked.message
-			: formatAcceptedCvmOperation(cvmId, acceptance);
+	} else if (pending) {
+		const message =
+			"tracking" in pending
+				? pending.message
+				: formatAcceptedCvmOperation(cvmId, pending);
 		stdout.write(`${message}\n`);
 		if (transactionHash && !acceptance?.finality_wait.transaction)
 			stdout.write(`Registration transaction hash: ${transactionHash}\n`);
@@ -3242,19 +3248,18 @@ export async function runDeploy(
 			}
 		} else {
 			// Deploy a new CVM
-			const created: { vmUuid?: string; appId?: unknown; exitCode?: number } =
-				await deployNewCvm(
-					deployInput,
-					docker_compose_yml,
-					envs ?? [],
-					client,
-					composeFilePath,
-					context.projectConfig,
-					preLaunchScriptContent,
-					devOsMode,
-					sshKeyChannel,
-					context,
-				);
+			const created = await deployNewCvm(
+				deployInput,
+				docker_compose_yml,
+				envs ?? [],
+				client,
+				composeFilePath,
+				context.projectConfig,
+				preLaunchScriptContent,
+				devOsMode,
+				sshKeyChannel,
+				context,
+			);
 			if ("exitCode" in created) return created.exitCode;
 			commitDevOsState(created.vmUuid, createDevOsState);
 			if (sshCaKeys) logSshCaNextSteps(created.appId);

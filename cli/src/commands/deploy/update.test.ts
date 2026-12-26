@@ -107,15 +107,17 @@ let respond:
 	| undefined;
 
 /** The request log, response override and files of one subprocess test. */
-type JsonScope = {
+type JsonScopeState = {
 	requests: Recorded[];
 	respond: typeof respond;
+};
+type JsonScope = JsonScopeState & {
 	dir: string;
 	compose: string;
 	prefix: string;
 };
 // Requests under a scope prefix belong to one concurrent subprocess test.
-const scopes = new RequestScopes<JsonScope>();
+const scopes = new RequestScopes<JsonScopeState>();
 
 const HASH_REQUIRED = {
 	error_code: "ERR-01-005",
@@ -2978,9 +2980,9 @@ async function jsonScope(): Promise<JsonScope> {
 	const dir = await fs.mkdtemp(path.join(tmpDir, "json-output-"));
 	const compose = path.join(dir, "docker-compose.yml");
 	await fs.writeFile(compose, COMPOSE);
-	const scope = { requests: [], respond: undefined, dir, compose } as JsonScope;
-	scope.prefix = scopes.add(scope);
-	return scope;
+	const state: JsonScopeState = { requests: [], respond: undefined };
+	// The server must see later assignments to scope.respond.
+	return Object.assign(state, { dir, compose, prefix: scopes.add(state) });
 }
 
 const JSON_UPDATE = ["deploy", "--cvm-id", CVM_ID, "--json"];

@@ -720,6 +720,24 @@ describe("phala deploy on-chain create finality", () => {
 	});
 
 	test.each([
+		["no KMS details", null],
+		["a missing chain ID", { ...KMS_INFO, chain_id: null }],
+		["an off-chain KMS", { ...KMS_INFO, chain_id: 0 }],
+		["no contract address", { ...KMS_INFO, kms_contract_address: null }],
+	])("omits a null app ID on token commit with %s", async (_, kmsInfo) => {
+		configureProvision();
+		provisionOverride = { ...provisionOverride, kms_info: kmsInfo };
+		const { exitCode, failure } = await deploy({ compose: composePath });
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(rpcCalls).toEqual([]);
+		const body = commit()?.body;
+		expect(body?.token).toBeTruthy();
+		expect(body?.compose_hash).toBe(COMPOSE_HASH);
+		expect(body).not.toHaveProperty("app_id");
+	});
+
+	test.each([
 		[999, DEVICE_ID, "KMS chain ID 999 is not supported by this CLI build."],
 		[
 			8453,
