@@ -14,6 +14,7 @@ import { buildCommandSchemaInput } from "@/src/core/input-builder";
 import { parseCommandArguments } from "@/src/core/parser";
 import type { CommandContext } from "@/src/core/types";
 import { logger, normalizeCliError } from "@/src/utils/logger";
+import { parseDiskSizeInput } from "@/src/utils/units";
 import { deployCommandMeta, deployCommandSchema } from "./command";
 import {
 	addComposeFanOutHint,
@@ -1565,5 +1566,13 @@ describe("deploy --dev-os compose preparation", () => {
 	test("--dev-os is no longer create-only", () => {
 		expect(() => assertUpdatableOptions({ devOs: true })).not.toThrow();
 		expect(() => assertUpdatableOptions({ devOs: false })).not.toThrow();
+	});
+});
+
+describe("parseDiskSizeInput disk limit", () => {
+	test("accepts 300G and 1T without the removed 250GB cap", () => {
+		expect(parseDiskSizeInput("250G")).toBe(250);
+		expect(parseDiskSizeInput("300G")).toBe(300);
+		expect(parseDiskSizeInput("1T")).toBe(1024);
 	});
 });
