@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { assert, afterEach, expect, it, vi } from "vitest";
 import { createBaseClient, watchCvmState } from "../../index";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -50,6 +50,7 @@ it("performs the initial attempt and one retry on timeout", async () => {
 		maxRetries: 1,
 		retryDelay: 0,
 	});
+	assert("derived_status" in state);
 	expect(state.derived_status).toBe("running");
 	expect(attempts).toBe(2);
 });
