@@ -529,3 +529,17 @@ func TestUpdateOSImageReturnsAcceptedUpdate(t *testing.T) {
 		t.Fatalf("path = %s", (*seen)[0].path)
 	}
 }
+
+func TestPatchCVMRequestExcludesRawInitScriptField(t *testing.T) {
+	typ := reflect.TypeOf(PatchCVMRequest{})
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		if field.Name == "InitScript" || field.Tag.Get("json") == "init_script" || field.Tag.Get("json") == "init_script,omitzero" {
+			t.Fatalf("PatchCVMRequest still exposes raw init_script field %s", field.Name)
+		}
+	}
+	catalogField, ok := typ.FieldByName("InitScripts")
+	if !ok || catalogField.Tag.Get("json") != "init_scripts,omitzero" {
+		t.Fatalf("PatchCVMRequest.InitScripts tag = %q, want init_scripts,omitzero", catalogField.Tag.Get("json"))
+	}
+}
