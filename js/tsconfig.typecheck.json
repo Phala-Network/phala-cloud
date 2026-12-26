@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "files": ["src/version-inference.type.test.ts"]
+  "exclude": ["node_modules", "dist"]
 }
