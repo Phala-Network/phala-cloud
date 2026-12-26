@@ -91,6 +91,16 @@ describe("CVM drafts", () => {
     expect(requests[0]).toMatchObject({ url: `${endpoint}${draftPath}`, method: "PATCH", body: patch });
   });
 
+  it("preserves the service account on entries staged without a user", async () => {
+    const staged = {
+      ...draft,
+      entries: [{ ...entry, username: "deployer", user_id: null, service_account_id: 42 }],
+    };
+    const { client } = setupHttp(Response.json(staged), Response.json(staged));
+    expect(await stageCvmDraft(client, { id: cvmId, ...patch })).toEqual(staged);
+    expect(await getCvmDraft(client, { id: cvmId })).toEqual(staged);
+  });
+
   it("rejects prepareOnly when staging; only draft apply prepares a commit", async () => {
     const { client, requests } = setupHttp();
     const request = { id: cvmId, ...patch, prepareOnly: true };
