@@ -3,6 +3,7 @@ import { mainnet } from "viem/chains";
 import { createClient, type Client } from "../client";
 import { RequestError } from "../utils/errors";
 import {
+  AvailableOSImageSchema,
   getAvailableNodes,
   safeGetAvailableNodes,
   type AvailableNodes,
@@ -66,6 +67,15 @@ const mockAvailableNodesData: AvailableNodes = {
     },
   ],
 };
+
+it("preserves a four-component OS image version", () => {
+  const image = AvailableOSImageSchema.parse({
+    name: "dstack-0.5.4.1",
+    is_dev: false,
+    version: [0, 5, 4, 1],
+  });
+  expect(image.version).toEqual([0, 5, 4, 1]);
+});
 
 describe("getAvailableNodes", () => {
   let mockClient: Client;
