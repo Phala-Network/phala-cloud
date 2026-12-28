@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { RequestError, ResourceError } from "@phala/cloud";
 
 import {
 	buildJsonCliError,
+	logger,
 	normalizeCliError,
 	renderHumanCliError,
 	type CliErrorEnvelope,
@@ -99,6 +100,27 @@ describe("CLI error envelope", () => {
 		}
 		expect(human).not.toContain("Response:");
 		expect(human).not.toContain("Stack:");
+	});
+
+	test("logDetailedError keeps the primary message out of supplementary SDK diagnostics", () => {
+		const error = makeIncidentRequestError();
+		let output = "";
+		const writer = spyOn(process.stderr, "write").mockImplementation(
+			(chunk) => {
+				output += String(chunk);
+				return true;
+			},
+		);
+		try {
+			logger.logDetailedError(error);
+		} finally {
+			writer.mockRestore();
+		}
+
+		expect(output).toContain("HTTP 500 Internal Server Error");
+		expect(output).toContain(`Request ID: ${INCIDENT_REQUEST_ID}`);
+		expect(output).toContain('"error": "Internal Server Error"');
+		expect(output).not.toContain(error.message);
 	});
 
 	test("debug human output includes complete response and stack", () => {
