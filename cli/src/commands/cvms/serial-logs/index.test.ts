@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { CommandContext } from "@/src/core/types";
 
 const realCloud = await import(
@@ -56,6 +56,29 @@ afterAll(() => {
 });
 
 describe("deprecated cvms serial-logs command", () => {
+	beforeEach(() => {
+		fetchSerialLogs.mockClear();
+	});
+
+	test("reports a normalized app ID in serial log JSON", async () => {
+		const raw = "a".repeat(40);
+		const success = mock((_data: unknown) => undefined);
+		const code = await cvmsSerialLogsCommand.run(
+			{
+				cvmId: raw,
+				tail: undefined,
+				follow: false,
+				timestamps: false,
+				json: true,
+				interactive: false,
+			},
+			makeContext({ cvmId: { id: raw }, success }),
+		);
+
+		expect(code).toBe(0);
+		expect(success).toHaveBeenCalledWith({ logs: "", cvm_id: `app_${raw}` });
+	});
+
 	test("rejects --timestamps before CVM detail or log requests", async () => {
 		const failMessages: string[] = [];
 		const code = await cvmsSerialLogsCommand.run(
