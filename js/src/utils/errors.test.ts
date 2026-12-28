@@ -105,6 +105,26 @@ describe("parseApiError", () => {
       }
     });
 
+    it("should handle a validation item without loc", () => {
+      const requestError = new RequestError("Validation error", {
+        status: 422,
+        detail: [{ msg: "Field required", type: "missing" }],
+      });
+
+      const parsed = parseApiError(requestError);
+
+      assert(parsed instanceof ValidationError, "Expected ValidationError");
+      expect(parsed.message).toBe("Validation failed: Field required");
+      expect(parsed.validationErrors).toStrictEqual([
+        {
+          field: "required field",
+          message: "Field required",
+          type: "missing",
+          context: undefined,
+        },
+      ]);
+    });
+
     it("should handle query parameter errors", () => {
       const requestError = new RequestError("Validation error", {
         status: 422,
