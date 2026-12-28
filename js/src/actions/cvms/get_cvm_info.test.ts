@@ -78,6 +78,14 @@ describe("getCvmInfo", () => {
       expect(result.managed_env).toBe(false);
     });
 
+    it("preserves top-level instance_type in 2025-10-28 CVM detail", async () => {
+      mockGet.mockResolvedValue({ ...mockCvmInfoData, instance_type: "tdx.medium" });
+
+      const result = await getCvmInfo(client, { id: "test-cvm-id" });
+
+      expect(result).toHaveProperty("instance_type", "tdx.medium");
+    });
+
     it("should call correct endpoint with uuid", async () => {
       mockGet.mockResolvedValue(mockCvmInfoData);
 
