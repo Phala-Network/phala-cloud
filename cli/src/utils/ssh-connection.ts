@@ -1,4 +1,7 @@
-import { composeHasSshUserCaKeys } from "@/src/commands/deploy/dev-box";
+import {
+	composeHasLegacyDevBox,
+	composeHasSshUserCaKeys,
+} from "@/src/commands/deploy/dev-box";
 import type { CommandContext } from "@/src/core/types";
 import { type CliApiClient, getClientWithAuth } from "@/src/lib/client";
 import { logger, normalizeCliError } from "./logger";
@@ -32,7 +35,11 @@ interface ConnectionOptions {
 	identityHint?: string;
 }
 
-async function usesCertificates(
+/**
+ * How the deployed compose wants SSH to sign in. A legacy dev box still takes
+ * plain keys, so its certificate is optional unless the caller requires one.
+ */
+async function certificateMode(
 	client: CliApiClient,
 	cvmId: string,
 	required: boolean,
@@ -46,7 +53,7 @@ async function usesCertificates(
 		logger.warn(
 			"Could not read the deployed compose. Trying plain SSH without a certificate.",
 		);
-		return false;
+		return "none";
 	}
 	const enabled = composeHasSshUserCaKeys(compose);
 	if (required && !enabled) {
@@ -54,7 +61,8 @@ async function usesCertificates(
 			"This CVM compose does not declare SSH_USER_CA_KEYS on a dev-box service.",
 		);
 	}
-	return enabled;
+	if (!enabled) return "none";
+	return !required && composeHasLegacyDevBox(compose) ? "optional" : "required";
 }
 
 /** Resolve the same gateway, principal and authentication options for SSH and SCP. */
@@ -110,46 +118,57 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 			);
 		return connection(domain, info.appId);
 	}
-	if (!(await usesCertificates(client, cvmId, certificate)))
-		return connection(domain, info.appId);
-	if (options.requiredValueError) throw new Error(options.requiredValueError);
-	if (identities.length > 1)
-		throw new Error(
-			"Certificate mode supports one SSH identity per connection.",
-		);
-	const account = await resolveCertificateAccount(client);
-	for (const [index, key] of keys.entries()) {
-		const identity = resolveSshIdentityPath(key);
-		try {
-			const issued = await getOrIssueCvmSshCertificate({
-				client,
-				cvmId,
-				stableCvmId: info.stableCvmId,
-				issuanceAppId: info.appId,
-				currentInstanceId: info.currentInstanceId,
-				publicKey: getSshPublicKey(identity),
-				apiBaseUrl: auth.baseURL,
-				workspace: auth.workspace ?? auth.profileName,
-				account,
-			});
-			return connection(
-				domain,
-				issued.certificate.principal,
-				identity,
-				issued.certificateFile,
+	const mode = await certificateMode(client, cvmId, certificate);
+	if (mode === "none") return connection(domain, info.appId);
+	const issueCertificate = async () => {
+		if (options.requiredValueError) throw new Error(options.requiredValueError);
+		if (identities.length > 1)
+			throw new Error(
+				"Certificate mode supports one SSH identity per connection.",
 			);
-		} catch (error) {
-			const { httpStatus, errorCode } = normalizeCliError(error);
-			// Only a key-specific rejection allows trying the next default identity.
-			if (
-				httpStatus !== 403 ||
-				errorCode !== "ERR-21-002" ||
-				index === keys.length - 1
-			)
-				throw error;
+		const account = await resolveCertificateAccount(client);
+		for (const [index, key] of keys.entries()) {
+			const identity = resolveSshIdentityPath(key);
+			try {
+				const issued = await getOrIssueCvmSshCertificate({
+					client,
+					cvmId,
+					stableCvmId: info.stableCvmId,
+					issuanceAppId: info.appId,
+					currentInstanceId: info.currentInstanceId,
+					publicKey: getSshPublicKey(identity),
+					apiBaseUrl: auth.baseURL,
+					workspace: auth.workspace ?? auth.profileName,
+					account,
+				});
+				return connection(
+					domain,
+					issued.certificate.principal,
+					identity,
+					issued.certificateFile,
+				);
+			} catch (error) {
+				const { httpStatus, errorCode } = normalizeCliError(error);
+				// Only a key-specific rejection allows trying the next default identity.
+				if (
+					httpStatus !== 403 ||
+					errorCode !== "ERR-21-002" ||
+					index === keys.length - 1
+				)
+					throw error;
+			}
 		}
+		throw new Error(
+			`No SSH private key found. Specify one with ${options.identityHint ?? "-- -i <private-key>"} or generate one with ssh-keygen.`,
+		);
+	};
+	try {
+		return await issueCertificate();
+	} catch (error) {
+		if (mode !== "optional") throw error;
+		logger.warn(
+			`Could not get an SSH certificate (${normalizeCliError(error).message}). Trying plain SSH, which this legacy dev box accepts.`,
+		);
+		return connection(domain, info.appId);
 	}
-	throw new Error(
-		`No SSH private key found. Specify one with ${options.identityHint ?? "-- -i <private-key>"} or generate one with ssh-keygen.`,
-	);
 }

@@ -22,6 +22,10 @@ mode. If the CLI cannot read it, it warns you and tries plain SSH. Use
 certificate dev box when you set `--gateway` or `gateway_domain` in
 `phala.toml`; otherwise the CLI skips the API lookup.
 
+On a legacy dev box (an older `dstack-dev-box` image) that also declares
+`SSH_USER_CA_KEYS`, the CLI falls back to plain SSH with a warning if it cannot
+get a certificate, unless you pass `--certificate`.
+
 If you don't specify an identity, the CLI tries existing keys in `~/.ssh` in
 this order: `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`. It moves on only
 when the CVM doesn't authorize that key. Only the public key goes to Phala
