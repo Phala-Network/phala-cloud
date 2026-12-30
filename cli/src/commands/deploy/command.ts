@@ -393,6 +393,14 @@ export const deployCommandMeta: CommandMeta = {
 			group: "basic",
 		},
 		{
+			name: "upgrade-dev-box",
+			description:
+				"With --dev on an update, replace a legacy dev-box service that your local compose does not include with the certificate dev box. Without it the deployed service is kept",
+			type: "boolean",
+			target: "upgradeDevBox",
+			group: "basic",
+		},
+		{
 			name: "prepare-only",
 			description:
 				"Check an update without applying it. Returns the compose hash and generates a commit token only when on-chain registration is needed.",
@@ -609,6 +617,7 @@ export const deployCommandSchema = z
 		forceStop: z.boolean().default(false),
 		sshPubkey: z.string().optional(),
 		devOs: z.boolean().optional(),
+		upgradeDevBox: z.boolean().optional(),
 		publicLogs: z.boolean().optional(),
 		publicSysinfo: z.boolean().optional(),
 		publicTcbinfo: z.boolean().optional(),

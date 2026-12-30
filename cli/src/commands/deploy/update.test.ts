@@ -16,6 +16,7 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
+import { parse } from "yaml";
 import os from "node:os";
 import path from "node:path";
 import fs from "fs-extra";
@@ -1705,8 +1706,66 @@ describe("phala deploy --cvm-id", () => {
 		expect(updateRequest().body?.docker_compose_file).not.toContain("dev-box:");
 	});
 
+	const deployedReturns = (compose: string) => {
+		respond = (method, urlPath) =>
+			method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
+				? Response.json(
+						cvmInfo({ compose_file: { docker_compose_file: compose } }),
+					)
+				: undefined;
+	};
+
 	test.each([
-		["legacy service", DEPLOYED_DEV_BOX],
+		["without a flag", {}],
+		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
+	])("keeps the deployed legacy dev box %s", async (_name, input) => {
+		for (const deployed of [LEGACY_CANONICAL_DEV_BOX, DEPLOYED_DEV_BOX]) {
+			requests = [];
+			deployedReturns(deployed);
+
+			const { exitCode, failure } = await deploy(input);
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			const sent = parse(
+				updateRequest().body?.docker_compose_file as string,
+			) as { services: Record<string, unknown> };
+			const before = parse(deployed) as { services: Record<string, unknown> };
+			const { app: _localApp, ...carried } = sent.services;
+			const { app: _deployedApp, ...legacy } = before.services;
+			expect(carried).toEqual(legacy);
+			// The user's compose file is left as it is.
+			expect(await fs.readFile(composePath, "utf8")).toBe(COMPOSE);
+		}
+	});
+
+	test("replaces the legacy dev box only with --upgrade-dev-box", async () => {
+		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			upgradeDevBox: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const sent = updateRequest().body?.docker_compose_file as string;
+		expect(sent).toContain("dstack-dev-box:sha-a376de0");
+		expect(sent).not.toContain("SSH_AUTHORIZED_KEYS");
+	});
+
+	test("rejects --upgrade-dev-box without --dev", async () => {
+		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
+
+		const { exitCode, failure } = await deploy({ upgradeDevBox: true });
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain("--upgrade-dev-box");
+		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
+	});
+
+	test.each([
 		["certificate service", DEPLOYED_CERTIFICATE_DEV_BOX],
 		["custom service with its own CA", DEPLOYED_CUSTOM_CA_DEV_BOX],
 	])(

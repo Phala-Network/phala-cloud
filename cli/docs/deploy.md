@@ -41,6 +41,7 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 | `--confirm-close <8090\|22\|all>`  |                           | Confirm that the `[port_policy]` table newly blocks port 8090, port 22, or every port. Repeatable. Needed when deploy cannot ask, such as in a script. See [Gateway port policy](#gateway-port-policy)                                                            |
 | `--wait`                           | false                     | Wait for the deployment to finish and fail if it failed. New CVM: wait until it is running. Update (`--cvm-id`): wait until the CVM is running again, or stays stopped if it was not running before the update. Not supported for GPU rental orders               |
 | `--dev` (alias `--dev-os`)         | false                     | Enable SSH access. Without `--image` it picks the newest dstack release; on dstack 0.6+ it adds a `dev-box` service and saves it to your local compose file, below 0.6 (with `--image`) it deploys the dev variant of that release. An update re-adds the dev box |
+| `--upgrade-dev-box`                | false                     | With `--dev` on an update, replace a legacy dev box missing from your compose with the certificate dev box                                                                                                                                                        |
 | `--public-logs`                    | true                      | Make CVM logs publicly accessible                                                                                                                                                                                                                                 |
 | `--no-public-logs`                 |                           | Disable public log access                                                                                                                                                                                                                                         |
 | `--public-sysinfo`                 | true                      | Make CVM system info publicly accessible                                                                                                                                                                                                                          |
@@ -374,6 +375,13 @@ dev configuration for this OS image, or pass `--no-dev-os` to remove dev-box
 access. Records are committed only
 after the API accepts the change: a failed deploy never changes what the next
 one does.
+
+A legacy dev box is the exception. When the deployed compose has a service on an
+older `dstack-dev-box` image and the compose you submit leaves it out, the update
+sends the deployed service along unchanged, with or without `--dev`, so SSH keys
+keep working. Your local file is not edited. To move to the certificate dev box,
+pass `--dev --upgrade-dev-box`, or put the new service in your compose. SSH login
+then uses certificates.
 
 A missing record is not read as "turn SSH off". When the CVM was deployed from
 another machine, or before this CLI kept records, the update checks the deployed

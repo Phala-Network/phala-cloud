@@ -659,6 +659,70 @@ export function composeHasDevBoxMarkers(payload: string): boolean {
 	}
 }
 
+/** A dev box on the dev-box image, from before the certificate build. */
+function isLegacyDevBoxService(service: unknown): boolean {
+	const mapping = asMapping(service);
+	return (
+		mapping !== undefined &&
+		hasDevBoxMarkers(mapping) &&
+		usesDevBoxRepository(mapping.image) &&
+		textValue(mapping.image) !== DEV_BOX_IMAGE
+	);
+}
+
+/** Whether a payload carries a dev box from before the certificate build. */
+export function composeHasLegacyDevBox(payload: string): boolean {
+	try {
+		const services = composeServices(unwrapAppCompose(payload));
+		return Object.values(services ?? {}).some(isLegacyDevBoxService);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The local compose with the deployed legacy dev box added as it is, so an
+ * update does not move the CVM to certificate login by itself.
+ *
+ * Undefined when there is nothing to carry: the deployed compose has no legacy
+ * dev box, or the local one already has a service on the dev-box image.
+ */
+export function carryDeployedDevBox(
+	composeYaml: string,
+	deployedYaml: string,
+): string | undefined {
+	if (!composeHasLegacyDevBox(deployedYaml)) return undefined;
+	const local = composeServices(composeYaml);
+	if (
+		Object.values(local ?? {}).some((service) =>
+			usesDevBoxRepository(asMapping(service)?.image),
+		)
+	) {
+		return undefined;
+	}
+
+	const deployed = asMapping(parseCompose(deployedYaml));
+	const volumes = asMapping(deployed?.volumes) ?? {};
+	let compose = composeYaml;
+	for (const [name, service] of Object.entries(
+		asMapping(deployed?.services) ?? {},
+	)) {
+		const mapping = asMapping(service);
+		if (!mapping || !isLegacyDevBoxService(mapping)) continue;
+		const mounted = new Set(
+			serviceMounts(mapping).map((mount) => mount.source),
+		);
+		compose = insertComposeService(compose, {
+			name,
+			service: mapping,
+			volumes: Object.fromEntries(
+				Object.entries(volumes).filter(([volume]) => mounted.has(volume)),
+			),
+		});
+	}
+	return compose;
+}
+
 /** Whether a marked service uses certificate-mode SSH. */
 export function composeHasSshUserCaKeys(payload: string): boolean {
 	try {

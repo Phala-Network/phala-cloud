@@ -100,6 +100,7 @@ import {
 	type DevOsMode,
 	type DevOsPlan,
 	type OsImageCatalogEntry,
+	carryDeployedDevBox,
 	composeHasDevBoxMarkers,
 	composeHasCanonicalCertificateDevBox,
 	injectDevBoxService,
@@ -185,6 +186,7 @@ interface Options {
 	forceStop?: boolean;
 	sshPubkey?: string;
 	devOs?: boolean;
+	upgradeDevBox?: boolean;
 	/** Set by the handler, not a flag: the compose file `--dev` edited. */
 	composeFileUpdated?: string;
 	publicLogs?: boolean;
@@ -1020,10 +1022,7 @@ const resolveEnvVars = async (
  * certificate dev box uses only registered keys authorized for the CVM.
  */
 export type SshKeyChannel =
-	| "dev-image"
-	| "dev-box"
-	| "certificate-dev-box"
-	| "none";
+	"dev-image" | "dev-box" | "certificate-dev-box" | "none";
 
 /**
  * Decide the key channel from the payload that will actually be sent.
@@ -2845,6 +2844,10 @@ export async function runDeploy(
 			interactive: input.interactive,
 		});
 
+		if (input.upgradeDevBox && input.devOs !== true) {
+			throw new Error("--upgrade-dev-box needs --dev.");
+		}
+
 		// `composeFilePath` is only set for a docker compose file; an
 		// --app-compose document is never edited.
 		const composeRead: { content: string; filePath?: string } = input.appCompose
@@ -2893,7 +2896,18 @@ export async function runDeploy(
 		const devOs = await resolveDevOsTarget(loadCatalog, input, updateTarget);
 		const devOsPlan = devOs.plan;
 		const devOsMode = devOsPlan?.mode;
+		// A legacy dev box the local compose leaves out stays as deployed.
+		// Moving to the certificate dev box takes --upgrade-dev-box.
+		const carriedDevBox =
+			devOsMode === "dev-box" &&
+			!input.appCompose &&
+			!input.upgradeDevBox &&
+			updateTarget?.compose !== undefined &&
+			!composeHasDevBoxMarkers(composeSource)
+				? carryDeployedDevBox(composeSource, updateTarget.compose)
+				: undefined;
 		if (
+			carriedDevBox === undefined &&
 			devOs.origin === "carried" &&
 			devOsMode === "dev-box" &&
 			!composeHasDevBoxMarkers(composeSource)
@@ -2935,7 +2949,12 @@ export async function runDeploy(
 		// The SSH server ships as an extra service in the compose instead of a dev
 		// OS image. Inject it before the payload size check so the limit covers
 		// what is actually sent.
-		if (devOsMode === "dev-box") {
+		if (carriedDevBox !== undefined) {
+			docker_compose_yml = carriedDevBox;
+			logger.info(
+				"Kept the CVM's existing dev box service. To move to the certificate dev box, pass --dev --upgrade-dev-box; SSH login then uses certificates.",
+			);
+		} else if (devOsMode === "dev-box") {
 			if (input.appCompose) {
 				// --app-compose is an opaque whole-document payload the API parses.
 				logger.warn(
@@ -2964,11 +2983,7 @@ export async function runDeploy(
 		// canonical certificate template gets the platform key preflight; legacy
 		// and custom marked dev boxes keep their existing key behavior.
 		const sshKeyChannel = resolveSshKeyChannel(devOsMode, docker_compose_yml);
-		await requireCertificateDevBoxKey(
-			client,
-			sshKeyChannel,
-			uuid,
-		);
+		await requireCertificateDevBoxKey(client, sshKeyChannel, uuid);
 
 		// What a create records once the CVM exists. The dev box lives only in
 		// the payload, so repeating the choice is the only way a later update
