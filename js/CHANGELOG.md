@@ -1,3 +1,22 @@
+## [0.9.0](https://github.com/Phala-Network/phala-cloud/compare/js-v0.9.0-beta.1...js-v0.9.0) (2026-12-30)
+
+### docs
+
+- explain API keys that require approval ([945c89a](https://github.com/Phala-Network/phala-cloud/commit/945c89ad46a423546f7227667307c30a34602abb))
+
+### feat
+
+- fail with a clear error for API keys that require approval ([482e62d](https://github.com/Phala-Network/phala-cloud/commit/482e62d5b0de23487f65f66d18c1674737a8b1de))
+- **js:** read versioned billing balances and allow missing auth credits ([8ad11a2](https://github.com/Phala-Network/phala-cloud/commit/8ad11a214ff9b4647f87f2634993064ea75b7825))
+- **js:** select the balance snapshot and support the identity preview ([bc4114f](https://github.com/Phala-Network/phala-cloud/commit/bc4114fcef9639929caeb5e40b706efbd77e42f5))
+
+### fix
+
+- **js:** allow balance version overrides and preserve new fields ([49f3325](https://github.com/Phala-Network/phala-cloud/commit/49f3325d2bad57bcc2ab6aec53c21975527f1cc6))
+
+### refactor
+
+- **js:** validate balance timestamps with the ISO schema ([f90ccc6](https://github.com/Phala-Network/phala-cloud/commit/f90ccc611ca0698247872b44c2773d94be67f3a4))
 ## [0.9.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/js-v0.8.0...js-v0.9.0-beta.1) (2026-12-22)
 
 ### feat
