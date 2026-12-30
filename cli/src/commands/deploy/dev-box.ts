@@ -465,7 +465,7 @@ function bindsAuthorizedKeys(service: YamlMapping): boolean {
 	);
 }
 
-/** The complete canonical certificate service, optionally with injected CA keys. */
+/** The complete canonical certificate service, optionally with injected SSH settings. */
 function isCanonicalCertificateDevBoxService(service: YamlMapping): boolean {
 	const hasEnvironment = Object.hasOwn(service, "environment");
 	const expectedKeys = new Set(Object.keys(CERTIFICATE_DEV_BOX_SERVICE));
@@ -500,8 +500,19 @@ function isCanonicalCertificateDevBoxService(service: YamlMapping): boolean {
 
 	if (!hasEnvironment) return true;
 	const environment = asMapping(service.environment);
-	if (!environment || Object.keys(environment).length !== 1) return false;
-	const caKeys = environment.SSH_USER_CA_KEYS;
+	if (!environment) return false;
+	const {
+		SSH_USER_CA_KEYS: caKeys,
+		SSH_PROXY_PROTOCOL: proxyProtocol,
+		...unknown
+	} = environment;
+	if (Object.keys(unknown).length > 0) return false;
+	if (
+		Object.hasOwn(environment, "SSH_PROXY_PROTOCOL") &&
+		proxyProtocol !== "true"
+	) {
+		return false;
+	}
 	return (
 		typeof caKeys === "string" &&
 		caKeys.trim().length > 0 &&

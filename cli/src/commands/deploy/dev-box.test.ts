@@ -986,6 +986,35 @@ services:
 		expect(composeHasDevBox(compose)).toBe(true);
 		expect(composeHasSshUserCaKeys(compose)).toBe(true);
 	});
+
+	const withEnvironment = (...lines: string[]) =>
+		`services:\n${DEV_BOX_SERVICE.replace(
+			"    volumes:",
+			`    environment:\n${lines.map((line) => `      ${line}\n`).join("")}    volumes:`,
+		)}\nvolumes:\n  ssh-host-keys:\n  home:\n`;
+	const CA_LINE = "SSH_USER_CA_KEYS: 'ssh-ed25519 AAAA comment'";
+
+	test("accepts the PROXY protocol setting next to the CA keys", () => {
+		const compose = withEnvironment(CA_LINE, 'SSH_PROXY_PROTOCOL: "true"');
+
+		expect(composeHasDevBox(compose)).toBe(true);
+		expect(injectDevBoxService(compose)).toBe(compose);
+	});
+
+	test.each([
+		["PROXY set to false", [CA_LINE, 'SSH_PROXY_PROTOCOL: "false"']],
+		["PROXY as a YAML boolean", [CA_LINE, "SSH_PROXY_PROTOCOL: true"]],
+		["PROXY with no value", [CA_LINE, "SSH_PROXY_PROTOCOL:"]],
+		["PROXY without the CA keys", ['SSH_PROXY_PROTOCOL: "true"']],
+		["an unknown key", [CA_LINE, 'SSH_PROXY_PROTOCOL: "true"', "DEBUG: '1'"]],
+	])("rejects a certificate environment with %s", (_name, lines) => {
+		const compose = withEnvironment(...lines);
+
+		expect(composeHasDevBox(compose)).toBe(false);
+		expect(() => injectDevBoxService(compose)).toThrow(
+			"is not configured as the dev box",
+		);
+	});
 });
 
 /**

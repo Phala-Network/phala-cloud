@@ -1761,6 +1761,28 @@ describe("phala deploy --cvm-id", () => {
 		expect(updateRequest().body?.docker_compose_file).toBe(COMPOSE);
 	});
 
+	test("keeps a fetched dev box with CA keys and PROXY protocol unchanged", async () => {
+		const fetched = DEPLOYED_CERTIFICATE_DEV_BOX.replace(
+			"    privileged: true",
+			"    restart: unless-stopped\n    privileged: true",
+		).replace(
+			"      - SSH_USER_CA_KEYS=ssh-ed25519 AAAA",
+			'      SSH_USER_CA_KEYS: ssh-ed25519 AAAA\n      SSH_PROXY_PROTOCOL: "true"',
+		);
+		const localPath = path.join(tmpDir, "fetched-compose.yml");
+		await fs.writeFile(localPath, fetched);
+
+		const { exitCode, failure } = await deploy({
+			compose: localPath,
+			devOs: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body?.docker_compose_file).toBe(fetched);
+	});
+
 	test("keeps a custom CA dev box locally without platform key preflight", async () => {
 		const localPath = path.join(tmpDir, "custom-ca-compose.yml");
 		await fs.writeFile(localPath, DEPLOYED_CUSTOM_CA_DEV_BOX);
