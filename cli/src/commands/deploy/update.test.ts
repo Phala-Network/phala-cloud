@@ -1739,6 +1739,30 @@ describe("phala deploy --cvm-id", () => {
 		}
 	});
 
+	test.each([
+		[
+			"a local service mounts its volume",
+			"services:\n  app:\n    image: nginx\n    volumes:\n      - home:/data\nvolumes:\n  home:\n",
+		],
+		[
+			"a local declaration of its volume differs",
+			`${COMPOSE}volumes:\n  home:\n    external: true\n`,
+		],
+	])("refuses to keep the legacy dev box when %s", async (_name, local) => {
+		await fs.writeFile(composePath, local);
+		deployedReturns(`${LEGACY_CANONICAL_DEV_BOX.split("\nvolumes:\n  ")[0]}
+volumes:
+  ssh-host-keys:
+  home:
+`);
+
+		const { exitCode, failure } = await deploy({});
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain('volume "home"');
+		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
+	});
+
 	test("replaces the legacy dev box only with --upgrade-dev-box", async () => {
 		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
 

@@ -21,6 +21,7 @@
  * survive deployment.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import {
 	asMapping,
 	declaredVolumeNames,
@@ -680,6 +681,52 @@ function composeHasLegacyDevBox(payload: string): boolean {
 	}
 }
 
+/** The named volumes a service mounts; bind paths are left out. */
+function namedVolumeMounts(service: unknown): string[] {
+	const mapping = asMapping(service);
+	if (!mapping) return [];
+	return serviceMounts(mapping)
+		.map((mount) => mount.source)
+		.filter((source) => source !== "" && !/^[./~$]/.test(source));
+}
+
+/**
+ * Refuse to carry a dev box whose volumes the local compose uses for something
+ * else: its `/root` would become that data, or lose its own definition.
+ */
+function assertNoVolumeConflict(
+	serviceName: string,
+	mounted: ReadonlySet<string>,
+	localCompose: string,
+	deployedVolumes: YamlMapping,
+): void {
+	const usedLocally = new Set(
+		Object.values(composeServices(localCompose) ?? {}).flatMap(
+			namedVolumeMounts,
+		),
+	);
+	const localVolumes = asMapping(
+		asMapping(parseCompose(localCompose))?.volumes,
+	);
+	for (const volume of mounted) {
+		const redefined =
+			localVolumes !== undefined &&
+			Object.hasOwn(localVolumes, volume) &&
+			!(
+				Object.hasOwn(deployedVolumes, volume) &&
+				isDeepStrictEqual(
+					localVolumes[volume] ?? {},
+					deployedVolumes[volume] ?? {},
+				)
+			);
+		if (usedLocally.has(volume) || redefined) {
+			throw new Error(
+				`Cannot keep the CVM's dev box service "${serviceName}": your compose already uses the volume "${volume}". Rename your volume, or add the dev box service to your compose yourself, then retry.`,
+			);
+		}
+	}
+}
+
 /**
  * The local compose with the deployed legacy dev box added as it is, so an
  * update does not move the CVM to certificate login by itself.
@@ -709,9 +756,8 @@ export function carryDeployedDevBox(
 	)) {
 		const mapping = asMapping(service);
 		if (!mapping || !isLegacyDevBoxService(mapping)) continue;
-		const mounted = new Set(
-			serviceMounts(mapping).map((mount) => mount.source),
-		);
+		const mounted = new Set(namedVolumeMounts(mapping));
+		assertNoVolumeConflict(name, mounted, composeYaml, volumes);
 		compose = insertComposeService(compose, {
 			name,
 			service: mapping,
