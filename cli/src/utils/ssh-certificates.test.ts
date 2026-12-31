@@ -366,6 +366,7 @@ describe("SSH certificate files and cache invariants", () => {
 			const first = await getOrIssueCvmSshCertificate(options);
 			const second = await getOrIssueCvmSshCertificate(options);
 			expect(issues).toBe(1);
+			expect([first.reused, second.reused]).toEqual([false, true]);
 			expect(second.certificate.principal).toBe("a".repeat(40));
 			expect(fs.statSync(first.certificateFile).mode & 0o777).toBe(0o600);
 			const cachePath = getCertificateCachePath(first.cacheKey);
