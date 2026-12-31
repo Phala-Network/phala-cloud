@@ -1031,6 +1031,26 @@ export function readSshCaKeys(value: string): string[] {
 	return keys;
 }
 
+/** Whether a dev box in the payload expects the PROXY header on port 22. */
+function composeUsesProxyProtocol(payload: string): boolean {
+	try {
+		const services = composeServices(unwrapAppCompose(payload));
+		return Object.values(services ?? {}).some((service) => {
+			const mapping = asMapping(service);
+			return (
+				mapping !== undefined &&
+				hasDevBoxMarkers(mapping) &&
+				serviceEnvironment(mapping).some(
+					(entry) =>
+						entry.name === "SSH_PROXY_PROTOCOL" && entry.value === "true",
+				)
+			);
+		});
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Point the certificate dev box at the caller's CA. A service with its own
  * environment is left alone by Phala Cloud, so the box trusts only these keys.
@@ -1041,6 +1061,7 @@ export function readSshCaKeys(value: string): string[] {
 export function setDevBoxSshCa(
 	composeYaml: string,
 	caKeys: readonly string[],
+	deployedCompose?: string,
 ): string {
 	const boxes = Object.entries(composeServices(composeYaml) ?? {}).filter(
 		([, service]) => {
@@ -1059,14 +1080,17 @@ export function setDevBoxSshCa(
 
 	const [name, service] = boxes[0];
 	const mapping = asMapping(service) ?? {};
-	const proxy = asMapping(mapping.environment)?.SSH_PROXY_PROTOCOL;
+	const proxy =
+		asMapping(mapping.environment)?.SSH_PROXY_PROTOCOL === "true" ||
+		(deployedCompose !== undefined &&
+			composeUsesProxyProtocol(deployedCompose));
 	return replaceComposeService(composeYaml, {
 		name,
 		service: {
 			...mapping,
 			environment: {
 				SSH_USER_CA_KEYS: caKeys.join("\n"),
-				...(proxy === "true" ? { SSH_PROXY_PROTOCOL: "true" } : {}),
+				...(proxy ? { SSH_PROXY_PROTOCOL: "true" } : {}),
 			},
 		},
 		volumes: {},

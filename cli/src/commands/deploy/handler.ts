@@ -3031,7 +3031,11 @@ export async function runDeploy(
 		}
 
 		if (sshCaKeys) {
-			docker_compose_yml = setDevBoxSshCa(docker_compose_yml, sshCaKeys);
+			docker_compose_yml = setDevBoxSshCa(
+				docker_compose_yml,
+				sshCaKeys,
+				updateTarget?.compose,
+			);
 			devBoxAdded = docker_compose_yml !== composeSource;
 			logger.info(
 				"The dev box trusts only your SSH CA, so no SSH key on your account is needed.",

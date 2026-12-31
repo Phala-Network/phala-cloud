@@ -1884,6 +1884,23 @@ volumes:
 		expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} old`]);
 	});
 
+	test("--ssh-ca keeps the PROXY setting only the deployed box has", async () => {
+		await fs.writeFile(composePath, CERTIFICATE_BOX);
+		deployedReturns(
+			OWN_CA_BOX.replace(
+				"    environment:\n",
+				'    environment:\n      SSH_PROXY_PROTOCOL: "true"\n',
+			),
+		);
+
+		const { exitCode, failure } = await deploy({ sshCa: `${CA} new` });
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} new`]);
+		expect(sentCompose()).toContain('SSH_PROXY_PROTOCOL: "true"');
+	});
+
 	test("--ssh-ca with --upgrade-dev-box moves a legacy box to that CA", async () => {
 		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
 
