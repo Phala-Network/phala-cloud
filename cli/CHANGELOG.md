@@ -1,3 +1,21 @@
+## [1.4.0](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.4.0-beta.1...cli-v1.4.0) (2026-12-30)
+
+### docs
+
+- explain API keys that require approval ([945c89a](https://github.com/Phala-Network/phala-cloud/commit/945c89ad46a423546f7227667307c30a34602abb))
+
+### feat
+
+- **cli:** default to the dashboard balance API and preserve version overrides ([46b3513](https://github.com/Phala-Network/phala-cloud/commit/46b3513b314f8b9e59a902e6560be9c47e387bc9))
+- **cli:** show the workspace billing balance as text or JSON ([920ca9c](https://github.com/Phala-Network/phala-cloud/commit/920ca9cc88366a00ddfa4d65547701221bad3843))
+- fail with a clear error for API keys that require approval ([482e62d](https://github.com/Phala-Network/phala-cloud/commit/482e62d5b0de23487f65f66d18c1674737a8b1de))
+
+### fix
+
+- **cli:** clear the API version override between commands ([c4c02f5](https://github.com/Phala-Network/phala-cloud/commit/c4c02f50186d859f85a8abef153dc6f8ed2ef412))
+- **cli:** forward balance API dates and allow OIDC authentication ([806aee0](https://github.com/Phala-Network/phala-cloud/commit/806aee02c86fc64d612f3e79fa5ce51f1401bc99))
+- **cli:** name the deploy's profile in GPU rental order check commands ([0e319a9](https://github.com/Phala-Network/phala-cloud/commit/0e319a9684a531123b9c399936e33b7c35f776a6))
+- **cli:** say a short balance means the full GPU rental charge is paid by card ([703063a](https://github.com/Phala-Network/phala-cloud/commit/703063a9fa77d71d2a462672fd581acf0cd09437))
 ## [1.4.0-beta.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.3.1...cli-v1.4.0-beta.1) (2026-12-22)
 
 ### docs
