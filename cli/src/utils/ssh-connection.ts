@@ -46,6 +46,12 @@ class UntrustedPlatformCaError extends Error {
 	}
 }
 
+/** The certificate service refused this particular key. */
+function isUnauthorizedKey(error: unknown): boolean {
+	const { httpStatus, errorCode } = normalizeCliError(error);
+	return httpStatus === 403 && errorCode === "ERR-21-002";
+}
+
 /** The deployed compose when its dev box signs in with certificates. */
 async function certificateCompose(
 	client: CliApiClient,
@@ -177,14 +183,8 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 					issued.certificateFile,
 				);
 			} catch (error) {
-				const { httpStatus, errorCode } = normalizeCliError(error);
 				// Only a key-specific rejection allows trying the next default identity.
-				if (
-					httpStatus !== 403 ||
-					errorCode !== "ERR-21-002" ||
-					index === keys.length - 1
-				)
-					throw error;
+				if (!isUnauthorizedKey(error) || index === keys.length - 1) throw error;
 			}
 		}
 		throw new Error(
@@ -202,6 +202,11 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 		} else if (!identities.length && composeHasPlatformCaDevBox(compose)) {
 			// With -i or a CertificateFile the caller may have their own CA.
 			throw error;
+		} else if (identities.length && isUnauthorizedKey(error)) {
+			// Expected on a box with the caller's CA: their key is not a platform one.
+			logger.info(
+				"Your key is not authorized for a Phala Cloud certificate. Connecting with your own key.",
+			);
 		} else {
 			logger.warn(
 				`Could not get an SSH certificate (${normalizeCliError(error).message}). Trying plain SSH with your own key.`,

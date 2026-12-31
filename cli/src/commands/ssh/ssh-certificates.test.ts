@@ -519,6 +519,7 @@ describe("SSH certificate command flow", () => {
 		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
 		const api = createApiFixture(directory, [3_600_000]);
 		using warning = spyOn(logger, "warn").mockImplementation(() => {});
+		using info = spyOn(logger, "info").mockImplementation(() => {});
 		try {
 			api.setCompose(ownCaCompose);
 			if (refused) api.rejectKey(api.publicKey);
@@ -532,9 +533,11 @@ describe("SSH certificate command flow", () => {
 			expect(result.readOutput()).toContain(api.userKey);
 			expect(result.readOutput()).not.toContain("CertificateFile=");
 			expect(result.readOutput()).not.toContain("IdentitiesOnly");
-			// A box with its own CA reports no `enabled_ssh_access`.
-			expect(warning).not.toHaveBeenCalledWith(
-				expect.stringContaining("no SSH access enabled"),
+			// Neither outcome is a problem on a box with its own CA, and such a
+			// box reports no `enabled_ssh_access`.
+			expect(warning).not.toHaveBeenCalled();
+			expect(info).toHaveBeenCalledWith(
+				expect.stringContaining("Connecting with your own key"),
 			);
 		} finally {
 			api.restoreFetch();
