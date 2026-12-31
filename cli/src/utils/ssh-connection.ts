@@ -130,7 +130,12 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 	}
 	const compose = await certificateCompose(client, cvmId, certificate);
 	if (compose === undefined) return connection(domain, info.appId);
-	const trustedCas = composeSshUserCaKeys(compose).map(sshKeyFingerprint);
+	// A CA written as a variable cannot be read here, so trust is unknown and an
+	// issued certificate is used.
+	const caKeys = composeSshUserCaKeys(compose);
+	const trustedCas = caKeys.some((key) => key.includes("$"))
+		? undefined
+		: caKeys.map(sshKeyFingerprint);
 	const issueCertificate = async () => {
 		if (options.requiredValueError) throw new Error(options.requiredValueError);
 		if (identities.length > 1)
@@ -155,7 +160,7 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 				const signingCa = certificateSigningCaFingerprint(
 					issued.certificate.certificate,
 				);
-				if (!trustedCas.includes(signingCa))
+				if (trustedCas && !trustedCas.includes(signingCa))
 					throw new UntrustedPlatformCaError();
 				return connection(
 					domain,
