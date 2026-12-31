@@ -77,8 +77,11 @@ describe("printRestartHint", () => {
 		).toEqual(["Certificates apply at once."]);
 	});
 
-	test("claims no restart when none is needed", () => {
-		expect(printed({ apply_now_notice: null }, true)).toEqual([]);
+	test.each([
+		["null", { apply_now_notice: null }],
+		["absent", {}],
+	])("says the CVM restarts when the notice is %s", (_name, extra) => {
+		expect(printed(extra, true)).toEqual([RESTARTING]);
 	});
 
 	test("says the key list does not control a custom CA box", () => {
