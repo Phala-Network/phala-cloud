@@ -6,6 +6,7 @@ import path from "node:path";
 import { cpCommand } from "@/src/commands/cp";
 import { DEV_BOX_IMAGE } from "@/src/commands/deploy/dev-box";
 import { sshKeysCertificateCommand } from "@/src/commands/ssh-keys/certificate";
+import { setJsonMode } from "@/src/core/json-mode";
 import type { CommandContext } from "@/src/core/types";
 import { logger } from "@/src/utils/logger";
 import { sshCertificateFileOption } from "@/src/utils/ssh-certificates";
@@ -436,6 +437,64 @@ describe("SSH certificate command flow", () => {
 		}
 	});
 
+	test.each([false, true])(
+		"says whether the exported certificate is newly issued or cached (json: %p)",
+		async (json) => {
+			const directory = fs.mkdtempSync(
+				path.join(os.tmpdir(), "phala-ssh-export-reused-"),
+			);
+			const previousCloudDir = process.env.PHALA_CLOUD_DIR;
+			process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+			const api = createApiFixture(directory, [3_600_000], "c".repeat(40));
+			const success = spyOn(logger, "success");
+			const info = spyOn(logger, "info");
+			setJsonMode(json);
+			try {
+				const input = {
+					keyFile: api.userKey,
+				} as Parameters<typeof sshKeysCertificateCommand.run>[0];
+				const outputPath = `${api.userKey}-cert.pub`;
+				const run = async () => {
+					success.mockClear();
+					info.mockClear();
+					const { context, readOutput, readErrors } = makeContext(directory);
+					const code = await sshKeysCertificateCommand.run(input, context);
+					if (code !== 0) throw new Error(readErrors());
+					return readOutput();
+				};
+				const issued = await run();
+				const issuedMessages = success.mock.calls.map(([message]) => message);
+				const cached = await run();
+				expect(api.getIssueCount()).toBe(1);
+				if (json) {
+					expect(JSON.parse(issued).reused).toBe(false);
+					expect(JSON.parse(cached).reused).toBe(true);
+					return;
+				}
+				expect(issuedMessages).toEqual([
+					`Wrote SSH certificate to ${outputPath}`,
+				]);
+				expect(success.mock.calls.map(([message]) => message)).toEqual([
+					expect.stringMatching(
+						/^Reused the cached SSH certificate \(issued earlier, valid until \S+\)\. It was not re-checked with Phala Cloud\.$/,
+					),
+				]);
+				expect(info.mock.calls.map(([message]) => message)).toContain(
+					`Certificate file: ${outputPath}`,
+				);
+				expect(cached).toContain(`root@${"c".repeat(40)}-22.gateway.test`);
+			} finally {
+				setJsonMode(false);
+				success.mockRestore();
+				info.mockRestore();
+				api.restoreFetch();
+				if (previousCloudDir === undefined) delete process.env.PHALA_CLOUD_DIR;
+				else process.env.PHALA_CLOUD_DIR = previousCloudDir;
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
+		},
+	);
+
 	test("falls back to plain SSH with a warning when compose access is denied", async () => {
 		const directory = fs.mkdtempSync(
 			path.join(os.tmpdir(), "phala-ssh-plain-"),
@@ -518,7 +577,8 @@ describe("SSH certificate command flow", () => {
 		const previous = process.env.PHALA_CLOUD_DIR;
 		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
 		const api = createApiFixture(directory, [3_600_000]);
-		using _warning = spyOn(logger, "warn").mockImplementation(() => {});
+		using warning = spyOn(logger, "warn").mockImplementation(() => {});
+		using info = spyOn(logger, "info").mockImplementation(() => {});
 		try {
 			api.setCompose(ownCaCompose);
 			if (refused) api.rejectKey(api.publicKey);
@@ -532,6 +592,12 @@ describe("SSH certificate command flow", () => {
 			expect(result.readOutput()).toContain(api.userKey);
 			expect(result.readOutput()).not.toContain("CertificateFile=");
 			expect(result.readOutput()).not.toContain("IdentitiesOnly");
+			// Neither outcome is a problem on a box with its own CA, and such a
+			// box reports no `enabled_ssh_access`.
+			expect(warning).not.toHaveBeenCalled();
+			expect(info).toHaveBeenCalledWith(
+				expect.stringContaining("Connecting with your own key"),
+			);
 		} finally {
 			api.restoreFetch();
 			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
@@ -614,6 +680,25 @@ describe("SSH certificate command flow", () => {
 			}
 		},
 	);
+
+	test("warns when a CVM has neither SSH access nor an SSH CA", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-disabled-"),
+		);
+		const api = createApiFixture(directory, []);
+		using warning = spyOn(logger, "warn").mockImplementation(() => {});
+		try {
+			api.setCompose("services:\n  app:\n    image: nginx\n");
+			const result = makeContext(directory);
+			expect(await sshCommand.run(sshInput(), result.context)).toBe(0);
+			expect(warning).toHaveBeenCalledWith(
+				expect.stringContaining("no SSH access enabled"),
+			);
+		} finally {
+			api.restoreFetch();
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
 
 	test("tries plain SSH after a refusal when an identity is given", async () => {
 		const directory = fs.mkdtempSync(

@@ -478,6 +478,8 @@ export async function getOrIssueCvmSshCertificate(options: {
 	certificate: CachedSshCertificate;
 	cacheKey: string;
 	certificateFile: string;
+	/** True when served from the local cache without asking the API. */
+	reused: boolean;
 }> {
 	const publicKeyFingerprint = sshKeyFingerprint(options.publicKey);
 	if (!publicKeyFingerprint) throw new Error("Invalid SSH public key.");
@@ -524,7 +526,7 @@ export async function getOrIssueCvmSshCertificate(options: {
 		writeSshCertificateFile(certificateFile, current.certificate, [
 			certificateExportFingerprint(current.certificate),
 		]);
-		return { certificate: current, cacheKey, certificateFile };
+		return { certificate: current, cacheKey, certificateFile, reused: true };
 	}
 
 	const response = await options.client.issueCvmSshCertificate({
@@ -564,7 +566,7 @@ export async function getOrIssueCvmSshCertificate(options: {
 		certificateExportFingerprint(issued.certificate),
 	]);
 	storeCachedSshCertificate(cacheKey, issued);
-	return { certificate: issued, cacheKey, certificateFile };
+	return { certificate: issued, cacheKey, certificateFile, reused: false };
 }
 
 interface ParsedSshCertificate {

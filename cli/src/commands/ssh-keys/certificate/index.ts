@@ -116,11 +116,19 @@ async function runSshKeysCertificateCommand(
 			principal: issued.certificate.principal,
 			principal_type: issued.certificate.principal_type,
 			ssh_command: sshCommand,
+			reused: issued.reused,
 		};
 		if (isInJsonMode()) {
 			context.success(result);
 		} else {
-			logger.success(`Wrote SSH certificate to ${outputPath}`);
+			if (issued.reused) {
+				logger.success(
+					`Reused the cached SSH certificate (issued earlier, valid until ${issued.certificate.expires_at}). It was not re-checked with Phala Cloud.`,
+				);
+				logger.info(`Certificate file: ${outputPath}`);
+			} else {
+				logger.success(`Wrote SSH certificate to ${outputPath}`);
+			}
 			logger.info(
 				`Principal: ${issued.certificate.principal} (${issued.certificate.principal_type})`,
 			);
