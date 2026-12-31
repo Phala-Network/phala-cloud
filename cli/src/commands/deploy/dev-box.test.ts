@@ -1,3 +1,6 @@
+import path from "node:path";
+import os from "node:os";
+import fs from "node:fs";
 /**
  * Dev-box injection for `phala deploy --dev-os`.
  *
@@ -11,6 +14,7 @@ import {
 	composeHasDevBox,
 	composeHasDevBoxMarkers,
 	composeHasSshUserCaKeys,
+	composeSshUserCaKeys,
 	composeHasCanonicalCertificateDevBox,
 	DEV_BOX_IMAGE as CERTIFICATE_DEV_BOX_IMAGE,
 	findOsImage,
@@ -18,6 +22,8 @@ import {
 	isCanonicalDevBoxService,
 	type OsImageCatalogEntry,
 	parseImageVersion,
+	readSshCaKeys,
+	setDevBoxSshCa,
 	resolveDevOsPlan,
 } from "./dev-box";
 
@@ -986,6 +992,35 @@ services:
 		expect(composeHasDevBox(compose)).toBe(true);
 		expect(composeHasSshUserCaKeys(compose)).toBe(true);
 	});
+
+	const withEnvironment = (...lines: string[]) =>
+		`services:\n${DEV_BOX_SERVICE.replace(
+			"    volumes:",
+			`    environment:\n${lines.map((line) => `      ${line}\n`).join("")}    volumes:`,
+		)}\nvolumes:\n  ssh-host-keys:\n  home:\n`;
+	const CA_LINE = "SSH_USER_CA_KEYS: 'ssh-ed25519 AAAA comment'";
+
+	test("accepts the PROXY protocol setting next to the CA keys", () => {
+		const compose = withEnvironment(CA_LINE, 'SSH_PROXY_PROTOCOL: "true"');
+
+		expect(composeHasDevBox(compose)).toBe(true);
+		expect(injectDevBoxService(compose)).toBe(compose);
+	});
+
+	test.each([
+		["PROXY set to false", [CA_LINE, 'SSH_PROXY_PROTOCOL: "false"']],
+		["PROXY as a YAML boolean", [CA_LINE, "SSH_PROXY_PROTOCOL: true"]],
+		["PROXY with no value", [CA_LINE, "SSH_PROXY_PROTOCOL:"]],
+		["PROXY without the CA keys", ['SSH_PROXY_PROTOCOL: "true"']],
+		["an unknown key", [CA_LINE, 'SSH_PROXY_PROTOCOL: "true"', "DEBUG: '1'"]],
+	])("rejects a certificate environment with %s", (_name, lines) => {
+		const compose = withEnvironment(...lines);
+
+		expect(composeHasDevBox(compose)).toBe(false);
+		expect(() => injectDevBoxService(compose)).toThrow(
+			"is not configured as the dev box",
+		);
+	});
 });
 
 /**
@@ -1086,5 +1121,81 @@ describe("dev-box SSH_AUTHORIZED_KEYS binding", () => {
 		expect(() => injectDevBoxService(compose)).toThrow(
 			/uses the dev-box image but is not configured as the dev box/,
 		);
+	});
+});
+
+describe("--ssh-ca", () => {
+	const BLOB =
+		"AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+	const KEY = `ssh-ed25519 ${BLOB}`;
+	const certificateBox = () =>
+		injectDevBoxService("services:\n  app:\n    image: nginx\n");
+
+	test("reads a literal key and drops a comment the dev box check would refuse", () => {
+		expect(readSshCaKeys(`${KEY} team-ca`)).toEqual([`${KEY} team-ca`]);
+		expect(readSshCaKeys(`${KEY} me@laptop.local`)).toEqual([KEY]);
+	});
+
+	test("reads every key in a file", () => {
+		const file = path.join(os.tmpdir(), `phala-ca-${process.pid}.pub`);
+		fs.writeFileSync(file, `# team\n${KEY} one\n\n${KEY} two\n`);
+		try {
+			expect(readSshCaKeys(file)).toEqual([`${KEY} one`, `${KEY} two`]);
+		} finally {
+			fs.unlinkSync(file);
+		}
+	});
+
+	test("refuses a private key without printing it", () => {
+		const file = path.join(os.tmpdir(), `phala-ca-${process.pid}`);
+		fs.writeFileSync(
+			file,
+			"-----BEGIN OPENSSH PRIVATE KEY-----\nTOPSECRET\n-----END OPENSSH PRIVATE KEY-----\n",
+		);
+		try {
+			expect(() => readSshCaKeys(file)).toThrow("got a private key");
+			expect(() => readSshCaKeys(file)).not.toThrow("TOPSECRET");
+		} finally {
+			fs.unlinkSync(file);
+		}
+	});
+
+	test.each([
+		["another key type", "ssh-rsa AAAAB3NzaC1yc2E"],
+		["a damaged key", "ssh-ed25519 AAAA"],
+		["a missing file", "/nonexistent/ca.pub"],
+	])("refuses %s", (_name, value) => {
+		expect(() => readSshCaKeys(value)).toThrow("--ssh-ca");
+	});
+
+	test("sets only the CA keys on the certificate dev box", () => {
+		const compose = setDevBoxSshCa(certificateBox(), [
+			`${KEY} one`,
+			`${KEY} two`,
+		]);
+
+		expect(composeSshUserCaKeys(compose)).toEqual([`${KEY} one`, `${KEY} two`]);
+		expect(compose).not.toContain("SSH_PROXY_PROTOCOL");
+		expect(composeHasDevBox(compose)).toBe(true);
+	});
+
+	test("replaces the CA and keeps the PROXY protocol setting of the box", () => {
+		const platform = setDevBoxSshCa(certificateBox(), [`${KEY} old`]).replace(
+			"    environment:\n",
+			'    environment:\n      SSH_PROXY_PROTOCOL: "true"\n',
+		);
+
+		const compose = setDevBoxSshCa(platform, [`${KEY} new`]);
+
+		expect(composeSshUserCaKeys(compose)).toEqual([`${KEY} new`]);
+		expect(compose).toContain('SSH_PROXY_PROTOCOL: "true"');
+	});
+
+	test("refuses a legacy dev box", () => {
+		const legacy = certificateBox().replace(
+			/sha-a376de0@sha256:[0-9a-f]+/,
+			"old",
+		);
+		expect(() => setDevBoxSshCa(legacy, [KEY])).toThrow("--upgrade-dev-box");
 	});
 });

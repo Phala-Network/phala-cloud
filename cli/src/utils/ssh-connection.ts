@@ -1,8 +1,13 @@
-import { composeHasSshUserCaKeys } from "@/src/commands/deploy/dev-box";
+import {
+	composeHasPlatformCaDevBox,
+	composeHasSshUserCaKeys,
+	composeSshUserCaKeys,
+} from "@/src/commands/deploy/dev-box";
 import type { CommandContext } from "@/src/core/types";
 import { type CliApiClient, getClientWithAuth } from "@/src/lib/client";
 import { logger, normalizeCliError } from "./logger";
 import {
+	certificateSigningCaFingerprint,
 	getOrIssueCvmSshCertificate,
 	resolveCertificateAccount,
 	getSshPublicKey,
@@ -19,6 +24,7 @@ import {
 	normalizeCvmInfo,
 	parseGatewayDomain,
 	selectPort,
+	sshKeyFingerprint,
 } from "./ssh-utils";
 
 interface ConnectionOptions {
@@ -32,7 +38,16 @@ interface ConnectionOptions {
 	identityHint?: string;
 }
 
-async function usesCertificates(
+class UntrustedPlatformCaError extends Error {
+	constructor() {
+		super(
+			"This dev box does not trust the Phala Cloud SSH CA. Connect without --certificate and use your own key or certificate.",
+		);
+	}
+}
+
+/** The deployed compose when its dev box signs in with certificates. */
+async function certificateCompose(
 	client: CliApiClient,
 	cvmId: string,
 	required: boolean,
@@ -46,7 +61,7 @@ async function usesCertificates(
 		logger.warn(
 			"Could not read the deployed compose. Trying plain SSH without a certificate.",
 		);
-		return false;
+		return undefined;
 	}
 	const enabled = composeHasSshUserCaKeys(compose);
 	if (required && !enabled) {
@@ -54,7 +69,7 @@ async function usesCertificates(
 			"This CVM compose does not declare SSH_USER_CA_KEYS on a dev-box service.",
 		);
 	}
-	return enabled;
+	return enabled ? compose : undefined;
 }
 
 /** Resolve the same gateway, principal and authentication options for SSH and SCP. */
@@ -72,12 +87,15 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 		principal: string,
 		identity = keys[0],
 		certificateFile?: string,
+		skippedCertificate = false,
 	) {
 		const gateway = parseGatewayDomain(domain);
 		return {
 			hostname: buildHostname(principal, gateway.host),
 			port: selectPort(requestedPort, gateway.port),
 			identity,
+			// The box has a CA, but not one this CLI can get a certificate from.
+			skippedCertificate,
 			certificateOptions: certificateFile
 				? [
 						"-o",
@@ -110,46 +128,77 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 			);
 		return connection(domain, info.appId);
 	}
-	if (!(await usesCertificates(client, cvmId, certificate)))
-		return connection(domain, info.appId);
-	if (options.requiredValueError) throw new Error(options.requiredValueError);
-	if (identities.length > 1)
-		throw new Error(
-			"Certificate mode supports one SSH identity per connection.",
-		);
-	const account = await resolveCertificateAccount(client);
-	for (const [index, key] of keys.entries()) {
-		const identity = resolveSshIdentityPath(key);
-		try {
-			const issued = await getOrIssueCvmSshCertificate({
-				client,
-				cvmId,
-				stableCvmId: info.stableCvmId,
-				issuanceAppId: info.appId,
-				currentInstanceId: info.currentInstanceId,
-				publicKey: getSshPublicKey(identity),
-				apiBaseUrl: auth.baseURL,
-				workspace: auth.workspace ?? auth.profileName,
-				account,
-			});
-			return connection(
-				domain,
-				issued.certificate.principal,
-				identity,
-				issued.certificateFile,
+	const compose = await certificateCompose(client, cvmId, certificate);
+	if (compose === undefined) return connection(domain, info.appId);
+	// A CA written as a variable cannot be read here, so trust is unknown and an
+	// issued certificate is used.
+	const caKeys = composeSshUserCaKeys(compose);
+	const trustedCas = caKeys.some((key) => key.includes("$"))
+		? undefined
+		: caKeys.map(sshKeyFingerprint);
+	const issueCertificate = async () => {
+		if (options.requiredValueError) throw new Error(options.requiredValueError);
+		if (identities.length > 1)
+			throw new Error(
+				"Certificate mode supports one SSH identity per connection.",
 			);
-		} catch (error) {
-			const { httpStatus, errorCode } = normalizeCliError(error);
-			// Only a key-specific rejection allows trying the next default identity.
-			if (
-				httpStatus !== 403 ||
-				errorCode !== "ERR-21-002" ||
-				index === keys.length - 1
-			)
-				throw error;
+		const account = await resolveCertificateAccount(client);
+		for (const [index, key] of keys.entries()) {
+			const identity = resolveSshIdentityPath(key);
+			try {
+				const issued = await getOrIssueCvmSshCertificate({
+					client,
+					cvmId,
+					stableCvmId: info.stableCvmId,
+					issuanceAppId: info.appId,
+					currentInstanceId: info.currentInstanceId,
+					publicKey: getSshPublicKey(identity),
+					apiBaseUrl: auth.baseURL,
+					workspace: auth.workspace ?? auth.profileName,
+					account,
+				});
+				const signingCa = certificateSigningCaFingerprint(
+					issued.certificate.certificate,
+				);
+				if (trustedCas && !trustedCas.includes(signingCa))
+					throw new UntrustedPlatformCaError();
+				return connection(
+					domain,
+					issued.certificate.principal,
+					identity,
+					issued.certificateFile,
+				);
+			} catch (error) {
+				const { httpStatus, errorCode } = normalizeCliError(error);
+				// Only a key-specific rejection allows trying the next default identity.
+				if (
+					httpStatus !== 403 ||
+					errorCode !== "ERR-21-002" ||
+					index === keys.length - 1
+				)
+					throw error;
+			}
 		}
+		throw new Error(
+			`No SSH private key found. Specify one with ${options.identityHint ?? "-- -i <private-key>"} or generate one with ssh-keygen.`,
+		);
+	};
+	try {
+		return await issueCertificate();
+	} catch (error) {
+		if (certificate) throw error;
+		if (error instanceof UntrustedPlatformCaError) {
+			logger.info(
+				"This dev box trusts its own SSH CA. Connecting with your own key.",
+			);
+		} else if (!identities.length && composeHasPlatformCaDevBox(compose)) {
+			// With -i or a CertificateFile the caller may have their own CA.
+			throw error;
+		} else {
+			logger.warn(
+				`Could not get an SSH certificate (${normalizeCliError(error).message}). Trying plain SSH with your own key.`,
+			);
+		}
+		return connection(domain, info.appId, keys[0], undefined, true);
 	}
-	throw new Error(
-		`No SSH private key found. Specify one with ${options.identityHint ?? "-- -i <private-key>"} or generate one with ssh-keygen.`,
-	);
 }

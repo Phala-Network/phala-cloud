@@ -569,6 +569,7 @@ export async function getOrIssueCvmSshCertificate(options: {
 
 interface ParsedSshCertificate {
 	readonly publicKeyFingerprint: string;
+	readonly signingCaFingerprint: string | undefined;
 	readonly principals: readonly string[];
 	readonly validAfter: number;
 	readonly validBefore: number;
@@ -597,6 +598,9 @@ function parseSshCertificate(
 		}
 		const publicKeyFingerprint = result.stdout.match(
 			/Public key:.*\b(SHA256:[A-Za-z0-9+/]+)\b/m,
+		)?.[1];
+		const signingCaFingerprint = result.stdout.match(
+			/Signing CA:.*\b(SHA256:[A-Za-z0-9+/]+)\b/m,
 		)?.[1];
 		const validMatch = result.stdout.match(
 			/^\s*Valid:\s+from\s+(\S+)\s+to\s+(\S+)\s*$/m,
@@ -647,7 +651,13 @@ function parseSshCertificate(
 			// discard a whitespace-only extra principal.
 			principals.push(line.slice(principalIndent + 8));
 		}
-		return { publicKeyFingerprint, principals, validAfter, validBefore };
+		return {
+			publicKeyFingerprint,
+			signingCaFingerprint,
+			principals,
+			validAfter,
+			validBefore,
+		};
 	} finally {
 		fs.rmSync(directory, { recursive: true, force: true });
 	}
@@ -670,6 +680,13 @@ function certificateMatchesResponse(
 		parsed.validBefore > now &&
 		parsed.validAfter <= now + CERTIFICATE_CLOCK_SKEW_TOLERANCE_MS
 	);
+}
+
+/** The fingerprint of the CA that signed an OpenSSH user certificate. */
+export function certificateSigningCaFingerprint(
+	certificate: string,
+): string | undefined {
+	return parseSshCertificate(certificate)?.signingCaFingerprint;
 }
 
 /** Confirm that an OpenSSH user certificate belongs to a given public key. */

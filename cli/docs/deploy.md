@@ -41,6 +41,8 @@ Do not run concurrent `phala deploy` commands with the same compose file in one 
 | `--confirm-close <8090\|22\|all>`  |                           | Confirm that the `[port_policy]` table newly blocks port 8090, port 22, or every port. Repeatable. Needed when deploy cannot ask, such as in a script. See [Gateway port policy](#gateway-port-policy)                                                            |
 | `--wait`                           | false                     | Wait for the deployment to finish and fail if it failed. New CVM: wait until it is running. Update (`--cvm-id`): wait until the CVM is running again, or stays stopped if it was not running before the update. Not supported for GPU rental orders               |
 | `--dev` (alias `--dev-os`)         | false                     | Enable SSH access. Without `--image` it picks the newest dstack release; on dstack 0.6+ it adds a `dev-box` service and saves it to your local compose file, below 0.6 (with `--image`) it deploys the dev variant of that release. An update re-adds the dev box |
+| `--upgrade-dev-box`                | false                     | With `--dev` on an update, reset the dev box to the Phala Cloud template (legacy box, own CA, or rotated CA)                                                                                                                                                      |
+| `--ssh-ca <path\|key>`             |                           | With `--dev`, make the dev box trust your own SSH CA. See [Your own SSH CA](#your-own-ssh-ca)                                                                                                                                                                     |
 | `--public-logs`                    | true                      | Make CVM logs publicly accessible                                                                                                                                                                                                                                 |
 | `--no-public-logs`                 |                           | Disable public log access                                                                                                                                                                                                                                         |
 | `--public-sysinfo`                 | true                      | Make CVM system info publicly accessible                                                                                                                                                                                                                          |
@@ -374,6 +376,58 @@ dev configuration for this OS image, or pass `--no-dev-os` to remove dev-box
 access. Records are committed only
 after the API accepts the change: a failed deploy never changes what the next
 one does.
+
+A legacy dev box is the exception. When the deployed compose has a service on an
+older `dstack-dev-box` image and the compose you submit leaves it out, the update
+sends the deployed service along unchanged, with or without `--dev`, so SSH keys
+keep working. Your local file is not edited. To move to the certificate dev box,
+pass `--dev --upgrade-dev-box`, or put the new service in your compose. The flag
+also replaces a legacy dev-box service that your compose still includes, keeping
+its name. The update is refused if your compose uses one of the dev box's volumes
+for something else. SSH login
+then uses certificates.
+
+#### Your own SSH CA
+
+By default the certificate dev box trusts the Phala Cloud SSH CA. To have it
+trust yours instead, pass the CA's public key:
+
+```bash
+phala deploy --dev --ssh-ca ./team_ca.pub
+```
+
+`--ssh-ca` takes a file with one `ssh-ed25519` public key per line, or a single
+key. Private keys are refused. The CLI writes the keys to
+`SSH_USER_CA_KEYS` on the dev-box service and saves it to your compose file. No
+SSH key on your account is needed.
+
+Sign a user key and connect:
+
+```bash
+ssh-keygen -s team_ca -I alice -n <app_id> -V +1h id_ed25519.pub
+phala ssh <app_id> -- -i id_ed25519
+```
+
+On a CVM that already has the certificate dev box, `--ssh-ca` replaces the CA,
+with or without `--dev`. Updates without it keep the deployed CA. To move a
+legacy dev box to your CA, add `--dev --upgrade-dev-box`. Dev OS images (below
+dstack 0.6) take SSH keys, not a CA.
+
+A new CVM deployed with `--ssh-ca` gets no default restrict-mode port policy, so
+all its ports stay open. Set a [port policy](#gateway-port-policy) if you want
+them restricted.
+
+If your compose has the certificate dev box without `environment` and the
+deployed box has a CA, the update sends the deployed `environment` as it is.
+
+`--dev --upgrade-dev-box` resets the dev box to the Phala Cloud template and
+keeps the CVM's OS image, which must be dstack 0.6 or newer (otherwise pass
+`--image`). Use it to go back from your own CA. A carried CA is
+not updated when Phala Cloud rotates its CA; run `phala deploy --cvm-id <id>
+--dev --upgrade-dev-box` to reset to the current Phala Cloud CA.
+
+An `--app-compose` update sends the dev-box settings as that document gives them;
+nothing is carried over from the deployed box.
 
 A missing record is not read as "turn SSH off". When the CVM was deployed from
 another machine, or before this CLI kept records, the update checks the deployed

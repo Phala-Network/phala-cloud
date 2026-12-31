@@ -1,6 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { logger } from "@/src/utils/logger";
 import type { CvmSshKey } from "@phala/cloud";
-import { keyIds, keysToRevoke, sameKeyIds } from "./authorized-set";
+import {
+	keyIds,
+	keysToRevoke,
+	printRestartHint,
+	sameKeyIds,
+} from "./authorized-set";
 
 const alice: CvmSshKey = {
 	id: "sshkey_a",
@@ -43,5 +49,50 @@ describe("sameKeyIds", () => {
 		expect(sameKeyIds(keyIds([alice, bob]), ["sshkey_b", "sshkey_a"])).toBe(
 			true,
 		);
+	});
+});
+
+describe("printRestartHint", () => {
+	const RESTARTING = "The CVM is being restarted.";
+	const CUSTOM_CA =
+		"This dev box trusts its own SSH CA; this key list does not control access.";
+	const OWN_CA_ACCESS = "Access through the box's own CA is not affected.";
+
+	const printed = (
+		extra: Record<string, unknown>,
+		applyNow: boolean,
+	): string[] => {
+		using info = spyOn(logger, "info").mockImplementation(() => {});
+		printRestartHint({ keys: [], restart_required: false, ...extra }, applyNow);
+		return info.mock.calls.map(([message]) => String(message));
+	};
+
+	test("says the CVM restarts when the server needs one", () => {
+		expect(printed({ restart_required: true }, true)).toEqual([RESTARTING]);
+	});
+
+	test("prints the server's notice instead of a restart", () => {
+		expect(
+			printed({ apply_now_notice: "Certificates apply at once." }, true),
+		).toEqual(["Certificates apply at once."]);
+	});
+
+	test.each([
+		["null", { apply_now_notice: null }],
+		["absent", {}],
+	])("says the CVM restarts when the notice is %s", (_name, extra) => {
+		expect(printed(extra, true)).toEqual([RESTARTING]);
+	});
+
+	test("says the key list does not control a custom CA box", () => {
+		expect(printed({ ssh_access_mode: "custom_ca" }, false)).toEqual([
+			CUSTOM_CA,
+		]);
+	});
+
+	test("says access through the box's own CA stays", () => {
+		expect(
+			printed({ ssh_access_mode: "certificate", has_custom_ca: true }, false),
+		).toEqual([OWN_CA_ACCESS]);
 	});
 });

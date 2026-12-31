@@ -393,6 +393,22 @@ export const deployCommandMeta: CommandMeta = {
 			group: "basic",
 		},
 		{
+			name: "upgrade-dev-box",
+			description:
+				"With --dev on an update, reset the dev box to the Phala Cloud template: replaces a legacy dev box, goes back from your own SSH CA (--ssh-ca), and picks up a rotated Phala Cloud CA. Without it the deployed settings are kept",
+			type: "boolean",
+			target: "upgradeDevBox",
+			group: "basic",
+		},
+		{
+			name: "ssh-ca",
+			description:
+				"With --dev, make the dev box trust your own SSH CA instead of the Phala Cloud one. Takes a file of ssh-ed25519 CA public keys, or one key. On a CVM with the certificate dev box it replaces the CA without --dev",
+			type: "string",
+			target: "sshCa",
+			group: "basic",
+		},
+		{
 			name: "prepare-only",
 			description:
 				"Check an update without applying it. Returns the compose hash and generates a commit token only when on-chain registration is needed.",
@@ -609,6 +625,8 @@ export const deployCommandSchema = z
 		forceStop: z.boolean().default(false),
 		sshPubkey: z.string().optional(),
 		devOs: z.boolean().optional(),
+		upgradeDevBox: z.boolean().optional(),
+		sshCa: z.string().optional(),
 		publicLogs: z.boolean().optional(),
 		publicSysinfo: z.boolean().optional(),
 		publicTcbinfo: z.boolean().optional(),

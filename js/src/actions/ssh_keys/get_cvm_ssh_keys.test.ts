@@ -37,6 +37,17 @@ describe("getCvmSshKeys", () => {
     expect(result.restart_required).toBe(false);
   });
 
+  it("keeps the SSH access fields and accepts a response without them", () => {
+    const fields = {
+      ssh_access_mode: "custom_ca",
+      has_custom_ca: true,
+      apply_now_notice: null,
+    };
+
+    expect(CvmSshKeysResponseSchema.parse({ ...mockResponse, ...fields })).toMatchObject(fields);
+    expect(CvmSshKeysResponseSchema.parse(mockResponse)).toEqual(mockResponse);
+  });
+
   it("should reject a response missing owner_username", () => {
     const result = CvmSshKeysResponseSchema.safeParse({
       keys: [

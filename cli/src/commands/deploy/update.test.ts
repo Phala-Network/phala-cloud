@@ -16,6 +16,13 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
+import { logger } from "@/src/utils/logger";
+import {
+	composeSshUserCaKeys,
+	injectDevBoxService,
+	setDevBoxSshCa,
+} from "./dev-box";
+import { parse } from "yaml";
 import os from "node:os";
 import path from "node:path";
 import fs from "fs-extra";
@@ -155,8 +162,16 @@ const OS_IMAGES = {
 			is_dev: false,
 			requires_gpu: false,
 		},
+		...[false, true].map((isDev) => ({
+			name: isDev ? "dstack-dev-0.5.7" : "dstack-0.5.7",
+			slug: isDev ? "dstack-dev-0.5.7" : "dstack-0.5.7",
+			version: "0.5.7",
+			os_image_hash: (isDev ? "bb" : "cc").repeat(32),
+			is_dev: isDev,
+			requires_gpu: false,
+		})),
 	],
-	total: 1,
+	total: 3,
 	page: 1,
 	page_size: 100,
 	pages: 1,
@@ -1543,7 +1558,7 @@ describe("phala deploy --cvm-id", () => {
 							query.get("include_compose") === "true"
 								? {
 										compose_file: {
-											docker_compose_file: DEPLOYED_CERTIFICATE_DEV_BOX,
+											docker_compose_file: DEPLOYED_CUSTOM_CA_DEV_BOX,
 										},
 									}
 								: {},
@@ -1705,11 +1720,369 @@ describe("phala deploy --cvm-id", () => {
 		expect(updateRequest().body?.docker_compose_file).not.toContain("dev-box:");
 	});
 
+	const deployedReturns = (compose: string) => {
+		respond = (method, urlPath) =>
+			method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
+				? Response.json(
+						cvmInfo({ compose_file: { docker_compose_file: compose } }),
+					)
+				: undefined;
+	};
+
 	test.each([
-		["legacy service", DEPLOYED_DEV_BOX],
-		["certificate service", DEPLOYED_CERTIFICATE_DEV_BOX],
-		["custom service with its own CA", DEPLOYED_CUSTOM_CA_DEV_BOX],
+		["without a flag", {}],
+		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
+	])("keeps the deployed legacy dev box %s", async (_name, input) => {
+		for (const deployed of [LEGACY_CANONICAL_DEV_BOX, DEPLOYED_DEV_BOX]) {
+			requests = [];
+			deployedReturns(deployed);
+
+			const { exitCode, failure } = await deploy(input);
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			const sent = parse(
+				updateRequest().body?.docker_compose_file as string,
+			) as { services: Record<string, unknown> };
+			const before = parse(deployed) as { services: Record<string, unknown> };
+			const { app: _localApp, ...carried } = sent.services;
+			const { app: _deployedApp, ...legacy } = before.services;
+			expect(carried).toEqual(legacy);
+			// The user's compose file is left as it is.
+			expect(await fs.readFile(composePath, "utf8")).toBe(COMPOSE);
+		}
+	});
+
+	test.each([
+		[
+			"a local service mounts its volume",
+			"services:\n  app:\n    image: nginx\n    volumes:\n      - home:/data\nvolumes:\n  home:\n",
+		],
+		[
+			"a local declaration of its volume differs",
+			`${COMPOSE}volumes:\n  home:\n    external: true\n`,
+		],
+	])("refuses to keep the legacy dev box when %s", async (_name, local) => {
+		await fs.writeFile(composePath, local);
+		deployedReturns(`${LEGACY_CANONICAL_DEV_BOX.split("\nvolumes:\n  ")[0]}
+volumes:
+  ssh-host-keys:
+  home:
+`);
+
+		const { exitCode, failure } = await deploy({});
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain('volume "home"');
+		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
+	});
+
+	test.each(["dev-box", "ssh"])(
+		"--upgrade-dev-box replaces the legacy service %s in the local compose",
+		async (name) => {
+			const local = `services:
+  app:
+    image: nginx
+  ${name}:
+    image: ghcr.io/dstack-tee/dstack-dev-box:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291
+    privileged: true
+    pid: host
+    network_mode: host
+    uts: host
+    environment:
+      - SSH_AUTHORIZED_KEYS=\${DSTACK_AUTHORIZED_KEYS}
+    volumes:
+      - /:/host:rslave
+      - ssh-host-keys:/etc/ssh/host-keys
+      - home:/root
+volumes:
+  ssh-host-keys:
+  home:
+`;
+			await fs.writeFile(composePath, local);
+			deployedReturns(local);
+
+			const { exitCode, failure } = await deploy({
+				devOs: true,
+				upgradeDevBox: true,
+				image: "dstack-0.6.0",
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			const sent = updateRequest().body?.docker_compose_file as string;
+			const { services } = parse(sent) as {
+				services: Record<string, { image: string; environment?: unknown }>;
+			};
+			expect(Object.keys(services)).toEqual(["app", name]);
+			expect(services[name].image).toContain("sha-a376de0");
+			expect(services[name].environment).toBeUndefined();
+			expect(await fs.readFile(composePath, "utf8")).toBe(sent);
+		},
+	);
+
+	const CA =
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+	const CERTIFICATE_BOX = injectDevBoxService(COMPOSE);
+	const OWN_CA_BOX = setDevBoxSshCa(CERTIFICATE_BOX, [`${CA} old`]);
+	const sentCompose = () => updateRequest().body?.docker_compose_file as string;
+
+	test("--ssh-ca needs no SSH key on the account and prints how to sign in", async () => {
+		respond = (method, urlPath) =>
+			method === "GET" && urlPath.endsWith("/ssh-keys")
+				? Response.json({ keys: [], restart_required: false })
+				: undefined;
+		using info = spyOn(logger, "info").mockImplementation(() => {});
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			image: "dstack-0.6.0",
+			sshCa: CA,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([CA]);
+		expect(requests.some((r) => r.path.endsWith("/ssh-keys"))).toBe(false);
+		const output = info.mock.calls.map(([message]) => message).join("\n");
+		expect(output).toContain("ssh-keygen -s");
+		expect(output).toContain("phala ssh");
+	});
+
+	test.each([
+		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
+		["without --dev", {}],
+	])("--ssh-ca replaces the CA %s", async (_name, input) => {
+		await fs.writeFile(composePath, OWN_CA_BOX);
+		deployedReturns(OWN_CA_BOX);
+
+		const { exitCode, failure } = await deploy({
+			...input,
+			sshCa: `${CA} new`,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} new`]);
+		expect(await fs.readFile(composePath, "utf8")).toBe(sentCompose());
+	});
+
+	test.each([
+		["without a flag", {}],
+		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
+	])("keeps the deployed own CA %s", async (_name, input) => {
+		deployedReturns(OWN_CA_BOX);
+
+		const { exitCode, failure } = await deploy(input);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} old`]);
+	});
+
+	test("--ssh-ca keeps the PROXY setting only the deployed box has", async () => {
+		await fs.writeFile(composePath, CERTIFICATE_BOX);
+		deployedReturns(
+			OWN_CA_BOX.replace(
+				"    environment:\n",
+				'    environment:\n      SSH_PROXY_PROTOCOL: "true"\n',
+			),
+		);
+
+		const { exitCode, failure } = await deploy({ sshCa: `${CA} new` });
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} new`]);
+		expect(sentCompose()).toContain('SSH_PROXY_PROTOCOL: "true"');
+	});
+
+	test.each([
+		["without a flag", {}],
+		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
 	])(
+		"keeps the deployed CA when the local box has no environment, %s",
+		async (_name, input) => {
+			await fs.writeFile(composePath, CERTIFICATE_BOX);
+			deployedReturns(OWN_CA_BOX);
+
+			const { exitCode, failure } = await deploy(input);
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} old`]);
+			// The settings are sent, not written into the user's file.
+			expect(await fs.readFile(composePath, "utf8")).toBe(CERTIFICATE_BOX);
+		},
+	);
+
+	test.each([
+		["lacks the box", COMPOSE],
+		["has the box with that CA", OWN_CA_BOX],
+	])(
+		"--upgrade-dev-box resets a deployed own CA when the local compose %s",
+		async (_name, local) => {
+			await fs.writeFile(composePath, local);
+			deployedReturns(OWN_CA_BOX);
+
+			const { exitCode, failure } = await deploy({
+				devOs: true,
+				upgradeDevBox: true,
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(composeSshUserCaKeys(sentCompose())).toEqual([]);
+			expect(sentCompose()).toContain("sha-a376de0");
+			// A reset leaves the CVM's OS image as it is.
+			expect(updateRequest().body?.image).toBeUndefined();
+		},
+	);
+
+	const LIST_FORM_BOX = OWN_CA_BOX.replace(
+		/ {4}environment:\n {6}SSH_USER_CA_KEYS: .*\n/,
+		`    environment:\n      - SSH_USER_CA_KEYS=${CA} old\n      - DEBUG=1\n`,
+	);
+
+	test.each([
+		["lacks the box", COMPOSE],
+		["has the box without environment", CERTIFICATE_BOX],
+	])(
+		"keeps a deployed CA in list form when the local compose %s",
+		async (_name, local) => {
+			await fs.writeFile(composePath, local);
+			deployedReturns(LIST_FORM_BOX);
+
+			const { exitCode, failure } = await deploy({
+				devOs: true,
+				image: "dstack-0.6.0",
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} old`]);
+		},
+	);
+
+	test("refuses to replace a deployed CA it cannot carry", async () => {
+		await fs.writeFile(composePath, CERTIFICATE_BOX);
+		deployedReturns(
+			OWN_CA_BOX.replace(/image: ghcr\.io\S+/, "image: registry.example/box:1"),
+		);
+
+		const { exitCode, failure } = await deploy({});
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain("SSH CA");
+		expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+	});
+
+	test("warns when the deployed dev box settings cannot be read", async () => {
+		await fs.writeFile(composePath, CERTIFICATE_BOX);
+		using warn = spyOn(logger, "warn").mockImplementation(() => {});
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(warn.mock.calls.map(([message]) => message).join("\n")).toContain(
+			"could not be kept",
+		);
+	});
+
+	test.each([
+		["older than 0.6", { name: "dstack-0.5.7", version: "0.5.7" }],
+		["a dev OS image", { name: "dstack-dev-0.5.7", is_dev: true }],
+	])(
+		"refuses --upgrade-dev-box on a CVM whose image is %s",
+		async (_name, os) => {
+			respond = (method, urlPath) =>
+				method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
+					? Response.json(
+							cvmInfo({
+								os,
+								compose_file: { docker_compose_file: COMPOSE },
+							}),
+						)
+					: undefined;
+
+			const { exitCode, failure } = await deploy({
+				devOs: true,
+				upgradeDevBox: true,
+			});
+
+			expect(exitCode).toBe(1);
+			expect((failure as Error).message).toContain("dstack 0.6 or newer");
+			expect((failure as Error).message).toContain("--image");
+			expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+		},
+	);
+
+	test("--ssh-ca with --upgrade-dev-box moves a legacy box to that CA", async () => {
+		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			upgradeDevBox: true,
+			image: "dstack-0.6.0",
+			sshCa: CA,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(sentCompose()).toContain("sha-a376de0");
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([CA]);
+	});
+
+	test.each([
+		[
+			"a legacy box without --upgrade-dev-box",
+			{ devOs: true, image: "dstack-0.6.0" },
+			"--upgrade-dev-box",
+		],
+		["no --dev and no certificate box", {}, "needs --dev"],
+		["a 0.5 dev image", { devOs: true, image: "dstack-0.5.7" }, "dstack 0.6"],
+		["--no-dev-os", { devOs: false }, "--no-dev-os"],
+	])("refuses --ssh-ca with %s", async (_name, input, message) => {
+		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
+
+		const { exitCode, failure } = await deploy({ ...input, sshCa: CA });
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain(message);
+		expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+	});
+
+	test("replaces the legacy dev box only with --upgrade-dev-box", async () => {
+		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			upgradeDevBox: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		const sent = updateRequest().body?.docker_compose_file as string;
+		expect(sent).toContain("dstack-dev-box:sha-a376de0");
+		expect(sent).not.toContain("SSH_AUTHORIZED_KEYS");
+	});
+
+	test("rejects --upgrade-dev-box without --dev", async () => {
+		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
+
+		const { exitCode, failure } = await deploy({ upgradeDevBox: true });
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain("--upgrade-dev-box");
+		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
+	});
+
+	test.each([["custom service with its own CA", DEPLOYED_CUSTOM_CA_DEV_BOX]])(
 		"requires the deployed %s when no dev-box record exists",
 		async (_name, deployed) => {
 			respond = (method, urlPath, query) =>
@@ -1759,6 +2132,28 @@ describe("phala deploy --cvm-id", () => {
 		const retry = await deploy({ devOs: false });
 		expect(retry.exitCode).toBe(0);
 		expect(updateRequest().body?.docker_compose_file).toBe(COMPOSE);
+	});
+
+	test("keeps a fetched dev box with CA keys and PROXY protocol unchanged", async () => {
+		const fetched = DEPLOYED_CERTIFICATE_DEV_BOX.replace(
+			"    privileged: true",
+			"    restart: unless-stopped\n    privileged: true",
+		).replace(
+			"      - SSH_USER_CA_KEYS=ssh-ed25519 AAAA",
+			'      SSH_USER_CA_KEYS: ssh-ed25519 AAAA\n      SSH_PROXY_PROTOCOL: "true"',
+		);
+		const localPath = path.join(tmpDir, "fetched-compose.yml");
+		await fs.writeFile(localPath, fetched);
+
+		const { exitCode, failure } = await deploy({
+			compose: localPath,
+			devOs: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body?.docker_compose_file).toBe(fetched);
 	});
 
 	test("keeps a custom CA dev box locally without platform key preflight", async () => {

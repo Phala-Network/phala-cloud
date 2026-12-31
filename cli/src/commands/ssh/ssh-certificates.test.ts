@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { cpCommand } from "@/src/commands/cp";
+import { DEV_BOX_IMAGE } from "@/src/commands/deploy/dev-box";
 import { sshKeysCertificateCommand } from "@/src/commands/ssh-keys/certificate";
 import type { CommandContext } from "@/src/core/types";
 import { logger } from "@/src/utils/logger";
@@ -94,8 +95,13 @@ function createApiFixture(
 	runSshKeygen(["-q", "-t", "ed25519", "-N", "", "-f", userKey], directory);
 	runSshKeygen(["-q", "-t", "ed25519", "-N", "", "-f", caKey], directory);
 	const publicKey = fs.readFileSync(`${userKey}.pub`, "utf8").trim();
+	const platformCa = fs.readFileSync(`${caKey}.pub`, "utf8").trim();
 	let issueCount = 0;
 	let composeDenied = false;
+	let compose = CERTIFICATE_MODE_COMPOSE.replace(
+		"ssh-ed25519 AAAA",
+		platformCa,
+	);
 	let rejectedKey: string | undefined;
 	const uploadedPublicKeys: string[] = [];
 	const originalFetch = globalThis.fetch;
@@ -139,7 +145,7 @@ function createApiFixture(
 		if (url.pathname.endsWith(`/cvms/${CVM_API_ID}/compose_file`)) {
 			if (composeDenied)
 				return Response.json({ message: "Forbidden" }, { status: 403 });
-			return Response.json({ docker_compose_file: CERTIFICATE_MODE_COMPOSE });
+			return Response.json({ docker_compose_file: compose });
 		}
 		if (url.pathname.endsWith(`/cvms/${CVM_API_ID}/ssh-certificates`)) {
 			const request = JSON.parse(String(init?.body)) as { public_key: string };
@@ -235,6 +241,10 @@ function createApiFixture(
 		publicKey,
 		uploadedPublicKeys,
 		getIssueCount: () => issueCount,
+		platformCa,
+		setCompose: (value: string) => {
+			compose = value;
+		},
 		denyCompose: () => {
 			composeDenied = true;
 		},
@@ -444,6 +454,265 @@ describe("SSH certificate command flow", () => {
 			expect(api.getIssueCount()).toBe(0);
 		} finally {
 			api.restoreFetch();
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	const LEGACY_BOX_COMPOSE = CERTIFICATE_MODE_COMPOSE.replace(
+		"example.com/dev-box:unreleased",
+		"ghcr.io/dstack-tee/dstack-dev-box:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291",
+	);
+
+	test.each([
+		[
+			"a legacy dev box with plain keys",
+			LEGACY_BOX_COMPOSE.replace(
+				"SSH_USER_CA_KEYS: ssh-ed25519 AAAA",
+				"SSH_AUTHORIZED_KEYS: ${DSTACK_AUTHORIZED_KEYS}",
+			),
+			0,
+		],
+		["a legacy dev box that is refused a certificate", LEGACY_BOX_COMPOSE, 1],
+	])("connects to %s over plain SSH", async (_name, compose, attempts) => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-legacy-box-"),
+		);
+		const previous = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, []);
+		using _defaults = spyOn(sshUtils, "findDefaultSshKeys").mockReturnValue([
+			api.userKey,
+		]);
+		using _warning = spyOn(logger, "warn").mockImplementation(() => {});
+		try {
+			api.setCompose(compose);
+			api.rejectKey(api.publicKey);
+			const result = makeContext(directory);
+			const code = await sshCommand.run(sshInput(), result.context);
+			if (code !== 0) throw new Error(result.readErrors());
+			expect(result.readOutput()).toContain(`root@${APP_ID}-22.gateway.test`);
+			expect(result.readOutput()).not.toContain("CertificateFile=");
+			expect(api.uploadedPublicKeys).toHaveLength(attempts);
+		} finally {
+			api.restoreFetch();
+			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previous;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	const OWN_CA =
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+	const ownCaCompose = CERTIFICATE_MODE_COMPOSE.replace(
+		"ssh-ed25519 AAAA",
+		OWN_CA,
+	);
+
+	test.each([
+		["the key is not authorized for the CVM", true],
+		["a platform certificate would be issued", false],
+	])("uses plain SSH on a box with its own CA when %s", async (_n, refused) => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-own-ca-"),
+		);
+		const previous = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [3_600_000]);
+		using _warning = spyOn(logger, "warn").mockImplementation(() => {});
+		try {
+			api.setCompose(ownCaCompose);
+			if (refused) api.rejectKey(api.publicKey);
+			const result = makeContext(directory);
+			const code = await sshCommand.run(
+				sshInput({ "--": ["-i", api.userKey] }),
+				result.context,
+			);
+			if (code !== 0) throw new Error(result.readErrors());
+			expect(result.readOutput()).toContain(`root@${APP_ID}-22.gateway.test`);
+			expect(result.readOutput()).toContain(api.userKey);
+			expect(result.readOutput()).not.toContain("CertificateFile=");
+			expect(result.readOutput()).not.toContain("IdentitiesOnly");
+		} finally {
+			api.restoreFetch();
+			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previous;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("reports the refusal on a box the platform set up", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-platform-box-"),
+		);
+		const previous = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, []);
+		try {
+			api.setCompose(`services:
+  dev-box:
+    image: ${DEV_BOX_IMAGE}
+    restart: unless-stopped
+    privileged: true
+    pid: host
+    network_mode: host
+    uts: host
+    environment:
+      SSH_USER_CA_KEYS: ${api.platformCa.split(" ").slice(0, 2).join(" ")}
+      SSH_PROXY_PROTOCOL: "true"
+    volumes:
+      - /:/host:rslave
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/dstack.sock:/var/run/dstack.sock
+      - /dev/pts:/dev/pts
+      - ssh-host-keys:/etc/ssh/host-keys
+      - home:/root
+`);
+			api.rejectKey(api.publicKey);
+			using _defaults = spyOn(sshUtils, "findDefaultSshKeys").mockReturnValue([
+				api.userKey,
+			]);
+			const result = makeContext(directory);
+			const code = await sshCommand.run(sshInput(), result.context);
+			expect(code).toBe(1);
+			expect(result.readErrors()).toContain("SSH public key not authorized");
+		} finally {
+			api.restoreFetch();
+			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previous;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test.each([
+		["${MY_CA}", false],
+		["$MY_CA", true],
+	])(
+		"uses the certificate when the CA is the variable %s",
+		async (variable, certificate) => {
+			const directory = fs.mkdtempSync(
+				path.join(os.tmpdir(), "phala-ssh-variable-ca-"),
+			);
+			const previous = process.env.PHALA_CLOUD_DIR;
+			process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+			const api = createApiFixture(directory, [3_600_000]);
+			try {
+				api.setCompose(
+					CERTIFICATE_MODE_COMPOSE.replace("ssh-ed25519 AAAA", variable),
+				);
+				const result = makeContext(directory);
+				const code = await sshCommand.run(
+					sshInput({ certificate, "--": ["-i", api.userKey] }),
+					result.context,
+				);
+				if (code !== 0) throw new Error(result.readErrors());
+				expect(result.readOutput()).toContain("CertificateFile=");
+			} finally {
+				api.restoreFetch();
+				if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+				else process.env.PHALA_CLOUD_DIR = previous;
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
+		},
+	);
+
+	test("tries plain SSH after a refusal when an identity is given", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-platform-box-"),
+		);
+		const previous = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, []);
+		try {
+			api.setCompose(`services:
+  dev-box:
+    image: ${DEV_BOX_IMAGE}
+    restart: unless-stopped
+    privileged: true
+    pid: host
+    network_mode: host
+    uts: host
+    environment:
+      SSH_USER_CA_KEYS: ${api.platformCa.split(" ").slice(0, 2).join(" ")}
+      SSH_PROXY_PROTOCOL: "true"
+    volumes:
+      - /:/host:rslave
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/dstack.sock:/var/run/dstack.sock
+      - /dev/pts:/dev/pts
+      - ssh-host-keys:/etc/ssh/host-keys
+      - home:/root
+`);
+			api.rejectKey(api.publicKey);
+			using _warning = spyOn(logger, "warn").mockImplementation(() => {});
+			const result = makeContext(directory);
+			const code = await sshCommand.run(
+				sshInput({ "--": ["-i", api.userKey] }),
+				result.context,
+			);
+			expect(code).toBe(0);
+			expect(result.readOutput()).not.toContain("CertificateFile=");
+		} finally {
+			api.restoreFetch();
+			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previous;
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	test.each([
+		["${MY_CA}", false],
+		["$MY_CA", true],
+	])(
+		"uses the certificate when the CA is the variable %s",
+		async (variable, certificate) => {
+			const directory = fs.mkdtempSync(
+				path.join(os.tmpdir(), "phala-ssh-variable-ca-"),
+			);
+			const previous = process.env.PHALA_CLOUD_DIR;
+			process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+			const api = createApiFixture(directory, [3_600_000]);
+			try {
+				api.setCompose(
+					CERTIFICATE_MODE_COMPOSE.replace("ssh-ed25519 AAAA", variable),
+				);
+				const result = makeContext(directory);
+				const code = await sshCommand.run(
+					sshInput({ certificate, "--": ["-i", api.userKey] }),
+					result.context,
+				);
+				if (code !== 0) throw new Error(result.readErrors());
+				expect(result.readOutput()).toContain("CertificateFile=");
+			} finally {
+				api.restoreFetch();
+				if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+				else process.env.PHALA_CLOUD_DIR = previous;
+				fs.rmSync(directory, { recursive: true, force: true });
+			}
+		},
+	);
+
+	test("refuses --certificate on a box with its own CA", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-own-ca-required-"),
+		);
+		const previous = process.env.PHALA_CLOUD_DIR;
+		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
+		const api = createApiFixture(directory, [3_600_000]);
+		try {
+			api.setCompose(ownCaCompose);
+			const result = makeContext(directory);
+			const code = await sshCommand.run(
+				sshInput({ certificate: true, "--": ["-i", api.userKey] }),
+				result.context,
+			);
+			expect(code).toBe(1);
+			expect(result.readErrors()).toContain(
+				"does not trust the Phala Cloud SSH CA",
+			);
+		} finally {
+			api.restoreFetch();
+			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
+			else process.env.PHALA_CLOUD_DIR = previous;
 			fs.rmSync(directory, { recursive: true, force: true });
 		}
 	});

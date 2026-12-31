@@ -22,6 +22,18 @@ mode. If the CLI cannot read it, it warns you and tries plain SSH. Use
 certificate dev box when you set `--gateway` or `gateway_domain` in
 `phala.toml`; otherwise the CLI skips the API lookup.
 
+The CLI uses a Phala Cloud certificate only when the dev box trusts the CA that
+signs it. A dev box with your own `SSH_USER_CA_KEYS` gets a plain SSH
+connection, so your own key or certificate (`-i`, `CertificateFile`, ssh config)
+works. If no certificate can be issued, the CLI also tries plain SSH. The
+exception is a dev box that Phala Cloud set up when you pass no identity: there
+it reports the error. `--certificate` always requires a Phala Cloud certificate.
+
+To set up a dev box with your own CA, deploy with `phala deploy --dev --ssh-ca
+<path>` (see [deploy](deploy.md#your-own-ssh-ca)). Sign your key with
+`ssh-keygen -s <ca> -I <identity> -n <app_id> -V +1h <key>.pub`, then run
+`phala ssh <app_id> -- -i <key>`.
+
 If you don't specify an identity, the CLI tries existing keys in `~/.ssh` in
 this order: `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`. It moves on only
 when the CVM doesn't authorize that key. Only the public key goes to Phala

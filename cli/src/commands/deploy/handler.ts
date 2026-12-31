@@ -100,9 +100,19 @@ import {
 	type DevOsMode,
 	type DevOsPlan,
 	type OsImageCatalogEntry,
+	carryDeployedDevBox,
+	composeHasCertificateDevBox,
+	composeHasLegacyDevBox,
 	composeHasDevBoxMarkers,
 	composeHasCanonicalCertificateDevBox,
+	composeAwaitsPlatformCa,
+	composeHasSshUserCaKeys,
+	imageWithoutDevBoxSupport,
 	injectDevBoxService,
+	keepDeployedDevBoxEnvironment,
+	readSshCaKeys,
+	setDevBoxSshCa,
+	upgradeDevBoxService,
 	namesDevOsImage,
 	resolveDevOsPlan,
 } from "./dev-box";
@@ -185,6 +195,8 @@ interface Options {
 	forceStop?: boolean;
 	sshPubkey?: string;
 	devOs?: boolean;
+	upgradeDevBox?: boolean;
+	sshCa?: string;
 	/** Set by the handler, not a flag: the compose file `--dev` edited. */
 	composeFileUpdated?: string;
 	publicLogs?: boolean;
@@ -635,9 +647,12 @@ interface DevOsResolution {
 export function composeForDevOs(
 	composeYaml: string,
 	devOsMode: DevOsMode | undefined,
+	upgrade = false,
 ): { compose: string; added: boolean } {
 	if (devOsMode !== "dev-box") return { compose: composeYaml, added: false };
-	const compose = injectDevBoxService(composeYaml);
+	const compose = upgrade
+		? upgradeDevBoxService(composeYaml)
+		: injectDevBoxService(composeYaml);
 	return { compose, added: compose !== composeYaml };
 }
 
@@ -1020,10 +1035,7 @@ const resolveEnvVars = async (
  * certificate dev box uses only registered keys authorized for the CVM.
  */
 export type SshKeyChannel =
-	| "dev-image"
-	| "dev-box"
-	| "certificate-dev-box"
-	| "none";
+	"dev-image" | "dev-box" | "certificate-dev-box" | "none";
 
 /**
  * Decide the key channel from the payload that will actually be sent.
@@ -1192,6 +1204,15 @@ async function warnWhenAccountHasNoSshKeys(
 	logger.warn(
 		"This account has no SSH keys. The dev box authorizes your account keys into the CVM, so add one with `phala ssh-keys add` and restart the CVM, or no SSH login will succeed.",
 	);
+}
+
+/** How to sign in to a dev box that trusts the caller's own CA. */
+function logSshCaNextSteps(appId: unknown): void {
+	const id = typeof appId === "string" && appId ? appId : "<app_id>";
+	logger.info(
+		`Sign a key with your CA: ssh-keygen -s <ca-private-key> -I <identity> -n ${id} -V +1h <key>.pub`,
+	);
+	logger.info(`Then connect: phala ssh ${id} -- -i <key> (or use plain ssh).`);
 }
 
 const validateCpuMemoryDiskSize = async (options: Options) => {
@@ -2139,8 +2160,10 @@ const deployNewCvm = async (
 		}
 	}
 
+	const appId = cvm.app_id ?? registration?.appId;
 	return {
 		vmUuid: typeof cvm.vm_uuid === "string" ? cvm.vm_uuid : undefined,
+		appId,
 	};
 };
 
@@ -2845,6 +2868,20 @@ export async function runDeploy(
 			interactive: input.interactive,
 		});
 
+		if (input.upgradeDevBox && input.devOs !== true) {
+			throw new Error("--upgrade-dev-box needs --dev.");
+		}
+		if (input.sshCa !== undefined && input.devOs === false) {
+			throw new Error("--ssh-ca cannot be used with --no-dev-os.");
+		}
+		if (input.sshCa !== undefined && input.appCompose) {
+			throw new Error(
+				"--ssh-ca cannot edit an --app-compose document. Set SSH_USER_CA_KEYS on its dev-box service yourself.",
+			);
+		}
+		const sshCaKeys =
+			input.sshCa !== undefined ? readSshCaKeys(input.sshCa) : undefined;
+
 		// `composeFilePath` is only set for a docker compose file; an
 		// --app-compose document is never edited.
 		const composeRead: { content: string; filePath?: string } = input.appCompose
@@ -2893,7 +2930,37 @@ export async function runDeploy(
 		const devOs = await resolveDevOsTarget(loadCatalog, input, updateTarget);
 		const devOsPlan = devOs.plan;
 		const devOsMode = devOsPlan?.mode;
+		if (sshCaKeys) {
+			if (
+				input.devOs !== true &&
+				!composeHasCertificateDevBox(updateTarget?.compose ?? "")
+			) {
+				throw new Error(
+					"--ssh-ca needs --dev, unless the CVM being updated already runs the certificate dev box.",
+				);
+			}
+			if (devOsMode !== "dev-box") {
+				throw new Error(
+					"--ssh-ca needs the dev box of dstack 0.6 or newer; a dev OS image takes SSH keys, not a CA.",
+				);
+			}
+		}
+		// A legacy dev box the local compose leaves out stays as deployed.
+		// Moving to the certificate dev box takes --upgrade-dev-box.
+		const carriedDevBox =
+			devOsMode === "dev-box" &&
+			!input.appCompose &&
+			updateTarget?.compose !== undefined &&
+			!composeHasDevBoxMarkers(composeSource)
+				? carryDeployedDevBox(
+						composeSource,
+						updateTarget.compose,
+						input.upgradeDevBox,
+					)
+				: undefined;
 		if (
+			carriedDevBox === undefined &&
+			!sshCaKeys &&
 			devOs.origin === "carried" &&
 			devOsMode === "dev-box" &&
 			!composeHasDevBoxMarkers(composeSource)
@@ -2906,8 +2973,21 @@ export async function runDeploy(
 		// Below dstack 0.6 the plan also picks the image: the backend ignores
 		// prefer_dev when the request names one, so a production image of a
 		// release that has a dev variant deploys a CVM without sshd.
+		// Resetting an existing dev box does not move the CVM to another OS image.
+		const keepsImage =
+			input.upgradeDevBox && updateTarget && devOsPlan?.defaulted;
+		const oldImage = keepsImage
+			? imageWithoutDevBoxSupport(updateTarget.cvm)
+			: undefined;
+		if (oldImage !== undefined) {
+			throw new Error(
+				`This CVM runs ${oldImage}, and the certificate dev box needs dstack 0.6 or newer. Pass --image to move to such an OS image.`,
+			);
+		}
 		const devOsImage =
-			devOsPlan?.image !== undefined && devOsPlan.image !== input.image
+			!keepsImage &&
+			devOsPlan?.image !== undefined &&
+			devOsPlan.image !== input.image
 				? devOsPlan.image
 				: undefined;
 		const deployInput: Options = { ...input, portPolicy };
@@ -2935,7 +3015,14 @@ export async function runDeploy(
 		// The SSH server ships as an extra service in the compose instead of a dev
 		// OS image. Inject it before the payload size check so the limit covers
 		// what is actually sent.
-		if (devOsMode === "dev-box") {
+		if (carriedDevBox !== undefined) {
+			docker_compose_yml = carriedDevBox;
+			logger.info(
+				composeHasLegacyDevBox(carriedDevBox)
+					? "Kept the CVM's existing dev box service. To move to the certificate dev box, pass --dev --upgrade-dev-box; SSH login then uses certificates."
+					: "Kept the CVM's existing dev box service and its CA keys.",
+			);
+		} else if (devOsMode === "dev-box") {
 			if (input.appCompose) {
 				// --app-compose is an opaque whole-document payload the API parses.
 				logger.warn(
@@ -2949,7 +3036,7 @@ export async function runDeploy(
 					devOs.origin === "carried" && composeHasDevBoxMarkers(composeSource);
 				const prepared = keepCarried
 					? { compose: composeSource, added: false }
-					: composeForDevOs(composeSource, devOsMode);
+					: composeForDevOs(composeSource, devOsMode, input.upgradeDevBox);
 				docker_compose_yml = prepared.compose;
 				devBoxAdded = prepared.added;
 				if (!prepared.added) {
@@ -2960,15 +3047,70 @@ export async function runDeploy(
 			}
 		}
 
+		// What goes into the user's file: the settings carried from the deployed
+		// box below are only sent.
+		let composeToSave: string | undefined;
+
+		// deferred: telling the platform CA apart from a custom CA | impact: platform CA rotation needs an explicit --upgrade-dev-box per CVM | trigger: when the API exposes the platform SSH CA public keys
+		if (
+			!sshCaKeys &&
+			!input.upgradeDevBox &&
+			!input.appCompose &&
+			updateTarget?.compose !== undefined
+		) {
+			const kept = keepDeployedDevBoxEnvironment(
+				docker_compose_yml,
+				updateTarget.compose,
+			);
+			if (kept !== docker_compose_yml) {
+				composeToSave = docker_compose_yml;
+				docker_compose_yml = kept;
+				logger.info("Kept the CA keys of the CVM's dev box.");
+			}
+			if (
+				composeHasSshUserCaKeys(updateTarget.compose) &&
+				composeAwaitsPlatformCa(docker_compose_yml)
+			) {
+				throw new Error(
+					"The CVM's dev box has its own SSH CA setting, which cannot be copied to your compose, and Phala Cloud would replace it with its own CA. Add SSH_USER_CA_KEYS to your dev-box service, pass --ssh-ca, or pass --dev --upgrade-dev-box to reset it.",
+				);
+			}
+		}
+
+		if (
+			updateTarget &&
+			updateTarget.compose === undefined &&
+			!sshCaKeys &&
+			!input.upgradeDevBox &&
+			composeHasDevBoxMarkers(docker_compose_yml)
+		) {
+			logger.warn(
+				"Phala Cloud did not return the CVM's compose, so the CA and PROXY settings of the deployed dev box could not be kept.",
+			);
+		}
+
+		if (sshCaKeys) {
+			docker_compose_yml = setDevBoxSshCa(
+				docker_compose_yml,
+				sshCaKeys,
+				updateTarget?.compose,
+			);
+			devBoxAdded = docker_compose_yml !== composeSource;
+			logger.info(
+				"The dev box trusts only your SSH CA, so no SSH key on your account is needed.",
+			);
+		}
+
 		// The key channel follows the final payload, not the flag. Only the full
 		// canonical certificate template gets the platform key preflight; legacy
-		// and custom marked dev boxes keep their existing key behavior.
-		const sshKeyChannel = resolveSshKeyChannel(devOsMode, docker_compose_yml);
-		await requireCertificateDevBoxKey(
-			client,
-			sshKeyChannel,
-			uuid,
-		);
+		// and custom marked dev boxes keep their existing key behavior. A box with
+		// the caller's CA takes certificates too, but not the platform's.
+		const sshKeyChannel = sshCaKeys
+			? "certificate-dev-box"
+			: resolveSshKeyChannel(devOsMode, docker_compose_yml);
+		if (!sshCaKeys) {
+			await requireCertificateDevBoxKey(client, sshKeyChannel, uuid);
+		}
 
 		// What a create records once the CVM exists. The dev box lives only in
 		// the payload, so repeating the choice is the only way a later update
@@ -3040,7 +3182,7 @@ export async function runDeploy(
 			? saveDevBoxToComposeFile({
 					filePath: composeFilePath,
 					original: composeSource,
-					updated: docker_compose_yml,
+					updated: composeToSave ?? docker_compose_yml,
 					json: input.json !== false,
 					stderr: context.stderr,
 				})
@@ -3068,23 +3210,28 @@ export async function runDeploy(
 			// Only an applied update changes what a later update should do.
 			if (applied) {
 				commitDevOsState(updateTarget.vmUuid, devOs.stateChange);
+				if (sshCaKeys) {
+					logSshCaNextSteps(readMapping(updateTarget.cvm)?.app_id);
+				}
 			}
 		} else {
 			// Deploy a new CVM
-			const created = await deployNewCvm(
-				deployInput,
-				docker_compose_yml,
-				envs ?? [],
-				client,
-				composeFilePath,
-				context.projectConfig,
-				preLaunchScriptContent,
-				devOsMode,
-				sshKeyChannel,
-				context,
-			);
+			const created: { vmUuid?: string; appId?: unknown; exitCode?: number } =
+				await deployNewCvm(
+					deployInput,
+					docker_compose_yml,
+					envs ?? [],
+					client,
+					composeFilePath,
+					context.projectConfig,
+					preLaunchScriptContent,
+					devOsMode,
+					sshKeyChannel,
+					context,
+				);
 			if ("exitCode" in created) return created.exitCode;
 			commitDevOsState(created.vmUuid, createDevOsState);
+			if (sshCaKeys) logSshCaNextSteps(created.appId);
 		}
 		return 0;
 	} catch (error) {
