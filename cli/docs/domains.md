@@ -47,7 +47,7 @@ DNS is `verified`, `pending` (not checked yet) or `error` (the last check failed
 
 ### domains inspect
 
-Show the DNS records to publish, the DNS error, the routing status and the app's DNS guide (CNAME target, whether a TXT record is needed, whether dstack-ingress is configured). A domain bound to several apps is shown once per app.
+Show the DNS records to publish, the DNS error, the routing status and the app's DNS guide (every accepted CNAME target, whether a TXT record is needed, whether dstack-ingress is configured). A domain bound to several apps is shown once per app.
 
 #### Usage
 
@@ -154,16 +154,16 @@ Add the dstack-ingress sidecar for a domain to your local compose file. The serv
 
 #### Options
 
-| Flag                     | Short | Default                                                   | Description                                                                                            |
-| ------------------------ | ----- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `--app-id <id>`          |       | `phala.toml`                                              | App the domain belongs to                                                                              |
-| `--cvm-id <cvm>`         |       |                                                           | CVM whose app to use instead of `--app-id`                                                             |
-| `--port <n>`             |       | 443                                                       | External HTTPS port the domain is served on                                                            |
-| `--dns-provider <name>`  |       | cloudflare                                                | DNS provider the ingress uses for certificates                                                         |
-| `--acme-profile <name>`  |       | `shortlived` (server default)                             | ACME certificate profile (`shortlived`, `tlsserver`, `classic`, `preferred:<name>`)                    |
-| `--compose <file>`       | `-c`  | `compose_file` in `phala.toml`, then `docker-compose.yml` | Compose file to edit                                                                                   |
-| `--yes`                  | `-y`  | false                                                     | Write without asking                                                                                   |
-| `--json`                 | `-j`  | false                                                     | Output in JSON format                                                                                  |
+| Flag                    | Short | Default                                                   | Description                                                                         |
+| ----------------------- | ----- | --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `--app-id <id>`         |       | `phala.toml`                                              | App the domain belongs to                                                           |
+| `--cvm-id <cvm>`        |       |                                                           | CVM whose app to use instead of `--app-id`                                          |
+| `--port <n>`            |       | 443                                                       | External HTTPS port the domain is served on                                         |
+| `--dns-provider <name>` |       | cloudflare                                                | DNS provider the ingress uses for certificates                                      |
+| `--acme-profile <name>` |       | `shortlived` (server default)                             | ACME certificate profile (`shortlived`, `tlsserver`, `classic`, `preferred:<name>`) |
+| `--compose <file>`      | `-c`  | `compose_file` in `phala.toml`, then `docker-compose.yml` | Compose file to edit                                                                |
+| `--yes`                 | `-y`  | false                                                     | Write without asking                                                                |
+| `--json`                | `-j`  | false                                                     | Output in JSON format                                                               |
 
 `dstack-ingress` v2.9 defaults to `ACME_PROFILE=shortlived` (~6-day certificates) with hybrid PQC TLS enabled by default.
 
