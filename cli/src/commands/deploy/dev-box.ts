@@ -21,6 +21,10 @@
  * survive deployment.
  */
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { sshKeyFingerprint } from "@/src/utils/ssh-utils";
 import { isDeepStrictEqual } from "node:util";
 import {
 	asMapping,
@@ -661,6 +665,33 @@ export function composeHasDevBoxMarkers(payload: string): boolean {
 	}
 }
 
+/** The certificate dev box with CA keys, the platform's or the user's. */
+function isCertificateDevBoxWithEnvironment(service: unknown): boolean {
+	const mapping = asMapping(service);
+	return (
+		mapping !== undefined &&
+		textValue(mapping.image) === DEV_BOX_IMAGE &&
+		Object.hasOwn(mapping, "environment") &&
+		isCanonicalDevBoxService(mapping)
+	);
+}
+
+/** Whether a payload has a service on the certificate dev box. */
+export function composeHasCertificateDevBox(payload: string): boolean {
+	try {
+		const services = composeServices(unwrapAppCompose(payload));
+		return Object.values(services ?? {}).some((service) => {
+			const mapping = asMapping(service);
+			return (
+				textValue(mapping?.image) === DEV_BOX_IMAGE &&
+				isCanonicalDevBoxService(mapping)
+			);
+		});
+	} catch {
+		return false;
+	}
+}
+
 /** A dev box on the dev-box image, from before the certificate build. */
 function isLegacyDevBoxService(service: unknown): boolean {
 	const mapping = asMapping(service);
@@ -673,7 +704,7 @@ function isLegacyDevBoxService(service: unknown): boolean {
 }
 
 /** Whether a payload carries a dev box from before the certificate build. */
-function composeHasLegacyDevBox(payload: string): boolean {
+export function composeHasLegacyDevBox(payload: string): boolean {
 	try {
 		const services = composeServices(unwrapAppCompose(payload));
 		return Object.values(services ?? {}).some(isLegacyDevBoxService);
@@ -729,17 +760,25 @@ function assertNoVolumeConflict(
 }
 
 /**
- * The local compose with the deployed legacy dev box added as it is, so an
- * update does not move the CVM to certificate login by itself.
+ * The local compose with the deployed dev box added as it is, so an update does
+ * not change who can sign in by itself: a legacy box keeps plain keys (unless
+ * `upgrade`), and a certificate box keeps its CA keys.
  *
- * Undefined when there is nothing to carry: the deployed compose has no legacy
- * dev box, or the local one already has a service on the dev-box image.
+ * Undefined when there is nothing to carry, or the local compose already has a
+ * service on the dev-box image.
  */
 export function carryDeployedDevBox(
 	composeYaml: string,
 	deployedYaml: string,
+	upgrade = false,
 ): string | undefined {
-	if (!composeHasLegacyDevBox(deployedYaml)) return undefined;
+	const isCarried = (service: unknown) =>
+		(!upgrade && isLegacyDevBoxService(service)) ||
+		isCertificateDevBoxWithEnvironment(service);
+	const deployedServices = Object.entries(
+		composeServices(deployedYaml) ?? {},
+	).filter(([, service]) => isCarried(service));
+	if (deployedServices.length === 0) return undefined;
 	const local = composeServices(composeYaml);
 	if (
 		Object.values(local ?? {}).some((service) =>
@@ -752,11 +791,8 @@ export function carryDeployedDevBox(
 	const deployed = asMapping(parseCompose(deployedYaml));
 	const volumes = asMapping(deployed?.volumes) ?? {};
 	let compose = composeYaml;
-	for (const [name, service] of Object.entries(
-		asMapping(deployed?.services) ?? {},
-	)) {
-		const mapping = asMapping(service);
-		if (!mapping || !isLegacyDevBoxService(mapping)) continue;
+	for (const [name, service] of deployedServices) {
+		const mapping = asMapping(service) ?? {};
 		const mounted = new Set(namedVolumeMounts(mapping));
 		assertNoVolumeConflict(name, mounted, composeYaml, volumes);
 		compose = insertComposeService(compose, {
@@ -948,5 +984,91 @@ export function upgradeDevBoxService(composeYaml: string): string {
 		volumes: Object.fromEntries(
 			DEV_BOX_VOLUME_NAMES.map((volume) => [volume, {}]),
 		),
+	});
+}
+
+const SSH_CA_LINE = /^ssh-ed25519 ([A-Za-z0-9+/]+={0,2})(?:\s+(.*))?$/;
+
+/**
+ * The CA public keys `--ssh-ca` names: a literal key, or a file with one per
+ * line. Errors never repeat the content, which may be a private key.
+ */
+export function readSshCaKeys(value: string): string[] {
+	let content = value;
+	if (!value.trim().startsWith("ssh-") && !value.includes("PRIVATE KEY")) {
+		const file = value.startsWith("~/")
+			? path.join(os.homedir(), value.slice(2))
+			: value;
+		try {
+			content = fs.readFileSync(file, "utf8");
+		} catch {
+			throw new Error(`--ssh-ca: cannot read the file ${value}`);
+		}
+	}
+	if (content.includes("PRIVATE KEY")) {
+		throw new Error(
+			"--ssh-ca got a private key. Pass the CA's public key (the .pub file).",
+		);
+	}
+
+	const keys: string[] = [];
+	for (const [index, raw] of content.split(/\r?\n/).entries()) {
+		const line = raw.trim();
+		if (line === "" || line.startsWith("#")) continue;
+		const [, blob, comment] = SSH_CA_LINE.exec(line) ?? [];
+		if (!blob || !sshKeyFingerprint(`ssh-ed25519 ${blob}`)) {
+			throw new Error(
+				`--ssh-ca: line ${index + 1} is not an ssh-ed25519 public key.`,
+			);
+		}
+		// The dev box check takes only a short plain comment.
+		const keep = comment && /^[a-z0-9-]{1,16}$/.test(comment);
+		keys.push(`ssh-ed25519 ${blob}${keep ? ` ${comment}` : ""}`);
+	}
+	if (keys.length === 0) {
+		throw new Error("--ssh-ca: no ssh-ed25519 public key found.");
+	}
+	return keys;
+}
+
+/**
+ * Point the certificate dev box at the caller's CA. A service with its own
+ * environment is left alone by Phala Cloud, so the box trusts only these keys.
+ *
+ * A PROXY protocol setting already on the box stays: the CVM's port policy
+ * sends the PROXY header for it.
+ */
+export function setDevBoxSshCa(
+	composeYaml: string,
+	caKeys: readonly string[],
+): string {
+	const boxes = Object.entries(composeServices(composeYaml) ?? {}).filter(
+		([, service]) => {
+			const mapping = asMapping(service);
+			return (
+				textValue(mapping?.image) === DEV_BOX_IMAGE &&
+				isCanonicalDevBoxService(mapping)
+			);
+		},
+	);
+	if (boxes.length !== 1) {
+		throw new Error(
+			"--ssh-ca needs exactly one certificate dev box in the compose. To move a legacy dev box to it, pass --dev --upgrade-dev-box.",
+		);
+	}
+
+	const [name, service] = boxes[0];
+	const mapping = asMapping(service) ?? {};
+	const proxy = asMapping(mapping.environment)?.SSH_PROXY_PROTOCOL;
+	return replaceComposeService(composeYaml, {
+		name,
+		service: {
+			...mapping,
+			environment: {
+				SSH_USER_CA_KEYS: caKeys.join("\n"),
+				...(proxy === "true" ? { SSH_PROXY_PROTOCOL: "true" } : {}),
+			},
+		},
+		volumes: {},
 	});
 }

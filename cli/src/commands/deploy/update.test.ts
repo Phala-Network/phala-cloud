@@ -16,6 +16,12 @@ import {
 	spyOn,
 	test,
 } from "bun:test";
+import { logger } from "@/src/utils/logger";
+import {
+	composeSshUserCaKeys,
+	injectDevBoxService,
+	setDevBoxSshCa,
+} from "./dev-box";
 import { parse } from "yaml";
 import os from "node:os";
 import path from "node:path";
@@ -156,8 +162,16 @@ const OS_IMAGES = {
 			is_dev: false,
 			requires_gpu: false,
 		},
+		...[false, true].map((isDev) => ({
+			name: isDev ? "dstack-dev-0.5.7" : "dstack-0.5.7",
+			slug: isDev ? "dstack-dev-0.5.7" : "dstack-0.5.7",
+			version: "0.5.7",
+			os_image_hash: (isDev ? "bb" : "cc").repeat(32),
+			is_dev: isDev,
+			requires_gpu: false,
+		})),
 	],
-	total: 1,
+	total: 3,
 	page: 1,
 	page_size: 100,
 	pages: 1,
@@ -1806,6 +1820,104 @@ volumes:
 			expect(await fs.readFile(composePath, "utf8")).toBe(sent);
 		},
 	);
+
+	const CA =
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+	const CERTIFICATE_BOX = injectDevBoxService(COMPOSE);
+	const OWN_CA_BOX = setDevBoxSshCa(CERTIFICATE_BOX, [`${CA} old`]);
+	const sentCompose = () => updateRequest().body?.docker_compose_file as string;
+
+	test("--ssh-ca needs no SSH key on the account and prints how to sign in", async () => {
+		respond = (method, urlPath) =>
+			method === "GET" && urlPath.endsWith("/ssh-keys")
+				? Response.json({ keys: [], restart_required: false })
+				: undefined;
+		using info = spyOn(logger, "info").mockImplementation(() => {});
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			image: "dstack-0.6.0",
+			sshCa: CA,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([CA]);
+		expect(requests.some((r) => r.path.endsWith("/ssh-keys"))).toBe(false);
+		const output = info.mock.calls.map(([message]) => message).join("\n");
+		expect(output).toContain("ssh-keygen -s");
+		expect(output).toContain("phala ssh");
+	});
+
+	test.each([
+		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
+		["without --dev", {}],
+	])("--ssh-ca replaces the CA %s", async (_name, input) => {
+		await fs.writeFile(composePath, OWN_CA_BOX);
+		deployedReturns(OWN_CA_BOX);
+
+		const { exitCode, failure } = await deploy({
+			...input,
+			sshCa: `${CA} new`,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} new`]);
+		expect(await fs.readFile(composePath, "utf8")).toBe(sentCompose());
+	});
+
+	test.each([
+		["without a flag", {}],
+		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
+		[
+			"with --upgrade-dev-box",
+			{ devOs: true, upgradeDevBox: true, image: "dstack-0.6.0" },
+		],
+	])("keeps the deployed own CA %s", async (_name, input) => {
+		deployedReturns(OWN_CA_BOX);
+
+		const { exitCode, failure } = await deploy(input);
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} old`]);
+	});
+
+	test("--ssh-ca with --upgrade-dev-box moves a legacy box to that CA", async () => {
+		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			upgradeDevBox: true,
+			image: "dstack-0.6.0",
+			sshCa: CA,
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(sentCompose()).toContain("sha-a376de0");
+		expect(composeSshUserCaKeys(sentCompose())).toEqual([CA]);
+	});
+
+	test.each([
+		[
+			"a legacy box without --upgrade-dev-box",
+			{ devOs: true, image: "dstack-0.6.0" },
+			"--upgrade-dev-box",
+		],
+		["no --dev and no certificate box", {}, "needs --dev"],
+		["a 0.5 dev image", { devOs: true, image: "dstack-0.5.7" }, "dstack 0.6"],
+		["--no-dev-os", { devOs: false }, "--no-dev-os"],
+	])("refuses --ssh-ca with %s", async (_name, input, message) => {
+		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
+
+		const { exitCode, failure } = await deploy({ ...input, sshCa: CA });
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain(message);
+		expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+	});
 
 	test("replaces the legacy dev box only with --upgrade-dev-box", async () => {
 		deployedReturns(LEGACY_CANONICAL_DEV_BOX);

@@ -101,9 +101,13 @@ import {
 	type DevOsPlan,
 	type OsImageCatalogEntry,
 	carryDeployedDevBox,
+	composeHasCertificateDevBox,
+	composeHasLegacyDevBox,
 	composeHasDevBoxMarkers,
 	composeHasCanonicalCertificateDevBox,
 	injectDevBoxService,
+	readSshCaKeys,
+	setDevBoxSshCa,
 	upgradeDevBoxService,
 	namesDevOsImage,
 	resolveDevOsPlan,
@@ -188,6 +192,7 @@ interface Options {
 	sshPubkey?: string;
 	devOs?: boolean;
 	upgradeDevBox?: boolean;
+	sshCa?: string;
 	/** Set by the handler, not a flag: the compose file `--dev` edited. */
 	composeFileUpdated?: string;
 	publicLogs?: boolean;
@@ -1197,6 +1202,15 @@ async function warnWhenAccountHasNoSshKeys(
 	);
 }
 
+/** How to sign in to a dev box that trusts the caller's own CA. */
+function logSshCaNextSteps(appId: unknown): void {
+	const id = typeof appId === "string" && appId ? appId : "<app_id>";
+	logger.info(
+		`Sign a key with your CA: ssh-keygen -s <ca-private-key> -I <identity> -n ${id} -V +1h <key>.pub`,
+	);
+	logger.info(`Then connect: phala ssh ${id} -- -i <key> (or use plain ssh).`);
+}
+
 const validateCpuMemoryDiskSize = async (options: Options) => {
 	let vcpu = DEFAULT_VCPU;
 	if (options.vcpu) {
@@ -2142,8 +2156,10 @@ const deployNewCvm = async (
 		}
 	}
 
+	const appId = cvm.app_id ?? registration?.appId;
 	return {
 		vmUuid: typeof cvm.vm_uuid === "string" ? cvm.vm_uuid : undefined,
+		appId,
 	};
 };
 
@@ -2851,6 +2867,16 @@ export async function runDeploy(
 		if (input.upgradeDevBox && input.devOs !== true) {
 			throw new Error("--upgrade-dev-box needs --dev.");
 		}
+		if (input.sshCa !== undefined && input.devOs === false) {
+			throw new Error("--ssh-ca cannot be used with --no-dev-os.");
+		}
+		if (input.sshCa !== undefined && input.appCompose) {
+			throw new Error(
+				"--ssh-ca cannot edit an --app-compose document. Set SSH_USER_CA_KEYS on its dev-box service yourself.",
+			);
+		}
+		const sshCaKeys =
+			input.sshCa !== undefined ? readSshCaKeys(input.sshCa) : undefined;
 
 		// `composeFilePath` is only set for a docker compose file; an
 		// --app-compose document is never edited.
@@ -2900,18 +2926,37 @@ export async function runDeploy(
 		const devOs = await resolveDevOsTarget(loadCatalog, input, updateTarget);
 		const devOsPlan = devOs.plan;
 		const devOsMode = devOsPlan?.mode;
+		if (sshCaKeys) {
+			if (
+				input.devOs !== true &&
+				!composeHasCertificateDevBox(updateTarget?.compose ?? "")
+			) {
+				throw new Error(
+					"--ssh-ca needs --dev, unless the CVM being updated already runs the certificate dev box.",
+				);
+			}
+			if (devOsMode !== "dev-box") {
+				throw new Error(
+					"--ssh-ca needs the dev box of dstack 0.6 or newer; a dev OS image takes SSH keys, not a CA.",
+				);
+			}
+		}
 		// A legacy dev box the local compose leaves out stays as deployed.
 		// Moving to the certificate dev box takes --upgrade-dev-box.
 		const carriedDevBox =
 			devOsMode === "dev-box" &&
 			!input.appCompose &&
-			!input.upgradeDevBox &&
 			updateTarget?.compose !== undefined &&
 			!composeHasDevBoxMarkers(composeSource)
-				? carryDeployedDevBox(composeSource, updateTarget.compose)
+				? carryDeployedDevBox(
+						composeSource,
+						updateTarget.compose,
+						input.upgradeDevBox,
+					)
 				: undefined;
 		if (
 			carriedDevBox === undefined &&
+			!sshCaKeys &&
 			devOs.origin === "carried" &&
 			devOsMode === "dev-box" &&
 			!composeHasDevBoxMarkers(composeSource)
@@ -2956,7 +3001,9 @@ export async function runDeploy(
 		if (carriedDevBox !== undefined) {
 			docker_compose_yml = carriedDevBox;
 			logger.info(
-				"Kept the CVM's existing dev box service. To move to the certificate dev box, pass --dev --upgrade-dev-box; SSH login then uses certificates.",
+				composeHasLegacyDevBox(carriedDevBox)
+					? "Kept the CVM's existing dev box service. To move to the certificate dev box, pass --dev --upgrade-dev-box; SSH login then uses certificates."
+					: "Kept the CVM's existing dev box service and its CA keys.",
 			);
 		} else if (devOsMode === "dev-box") {
 			if (input.appCompose) {
@@ -2983,11 +3030,24 @@ export async function runDeploy(
 			}
 		}
 
+		if (sshCaKeys) {
+			docker_compose_yml = setDevBoxSshCa(docker_compose_yml, sshCaKeys);
+			devBoxAdded = docker_compose_yml !== composeSource;
+			logger.info(
+				"The dev box trusts only your SSH CA, so no SSH key on your account is needed.",
+			);
+		}
+
 		// The key channel follows the final payload, not the flag. Only the full
 		// canonical certificate template gets the platform key preflight; legacy
-		// and custom marked dev boxes keep their existing key behavior.
-		const sshKeyChannel = resolveSshKeyChannel(devOsMode, docker_compose_yml);
-		await requireCertificateDevBoxKey(client, sshKeyChannel, uuid);
+		// and custom marked dev boxes keep their existing key behavior. A box with
+		// the caller's CA takes certificates too, but not the platform's.
+		const sshKeyChannel = sshCaKeys
+			? "certificate-dev-box"
+			: resolveSshKeyChannel(devOsMode, docker_compose_yml);
+		if (!sshCaKeys) {
+			await requireCertificateDevBoxKey(client, sshKeyChannel, uuid);
+		}
 
 		// What a create records once the CVM exists. The dev box lives only in
 		// the payload, so repeating the choice is the only way a later update
@@ -3087,23 +3147,28 @@ export async function runDeploy(
 			// Only an applied update changes what a later update should do.
 			if (applied) {
 				commitDevOsState(updateTarget.vmUuid, devOs.stateChange);
+				if (sshCaKeys) {
+					logSshCaNextSteps(readMapping(updateTarget.cvm)?.app_id);
+				}
 			}
 		} else {
 			// Deploy a new CVM
-			const created = await deployNewCvm(
-				deployInput,
-				docker_compose_yml,
-				envs ?? [],
-				client,
-				composeFilePath,
-				context.projectConfig,
-				preLaunchScriptContent,
-				devOsMode,
-				sshKeyChannel,
-				context,
-			);
+			const created: { vmUuid?: string; appId?: unknown; exitCode?: number } =
+				await deployNewCvm(
+					deployInput,
+					docker_compose_yml,
+					envs ?? [],
+					client,
+					composeFilePath,
+					context.projectConfig,
+					preLaunchScriptContent,
+					devOsMode,
+					sshKeyChannel,
+					context,
+				);
 			if ("exitCode" in created) return created.exitCode;
 			commitDevOsState(created.vmUuid, createDevOsState);
+			if (sshCaKeys) logSshCaNextSteps(created.appId);
 		}
 		return 0;
 	} catch (error) {
