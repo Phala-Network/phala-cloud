@@ -518,7 +518,7 @@ describe("SSH certificate command flow", () => {
 		const previous = process.env.PHALA_CLOUD_DIR;
 		process.env.PHALA_CLOUD_DIR = path.join(directory, "cloud");
 		const api = createApiFixture(directory, [3_600_000]);
-		using _warning = spyOn(logger, "warn").mockImplementation(() => {});
+		using warning = spyOn(logger, "warn").mockImplementation(() => {});
 		try {
 			api.setCompose(ownCaCompose);
 			if (refused) api.rejectKey(api.publicKey);
@@ -532,6 +532,10 @@ describe("SSH certificate command flow", () => {
 			expect(result.readOutput()).toContain(api.userKey);
 			expect(result.readOutput()).not.toContain("CertificateFile=");
 			expect(result.readOutput()).not.toContain("IdentitiesOnly");
+			// A box with its own CA reports no `enabled_ssh_access`.
+			expect(warning).not.toHaveBeenCalledWith(
+				expect.stringContaining("no SSH access enabled"),
+			);
 		} finally {
 			api.restoreFetch();
 			if (previous === undefined) delete process.env.PHALA_CLOUD_DIR;
@@ -614,6 +618,25 @@ describe("SSH certificate command flow", () => {
 			}
 		},
 	);
+
+	test("warns when a CVM has neither SSH access nor an SSH CA", async () => {
+		const directory = fs.mkdtempSync(
+			path.join(os.tmpdir(), "phala-ssh-disabled-"),
+		);
+		const api = createApiFixture(directory, []);
+		using warning = spyOn(logger, "warn").mockImplementation(() => {});
+		try {
+			api.setCompose("services:\n  app:\n    image: nginx\n");
+			const result = makeContext(directory);
+			expect(await sshCommand.run(sshInput(), result.context)).toBe(0);
+			expect(warning).toHaveBeenCalledWith(
+				expect.stringContaining("no SSH access enabled"),
+			);
+		} finally {
+			api.restoreFetch();
+			fs.rmSync(directory, { recursive: true, force: true });
+		}
+	});
 
 	test("tries plain SSH after a refusal when an identity is given", async () => {
 		const directory = fs.mkdtempSync(

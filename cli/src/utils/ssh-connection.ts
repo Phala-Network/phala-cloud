@@ -116,12 +116,17 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 	if (!domain) throw new NoGatewayError(cvmId);
 	if (info.status !== "running")
 		throw new CvmNotRunningError(info.status ?? "unknown", cvmId);
-	if (!override && !hasSshAccess(info)) {
-		logger.warn(
-			"This CVM has no SSH access enabled. SSH access may not be available.",
-		);
-	}
+	// A box with an SSH CA reports `enabled_ssh_access: false`, so this is only
+	// said once the compose shows no CA.
+	const warnWhenSshDisabled = () => {
+		if (!override && !hasSshAccess(info)) {
+			logger.warn(
+				"This CVM has no SSH access enabled. SSH access may not be available.",
+			);
+		}
+	};
 	if (isLegacyDevOs(info)) {
+		warnWhenSshDisabled();
 		if (certificate)
 			throw new Error(
 				"SSH certificates are not supported by the dstack 0.5 legacy dev OS.",
@@ -129,7 +134,10 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 		return connection(domain, info.appId);
 	}
 	const compose = await certificateCompose(client, cvmId, certificate);
-	if (compose === undefined) return connection(domain, info.appId);
+	if (compose === undefined) {
+		warnWhenSshDisabled();
+		return connection(domain, info.appId);
+	}
 	// A CA written as a variable cannot be read here, so trust is unknown and an
 	// issued certificate is used.
 	const caKeys = composeSshUserCaKeys(compose);
