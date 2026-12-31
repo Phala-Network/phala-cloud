@@ -191,7 +191,8 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 			logger.info(
 				"This dev box trusts its own SSH CA. Connecting with your own key.",
 			);
-		} else if (composeHasPlatformCaDevBox(compose)) {
+		} else if (!identities.length && composeHasPlatformCaDevBox(compose)) {
+			// With -i or a CertificateFile the caller may have their own CA.
 			throw error;
 		} else {
 			logger.warn(

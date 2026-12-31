@@ -568,11 +568,11 @@ describe("SSH certificate command flow", () => {
       - home:/root
 `);
 			api.rejectKey(api.publicKey);
+			using _defaults = spyOn(sshUtils, "findDefaultSshKeys").mockReturnValue([
+				api.userKey,
+			]);
 			const result = makeContext(directory);
-			const code = await sshCommand.run(
-				sshInput({ "--": ["-i", api.userKey] }),
-				result.context,
-			);
+			const code = await sshCommand.run(sshInput(), result.context);
 			expect(code).toBe(1);
 			expect(result.readErrors()).toContain("SSH public key not authorized");
 		} finally {
