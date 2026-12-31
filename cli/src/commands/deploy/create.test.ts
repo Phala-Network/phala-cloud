@@ -2620,6 +2620,51 @@ describe("phala deploy (create)", () => {
 		expect(requests.some((request) => request.method === "POST")).toBe(false);
 	});
 
+	const failSshKeyList = (status: number) => {
+		respondGet = (path) =>
+			path === "/api/v1/user/ssh-keys"
+				? Response.json(
+						{
+							detail: "Missing required scope",
+							required_scopes: ["account_ssh_keys:read"],
+						},
+						{ status },
+					)
+				: Response.json({});
+	};
+
+	test("creates a certificate dev box when the API key cannot list account keys", async () => {
+		failSshKeyList(403);
+		using warning = spyOn(logger, "warn").mockImplementation(() => {});
+
+		const { exitCode, failure } = await deploy({
+			compose: composePath,
+			devOs: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		prepareRequest();
+		const unchecked = warning.mock.calls.filter(([message]) =>
+			String(message).includes("Could not check the account's SSH keys"),
+		);
+		expect(unchecked).toHaveLength(1);
+	});
+
+	test("stops a certificate dev box when listing account keys fails otherwise", async () => {
+		failSshKeyList(400);
+
+		const { exitCode } = await deploy({
+			compose: composePath,
+			devOs: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(exitCode).toBe(1);
+		expect(requests.some((request) => request.method === "POST")).toBe(false);
+	});
+
 	test("--dev without --image pins the newest dev-box release and writes the compose back", async () => {
 		const { exitCode, failure } = await deploy({
 			compose: composePath,

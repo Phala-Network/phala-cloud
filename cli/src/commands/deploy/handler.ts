@@ -29,7 +29,7 @@ import {
 	untrackedCvmOperationFields,
 	waitForAcceptedCvmOperation,
 } from "@/src/utils/finality";
-import { logger } from "@/src/utils/logger";
+import { logger, normalizeCliError } from "@/src/utils/logger";
 
 import {
 	getEncryptPubkey,
@@ -1181,7 +1181,16 @@ async function requireCertificateDevBoxKey(
 	}
 
 	const result = await safeListSshKeys(client);
-	if (!result.success) throw result.error.cause ?? result.error;
+	if (!result.success) {
+		// The `phala login` key never carries account SSH key scopes.
+		if (normalizeCliError(result.error).httpStatus !== 403) {
+			throw result.error.cause ?? result.error;
+		}
+		logger.warn(
+			"Could not check the account's SSH keys with this API key. The dev box accepts certificates for keys registered on the account; if there is none, add one in the web console.",
+		);
+		return;
+	}
 	if (result.data.length === 0) {
 		throw new Error(
 			"This account has no registered SSH keys to authorize for certificate issuance. Add a key with `phala ssh-keys add` before deploying the certificate-only dev box.",
