@@ -104,6 +104,7 @@ import {
 	composeHasDevBoxMarkers,
 	composeHasCanonicalCertificateDevBox,
 	injectDevBoxService,
+	upgradeDevBoxService,
 	namesDevOsImage,
 	resolveDevOsPlan,
 } from "./dev-box";
@@ -637,9 +638,12 @@ interface DevOsResolution {
 export function composeForDevOs(
 	composeYaml: string,
 	devOsMode: DevOsMode | undefined,
+	upgrade = false,
 ): { compose: string; added: boolean } {
 	if (devOsMode !== "dev-box") return { compose: composeYaml, added: false };
-	const compose = injectDevBoxService(composeYaml);
+	const compose = upgrade
+		? upgradeDevBoxService(composeYaml)
+		: injectDevBoxService(composeYaml);
 	return { compose, added: compose !== composeYaml };
 }
 
@@ -2968,7 +2972,7 @@ export async function runDeploy(
 					devOs.origin === "carried" && composeHasDevBoxMarkers(composeSource);
 				const prepared = keepCarried
 					? { compose: composeSource, added: false }
-					: composeForDevOs(composeSource, devOsMode);
+					: composeForDevOs(composeSource, devOsMode, input.upgradeDevBox);
 				docker_compose_yml = prepared.compose;
 				devBoxAdded = prepared.added;
 				if (!prepared.added) {

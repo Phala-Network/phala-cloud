@@ -26,6 +26,7 @@ import {
 	asMapping,
 	declaredVolumeNames,
 	insertComposeService,
+	replaceComposeService,
 	parseCompose,
 	type YamlMapping,
 } from "@/src/lib/compose-text";
@@ -898,5 +899,54 @@ export function injectDevBoxService(composeYaml: string): string {
 		name: DEV_BOX_SERVICE_NAME,
 		service: devBoxService(),
 		volumes: Object.fromEntries(DEV_BOX_VOLUME_NAMES.map((name) => [name, {}])),
+	});
+}
+
+/**
+ * Add the certificate dev box, replacing a legacy one the compose still has.
+ *
+ * The service keeps its name, so references to it still resolve.
+ */
+export function upgradeDevBoxService(composeYaml: string): string {
+	let services: YamlMapping | undefined;
+	try {
+		services = composeServices(composeYaml);
+	} catch {
+		// Injection reports a file it cannot read.
+		return injectDevBoxService(composeYaml);
+	}
+	const entries = Object.entries(services ?? {});
+	const legacy = entries.find(([, service]) => isLegacyDevBoxService(service));
+	if (!legacy) return injectDevBoxService(composeYaml);
+
+	const [name, service] = legacy;
+	const others = entries.filter(([other]) => other !== name);
+	const owned = new Set(namedVolumeMounts(service));
+	const usedElsewhere = new Set(
+		others.flatMap(([, other]) => namedVolumeMounts(other)),
+	);
+	const declared = declaredVolumeNames(composeYaml);
+	const conflict = DEV_BOX_VOLUME_NAMES.find(
+		(volume) =>
+			usedElsewhere.has(volume) ||
+			(declared.includes(volume) && !owned.has(volume)),
+	);
+	const secondDevBox = others.some(
+		([, other]) =>
+			hasDevBoxMarkers(asMapping(other) ?? {}) ||
+			usesDevBoxRepository(asMapping(other)?.image),
+	);
+	if (conflict !== undefined || secondDevBox) {
+		throw new Error(
+			`Cannot upgrade the dev box service "${name}" in place. Remove it and the volumes it shares with the certificate dev box (${DEV_BOX_VOLUME_NAMES.join(", ")}) from your compose, or rename your own, then retry.`,
+		);
+	}
+
+	return replaceComposeService(composeYaml, {
+		name,
+		service: devBoxService(),
+		volumes: Object.fromEntries(
+			DEV_BOX_VOLUME_NAMES.map((volume) => [volume, {}]),
+		),
 	});
 }

@@ -217,6 +217,58 @@ export function declaredVolumeNames(composeYaml: string): string[] {
 }
 
 /**
+ * Return the compose with one service's definition replaced in place, under the
+ * same name, and each missing volume declared.
+ */
+export function replaceComposeService(
+	composeYaml: string,
+	insertion: ComposeServiceInsertion,
+): string {
+	const eol = composeYaml.includes("\r\n") ? "\r\n" : "\n";
+	const original = composeYaml.split(/\r?\n/);
+	const block = findTopLevelBlock(original, "services");
+	const pad = " ".repeat(block?.childIndent ?? DEFAULT_INDENT_STEP);
+	const isKeyLine = (line: string) =>
+		indentOf(line) === pad.length &&
+		TOP_LEVEL_KEY.exec(line.slice(pad.length))?.[1] === insertion.name;
+	const start = block
+		? original.findIndex(
+				(line, index) =>
+					index > block.keyIndex && index < block.endIndex && isKeyLine(line),
+			)
+		: -1;
+	if (!block || start === -1) {
+		throw new Error(
+			`Cannot replace the "${insertion.name}" service in this docker compose file. Remove that service and its volumes by hand, then run this command again.`,
+		);
+	}
+	let end = start + 1;
+	while (
+		end < block.endIndex &&
+		(!isContentLine(original[end]) || indentOf(original[end]) > pad.length)
+	) {
+		end += 1;
+	}
+	end = lastContentIndex(original, start, end) + 1;
+
+	const step = indentStep(original, block);
+	const service = yamlLines({ [insertion.name]: insertion.service }, step).map(
+		(line) => `${pad}${line}`,
+	);
+	const replaced = [
+		...original.slice(0, start),
+		...service,
+		...original.slice(end),
+	];
+	const declared = declaredVolumeNames(composeYaml);
+	const result = addVolumes(replaced, declared, insertion.volumes, step).join(
+		eol,
+	);
+	parseCompose(result);
+	return result;
+}
+
+/**
  * Return the compose with a service added at the end of the top-level
  * `services` mapping and each missing volume added under the top-level
  * `volumes`. Volumes already declared (directly or through a merge key) are

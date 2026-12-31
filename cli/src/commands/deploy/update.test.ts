@@ -1763,6 +1763,50 @@ volumes:
 		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
 	});
 
+	test.each(["dev-box", "ssh"])(
+		"--upgrade-dev-box replaces the legacy service %s in the local compose",
+		async (name) => {
+			const local = `services:
+  app:
+    image: nginx
+  ${name}:
+    image: ghcr.io/dstack-tee/dstack-dev-box:sha-7725235@sha256:0dc661ea51fcbd70007d117b9e60883d9a96bac510a80683f5bdd6b7947b0291
+    privileged: true
+    pid: host
+    network_mode: host
+    uts: host
+    environment:
+      - SSH_AUTHORIZED_KEYS=\${DSTACK_AUTHORIZED_KEYS}
+    volumes:
+      - /:/host:rslave
+      - ssh-host-keys:/etc/ssh/host-keys
+      - home:/root
+volumes:
+  ssh-host-keys:
+  home:
+`;
+			await fs.writeFile(composePath, local);
+			deployedReturns(local);
+
+			const { exitCode, failure } = await deploy({
+				devOs: true,
+				upgradeDevBox: true,
+				image: "dstack-0.6.0",
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			const sent = updateRequest().body?.docker_compose_file as string;
+			const { services } = parse(sent) as {
+				services: Record<string, { image: string; environment?: unknown }>;
+			};
+			expect(Object.keys(services)).toEqual(["app", name]);
+			expect(services[name].image).toContain("sha-a376de0");
+			expect(services[name].environment).toBeUndefined();
+			expect(await fs.readFile(composePath, "utf8")).toBe(sent);
+		},
+	);
+
 	test("replaces the legacy dev box only with --upgrade-dev-box", async () => {
 		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
 

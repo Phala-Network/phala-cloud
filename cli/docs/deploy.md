@@ -380,7 +380,10 @@ A legacy dev box is the exception. When the deployed compose has a service on an
 older `dstack-dev-box` image and the compose you submit leaves it out, the update
 sends the deployed service along unchanged, with or without `--dev`, so SSH keys
 keep working. Your local file is not edited. To move to the certificate dev box,
-pass `--dev --upgrade-dev-box`, or put the new service in your compose. SSH login
+pass `--dev --upgrade-dev-box`, or put the new service in your compose. The flag
+also replaces a legacy dev-box service that your compose still includes, keeping
+its name. The update is refused if your compose uses one of the dev box's volumes
+for something else. SSH login
 then uses certificates.
 
 A missing record is not read as "turn SSH off". When the CVM was deployed from
