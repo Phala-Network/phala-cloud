@@ -1977,6 +1977,22 @@ volumes:
 		expect(requests.some((r) => r.method === "PATCH")).toBe(false);
 	});
 
+	test("warns when the deployed dev box settings cannot be read", async () => {
+		await fs.writeFile(composePath, CERTIFICATE_BOX);
+		using warn = spyOn(logger, "warn").mockImplementation(() => {});
+
+		const { exitCode, failure } = await deploy({
+			devOs: true,
+			image: "dstack-0.6.0",
+		});
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(warn.mock.calls.map(([message]) => message).join("\n")).toContain(
+			"could not be kept",
+		);
+	});
+
 	test("--ssh-ca with --upgrade-dev-box moves a legacy box to that CA", async () => {
 		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
 

@@ -425,6 +425,9 @@ keeps the CVM's OS image. Use it to go back from your own CA. A carried CA is
 not updated when Phala Cloud rotates its CA; run `phala deploy --cvm-id <id>
 --dev --upgrade-dev-box` to reset to the current Phala Cloud CA.
 
+An `--app-compose` update sends the dev-box settings as that document gives them;
+nothing is carried over from the deployed box.
+
 A missing record is not read as "turn SSH off". When the CVM was deployed from
 another machine, or before this CLI kept records, the update checks the deployed
 compose. If it finds a dev-box service missing from the local compose, the CLI

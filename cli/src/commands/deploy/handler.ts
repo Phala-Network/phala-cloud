@@ -3068,6 +3068,18 @@ export async function runDeploy(
 			}
 		}
 
+		if (
+			updateTarget &&
+			updateTarget.compose === undefined &&
+			!sshCaKeys &&
+			!input.upgradeDevBox &&
+			composeHasDevBoxMarkers(docker_compose_yml)
+		) {
+			logger.warn(
+				"Phala Cloud did not return the CVM's compose, so the CA and PROXY settings of the deployed dev box could not be kept.",
+			);
+		}
+
 		if (sshCaKeys) {
 			docker_compose_yml = setDevBoxSshCa(
 				docker_compose_yml,
