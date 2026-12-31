@@ -18,6 +18,13 @@ export type CvmSshKey = z.infer<typeof CvmSshKeySchema>;
 export const CvmSshKeysResponseSchema = z.object({
   keys: z.array(CvmSshKeySchema),
   restart_required: z.boolean(),
+  // Older servers omit the three fields below.
+  ssh_access_mode: z
+    .enum(["certificate", "authorized_keys", "custom_ca"])
+    .or(z.string())
+    .optional(),
+  has_custom_ca: z.boolean().optional(),
+  apply_now_notice: z.string().nullish(),
 });
 
 export type CvmSshKeysResponse = z.infer<typeof CvmSshKeysResponseSchema>;

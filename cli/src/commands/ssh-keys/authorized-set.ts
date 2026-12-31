@@ -31,8 +31,20 @@ export function printRestartHint(
 	result: CvmSshKeysResponse,
 	applyNow: boolean,
 ): void {
+	if (result.ssh_access_mode === "custom_ca") {
+		logger.info(
+			"This dev box trusts its own SSH CA; this key list does not control access.",
+		);
+	}
+	if (result.has_custom_ca) {
+		logger.info("Access through the box's own CA is not affected.");
+	}
 	if (applyNow) {
-		logger.info("The CVM is being restarted.");
+		if (result.apply_now_notice) {
+			logger.info(result.apply_now_notice);
+		} else if (result.restart_required) {
+			logger.info("The CVM is being restarted.");
+		}
 		return;
 	}
 	if (result.restart_required) {
