@@ -36,6 +36,8 @@ phala login
 
 Follow the prompts to authorize the CLI in your browser.
 
+If the connection breaks while the CLI waits, it tries again until the code expires. Press Ctrl+C to cancel.
+
 ### Direct API Key
 
 Provide your API key directly:

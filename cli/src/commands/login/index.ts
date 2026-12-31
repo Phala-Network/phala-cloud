@@ -7,6 +7,7 @@ import {
 	createClient,
 	safeGetCurrentUser,
 	BusinessError,
+	PhalaCloudError,
 	ResourceError,
 	formatStructuredError,
 	type AuthResponse,
@@ -39,6 +40,20 @@ interface DeviceCodeResponse {
 interface DeviceTokenResponse {
 	access_token: string;
 	token_type: string;
+}
+
+const WAITING_TEXT = "Waiting for authorization...";
+const MAX_RECONNECT_DELAY_MS = 30_000;
+
+/**
+ * The poll got no answer (the SDK reports status 0), or a gateway answered
+ * because it could not reach the server. Neither ends the authorization.
+ */
+function isConnectionFailure(error: unknown): boolean {
+	return (
+		error instanceof PhalaCloudError &&
+		[0, 502, 503, 504].includes(error.status)
+	);
 }
 
 function writeLine(stream: NodeJS.WriteStream, message = ""): void {
@@ -172,9 +187,10 @@ export async function runDeviceAuthFlow(
 	}
 
 	// Step 4: Poll for authorization
-	const spinner = ora("Waiting for authorization...").start();
+	const spinner = ora(WAITING_TEXT).start();
 	const expiresAt = Date.now() + expires_in * 1000;
 	let rateLimitAttempt = 0;
+	let connectionFailures = 0;
 	let nextPollDelayMs = pollingInterval * 1000;
 
 	while (Date.now() < expiresAt) {
@@ -194,6 +210,24 @@ export async function runDeviceAuthFlow(
 			spinner.succeed("Authorization successful!");
 			return tokenResponse.access_token;
 		} catch (error) {
+			// RFC 8628 section 3.5: after a connection timeout, poll again and
+			// double the interval each time.
+			if (isConnectionFailure(error)) {
+				connectionFailures += 1;
+				const intervalMs = pollingInterval * 1000;
+				nextPollDelayMs = Math.max(
+					intervalMs,
+					Math.min(
+						intervalMs * 2 ** connectionFailures,
+						MAX_RECONNECT_DELAY_MS,
+					),
+				);
+				spinner.text = "Connection problem. Trying again...";
+				continue;
+			}
+			connectionFailures = 0;
+			spinner.text = WAITING_TEXT;
+
 			const retryDelayMs = getRateLimitRetryDelayMs(error, rateLimitAttempt);
 			if (retryDelayMs !== undefined) {
 				rateLimitAttempt += 1;
