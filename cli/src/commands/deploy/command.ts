@@ -386,7 +386,7 @@ export const deployCommandMeta: CommandMeta = {
 			name: "dev",
 			aliases: ["dev-os"],
 			description:
-				"Enable SSH access. Without --image it picks the newest dstack release. On dstack 0.6+ it adds a dev-box service and saves it to your local compose file before deploying (a diff is shown); below 0.6 (with --image) it deploys the dev image. An update without the flag keeps it",
+				"Enable SSH access. Without --image, a new CVM gets the newest dstack release and an update keeps the CVM's OS image, failing if that image cannot serve SSH. On dstack 0.6+ it adds a dev-box service and saves it to your local compose file before deploying (a diff is shown); below 0.6 (with --image) it deploys the dev image. An update without the flag keeps it",
 			type: "boolean",
 			target: "devOs",
 			negatedName: "no-dev-os",

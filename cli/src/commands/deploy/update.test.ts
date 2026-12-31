@@ -1993,6 +1993,52 @@ volumes:
 		);
 	});
 
+	/** A CVM on `os`, running a compose without a dev box. */
+	function cvmRunning(os: Record<string, unknown>) {
+		respond = (method, urlPath) =>
+			method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
+				? Response.json(
+						cvmInfo({ os, compose_file: { docker_compose_file: COMPOSE } }),
+					)
+				: undefined;
+	}
+
+	test.each([
+		["0.6 image", { name: "dstack-0.6.0", version: "0.6.0" }],
+		[
+			"0.5 dev image",
+			{ name: "dstack-dev-0.5.7", version: "0.5.7", is_dev: true },
+		],
+	])("--dev without --image keeps a CVM's %s", async (_name, os) => {
+		cvmRunning(os);
+
+		const { exitCode, failure } = await deploy({ devOs: true });
+
+		expect(failure).toBeUndefined();
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body).not.toHaveProperty("image");
+	});
+
+	test("--dev without --image refuses a production image below 0.6", async () => {
+		cvmRunning({ name: "dstack-0.5.7", version: "0.5.7", is_dev: false });
+
+		const { exitCode, failure } = await deploy({ devOs: true });
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain("This CVM runs dstack-0.5.7.");
+		expect((failure as Error).message).toContain("--image dstack-0.6.0");
+		expect(requests.every((r) => r.method === "GET")).toBe(true);
+	});
+
+	test("--dev with --image moves the CVM to that image", async () => {
+		cvmRunning({ name: "dstack-0.5.7", version: "0.5.7", is_dev: false });
+
+		const { exitCode } = await deploy({ devOs: true, image: "dstack-0.6.0" });
+
+		expect(exitCode).toBe(0);
+		expect(updateRequest().body?.image).toBe("dstack-0.6.0");
+	});
+
 	test.each([
 		["older than 0.6", { name: "dstack-0.5.7", version: "0.5.7" }],
 		["a dev OS image", { name: "dstack-dev-0.5.7", is_dev: true }],

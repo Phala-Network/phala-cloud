@@ -1162,19 +1162,30 @@ export function composeAwaitsPlatformCa(payload: string): boolean {
 	}
 }
 
+/** The OS a CVM payload reports, under the name the API gave it. */
+function readCvmImage(cvm: unknown) {
+	const record = asMapping(cvm);
+	const os = asMapping(record?.os);
+	const name = textValue(os?.name) || textValue(record?.base_image);
+	const isDev = os?.is_dev === true || DEV_IMAGE_NAME.test(name);
+	return { name, version: textValue(os?.version), isDev };
+}
+
+/** Whether a CVM runs a dev OS image. */
+export function runsDevOsImage(cvm: unknown): boolean {
+	return readCvmImage(cvm).isDev;
+}
+
 /**
  * The OS image of a CVM that cannot run the certificate dev box: a dev OS
  * image, or a release below dstack 0.6. Undefined when it can, or is unknown.
  */
 export function imageWithoutDevBoxSupport(cvm: unknown): string | undefined {
-	const record = asMapping(cvm);
-	const os = asMapping(record?.os);
-	const name = textValue(os?.name) || textValue(record?.base_image);
-	const version = parseImageVersion(textValue(os?.version) || name);
+	const image = readCvmImage(cvm);
+	const version = parseImageVersion(image.version || image.name);
 	const unsupported =
-		os?.is_dev === true ||
-		DEV_IMAGE_NAME.test(name) ||
+		image.isDev ||
 		(version !== undefined &&
 			compareVersions(version, DEV_BOX_MIN_VERSION) < 0);
-	return unsupported ? name || textValue(os?.version) : undefined;
+	return unsupported ? image.name || image.version : undefined;
 }
