@@ -671,7 +671,7 @@ function isLegacyDevBoxService(service: unknown): boolean {
 }
 
 /** Whether a payload carries a dev box from before the certificate build. */
-export function composeHasLegacyDevBox(payload: string): boolean {
+function composeHasLegacyDevBox(payload: string): boolean {
 	try {
 		const services = composeServices(unwrapAppCompose(payload));
 		return Object.values(services ?? {}).some(isLegacyDevBoxService);
@@ -723,19 +723,43 @@ export function carryDeployedDevBox(
 	return compose;
 }
 
-/** Whether a marked service uses certificate-mode SSH. */
-export function composeHasSshUserCaKeys(payload: string): boolean {
+/** The `SSH_USER_CA_KEYS` lines of every marked service. */
+export function composeSshUserCaKeys(payload: string): string[] {
 	try {
 		const services = composeServices(unwrapAppCompose(payload));
-		if (!services) return false;
-		return Object.values(services).some((service) => {
+		return Object.values(services ?? {}).flatMap((service) => {
 			const mapping = asMapping(service);
-			if (!mapping || !hasDevBoxMarkers(mapping)) return false;
-			return serviceEnvironment(mapping).some(
-				(entry) =>
-					entry.name === "SSH_USER_CA_KEYS" &&
-					entry.value !== null &&
-					entry.value.length > 0,
+			if (!mapping || !hasDevBoxMarkers(mapping)) return [];
+			return serviceEnvironment(mapping)
+				.filter((entry) => entry.name === "SSH_USER_CA_KEYS")
+				.flatMap((entry) => entry.value?.split(/\r?\n/) ?? [])
+				.filter((line) => line.trim().length > 0);
+		});
+	} catch {
+		return [];
+	}
+}
+
+/** Whether a marked service uses certificate-mode SSH. */
+export function composeHasSshUserCaKeys(payload: string): boolean {
+	return composeSshUserCaKeys(payload).length > 0;
+}
+
+/**
+ * Whether a payload has the dev box as Phala Cloud sets it up: the certificate
+ * service with both the CA keys and the PROXY protocol setting.
+ */
+export function composeHasPlatformCaDevBox(payload: string): boolean {
+	try {
+		const services = composeServices(unwrapAppCompose(payload));
+		return Object.values(services ?? {}).some((service) => {
+			const mapping = asMapping(service);
+			const environment = asMapping(mapping?.environment);
+			return (
+				mapping !== undefined &&
+				textValue(mapping.image) === DEV_BOX_IMAGE &&
+				environment?.SSH_PROXY_PROTOCOL === "true" &&
+				isCanonicalDevBoxService(mapping)
 			);
 		});
 	} catch {

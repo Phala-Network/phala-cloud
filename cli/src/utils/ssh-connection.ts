@@ -1,11 +1,13 @@
 import {
-	composeHasLegacyDevBox,
+	composeHasPlatformCaDevBox,
 	composeHasSshUserCaKeys,
+	composeSshUserCaKeys,
 } from "@/src/commands/deploy/dev-box";
 import type { CommandContext } from "@/src/core/types";
 import { type CliApiClient, getClientWithAuth } from "@/src/lib/client";
 import { logger, normalizeCliError } from "./logger";
 import {
+	certificateSigningCaFingerprint,
 	getOrIssueCvmSshCertificate,
 	resolveCertificateAccount,
 	getSshPublicKey,
@@ -22,6 +24,7 @@ import {
 	normalizeCvmInfo,
 	parseGatewayDomain,
 	selectPort,
+	sshKeyFingerprint,
 } from "./ssh-utils";
 
 interface ConnectionOptions {
@@ -35,11 +38,16 @@ interface ConnectionOptions {
 	identityHint?: string;
 }
 
-/**
- * How the deployed compose wants SSH to sign in. A legacy dev box still takes
- * plain keys, so its certificate is optional unless the caller requires one.
- */
-async function certificateMode(
+class UntrustedPlatformCaError extends Error {
+	constructor() {
+		super(
+			"This dev box does not trust the Phala Cloud SSH CA. Connect without --certificate and use your own key or certificate.",
+		);
+	}
+}
+
+/** The deployed compose when its dev box signs in with certificates. */
+async function certificateCompose(
 	client: CliApiClient,
 	cvmId: string,
 	required: boolean,
@@ -53,7 +61,7 @@ async function certificateMode(
 		logger.warn(
 			"Could not read the deployed compose. Trying plain SSH without a certificate.",
 		);
-		return "none";
+		return undefined;
 	}
 	const enabled = composeHasSshUserCaKeys(compose);
 	if (required && !enabled) {
@@ -61,8 +69,7 @@ async function certificateMode(
 			"This CVM compose does not declare SSH_USER_CA_KEYS on a dev-box service.",
 		);
 	}
-	if (!enabled) return "none";
-	return !required && composeHasLegacyDevBox(compose) ? "optional" : "required";
+	return enabled ? compose : undefined;
 }
 
 /** Resolve the same gateway, principal and authentication options for SSH and SCP. */
@@ -80,12 +87,15 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 		principal: string,
 		identity = keys[0],
 		certificateFile?: string,
+		skippedCertificate = false,
 	) {
 		const gateway = parseGatewayDomain(domain);
 		return {
 			hostname: buildHostname(principal, gateway.host),
 			port: selectPort(requestedPort, gateway.port),
 			identity,
+			// The box has a CA, but not one this CLI can get a certificate from.
+			skippedCertificate,
 			certificateOptions: certificateFile
 				? [
 						"-o",
@@ -118,8 +128,9 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 			);
 		return connection(domain, info.appId);
 	}
-	const mode = await certificateMode(client, cvmId, certificate);
-	if (mode === "none") return connection(domain, info.appId);
+	const compose = await certificateCompose(client, cvmId, certificate);
+	if (compose === undefined) return connection(domain, info.appId);
+	const trustedCas = composeSshUserCaKeys(compose).map(sshKeyFingerprint);
 	const issueCertificate = async () => {
 		if (options.requiredValueError) throw new Error(options.requiredValueError);
 		if (identities.length > 1)
@@ -141,6 +152,11 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 					workspace: auth.workspace ?? auth.profileName,
 					account,
 				});
+				const signingCa = certificateSigningCaFingerprint(
+					issued.certificate.certificate,
+				);
+				if (!trustedCas.includes(signingCa))
+					throw new UntrustedPlatformCaError();
 				return connection(
 					domain,
 					issued.certificate.principal,
@@ -165,10 +181,18 @@ export async function resolveSshConnection(options: ConnectionOptions) {
 	try {
 		return await issueCertificate();
 	} catch (error) {
-		if (mode !== "optional") throw error;
-		logger.warn(
-			`Could not get an SSH certificate (${normalizeCliError(error).message}). Trying plain SSH, which this legacy dev box accepts.`,
-		);
-		return connection(domain, info.appId);
+		if (certificate) throw error;
+		if (error instanceof UntrustedPlatformCaError) {
+			logger.info(
+				"This dev box trusts its own SSH CA. Connecting with your own key.",
+			);
+		} else if (composeHasPlatformCaDevBox(compose)) {
+			throw error;
+		} else {
+			logger.warn(
+				`Could not get an SSH certificate (${normalizeCliError(error).message}). Trying plain SSH with your own key.`,
+			);
+		}
+		return connection(domain, info.appId, keys[0], undefined, true);
 	}
 }

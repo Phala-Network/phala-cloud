@@ -72,6 +72,7 @@ async function runSshCommand(
 			port,
 			identity: selectedIdentity,
 			certificateOptions,
+			skippedCertificate,
 		} = connection;
 		if (selectedIdentity) {
 			checkLibreSSLEd25519Compatibility(
@@ -138,7 +139,11 @@ async function runSshCommand(
 							context.cvmId?.name ??
 							"<cvm-id>";
 						logger.info(
-							`If you saw Permission denied (publickey), check authorized keys with: phala ssh-keys show ${shownId}. Certificate dev boxes require --certificate when you set --gateway or gateway_domain in phala.toml. Older CLI versions cannot sign in to certificate dev boxes; update the CLI.`,
+							`If you saw Permission denied (publickey), check authorized keys with: phala ssh-keys show ${shownId}. ${
+								skippedCertificate
+									? "This dev box does not take a Phala Cloud certificate, so use a key or certificate it trusts."
+									: "Dev boxes that trust the Phala Cloud SSH CA require --certificate when you set --gateway or gateway_domain in phala.toml. Older CLI versions cannot sign in to them; update the CLI."
+							}`,
 						);
 					}
 					resolve(code ?? 1);
