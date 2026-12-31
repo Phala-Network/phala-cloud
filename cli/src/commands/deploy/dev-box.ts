@@ -1161,3 +1161,20 @@ export function composeAwaitsPlatformCa(payload: string): boolean {
 		return false;
 	}
 }
+
+/**
+ * The OS image of a CVM that cannot run the certificate dev box: a dev OS
+ * image, or a release below dstack 0.6. Undefined when it can, or is unknown.
+ */
+export function imageWithoutDevBoxSupport(cvm: unknown): string | undefined {
+	const record = asMapping(cvm);
+	const os = asMapping(record?.os);
+	const name = textValue(os?.name) || textValue(record?.base_image);
+	const version = parseImageVersion(textValue(os?.version) || name);
+	const unsupported =
+		os?.is_dev === true ||
+		DEV_IMAGE_NAME.test(name) ||
+		(version !== undefined &&
+			compareVersions(version, DEV_BOX_MIN_VERSION) < 0);
+	return unsupported ? name || textValue(os?.version) : undefined;
+}

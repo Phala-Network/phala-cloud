@@ -107,6 +107,7 @@ import {
 	composeHasCanonicalCertificateDevBox,
 	composeAwaitsPlatformCa,
 	composeHasSshUserCaKeys,
+	imageWithoutDevBoxSupport,
 	injectDevBoxService,
 	keepDeployedDevBoxEnvironment,
 	readSshCaKeys,
@@ -2975,6 +2976,14 @@ export async function runDeploy(
 		// Resetting an existing dev box does not move the CVM to another OS image.
 		const keepsImage =
 			input.upgradeDevBox && updateTarget && devOsPlan?.defaulted;
+		const oldImage = keepsImage
+			? imageWithoutDevBoxSupport(updateTarget.cvm)
+			: undefined;
+		if (oldImage !== undefined) {
+			throw new Error(
+				`This CVM runs ${oldImage}, and the certificate dev box needs dstack 0.6 or newer. Pass --image to move to such an OS image.`,
+			);
+		}
 		const devOsImage =
 			!keepsImage &&
 			devOsPlan?.image !== undefined &&

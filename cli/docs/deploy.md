@@ -421,7 +421,8 @@ If your compose has the certificate dev box without `environment` and the
 deployed box has a CA, the update sends the deployed `environment` as it is.
 
 `--dev --upgrade-dev-box` resets the dev box to the Phala Cloud template and
-keeps the CVM's OS image. Use it to go back from your own CA. A carried CA is
+keeps the CVM's OS image, which must be dstack 0.6 or newer (otherwise pass
+`--image`). Use it to go back from your own CA. A carried CA is
 not updated when Phala Cloud rotates its CA; run `phala deploy --cvm-id <id>
 --dev --upgrade-dev-box` to reset to the current Phala Cloud CA.
 

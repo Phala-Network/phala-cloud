@@ -1993,6 +1993,34 @@ volumes:
 		);
 	});
 
+	test.each([
+		["older than 0.6", { name: "dstack-0.5.7", version: "0.5.7" }],
+		["a dev OS image", { name: "dstack-dev-0.5.7", is_dev: true }],
+	])(
+		"refuses --upgrade-dev-box on a CVM whose image is %s",
+		async (_name, os) => {
+			respond = (method, urlPath) =>
+				method === "GET" && /^\/api\/v1\/cvms\/[^/]+$/.test(urlPath)
+					? Response.json(
+							cvmInfo({
+								os,
+								compose_file: { docker_compose_file: COMPOSE },
+							}),
+						)
+					: undefined;
+
+			const { exitCode, failure } = await deploy({
+				devOs: true,
+				upgradeDevBox: true,
+			});
+
+			expect(exitCode).toBe(1);
+			expect((failure as Error).message).toContain("dstack 0.6 or newer");
+			expect((failure as Error).message).toContain("--image");
+			expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+		},
+	);
+
 	test("--ssh-ca with --upgrade-dev-box moves a legacy box to that CA", async () => {
 		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
 
