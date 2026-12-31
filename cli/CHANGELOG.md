@@ -1,3 +1,5 @@
+## [1.4.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.4.1-beta.2...cli-v1.4.1) (2026-12-31)
+
 ## [1.4.1-beta.2](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.4.1-beta.1...cli-v1.4.1-beta.2) (2026-12-31)
 
 ### fix
