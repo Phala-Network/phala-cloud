@@ -1,3 +1,12 @@
+## [1.4.1-beta.2](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.4.1-beta.1...cli-v1.4.1-beta.2) (2026-12-31)
+
+### fix
+
+- **cli:** create a certificate dev box when account SSH keys cannot be listed ([8323b1a](https://github.com/Phala-Network/phala-cloud/commit/8323b1ae25cfc0ba61f7695d858b188a2f2829f7))
+- **cli:** do not report SSH access as disabled on a dev box with an SSH CA ([636ac69](https://github.com/Phala-Network/phala-cloud/commit/636ac69db1fc4560381e989f19a8e71ff090ea09))
+- **cli:** keep the CVM's OS image on --dev updates without --image ([c9806e7](https://github.com/Phala-Network/phala-cloud/commit/c9806e7bf1bbd5b276afb8ffabe75f5764a94fa0))
+- **cli:** say when the exported SSH certificate came from the local cache ([7f1b6f8](https://github.com/Phala-Network/phala-cloud/commit/7f1b6f8cf297f66c407a5ca611cbf3c2cf1d7d74))
+- **cli:** use the caller's own key without a warning when it gets no certificate ([907f3ab](https://github.com/Phala-Network/phala-cloud/commit/907f3abee5234bb376f4f2dcbfda5773631d63bb))
 ## [1.4.1-beta.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.4.0...cli-v1.4.1-beta.1) (2026-12-31)
 
 ### feat
