@@ -105,6 +105,8 @@ import {
 	composeHasLegacyDevBox,
 	composeHasDevBoxMarkers,
 	composeHasCanonicalCertificateDevBox,
+	composeAwaitsPlatformCa,
+	composeHasSshUserCaKeys,
 	injectDevBoxService,
 	keepDeployedDevBoxEnvironment,
 	readSshCaKeys,
@@ -2970,8 +2972,13 @@ export async function runDeploy(
 		// Below dstack 0.6 the plan also picks the image: the backend ignores
 		// prefer_dev when the request names one, so a production image of a
 		// release that has a dev variant deploys a CVM without sshd.
+		// Resetting an existing dev box does not move the CVM to another OS image.
+		const keepsImage =
+			input.upgradeDevBox && updateTarget && devOsPlan?.defaulted;
 		const devOsImage =
-			devOsPlan?.image !== undefined && devOsPlan.image !== input.image
+			!keepsImage &&
+			devOsPlan?.image !== undefined &&
+			devOsPlan.image !== input.image
 				? devOsPlan.image
 				: undefined;
 		const deployInput: Options = { ...input, portPolicy };
@@ -3031,8 +3038,10 @@ export async function runDeploy(
 			}
 		}
 
+		// deferred: telling the platform CA apart from a custom CA | impact: platform CA rotation needs an explicit --upgrade-dev-box per CVM | trigger: when the API exposes the platform SSH CA public keys
 		if (
 			!sshCaKeys &&
+			!input.upgradeDevBox &&
 			!input.appCompose &&
 			updateTarget?.compose !== undefined
 		) {
@@ -3043,6 +3052,14 @@ export async function runDeploy(
 			if (kept !== docker_compose_yml) {
 				docker_compose_yml = kept;
 				logger.info("Kept the CA keys of the CVM's dev box.");
+			}
+			if (
+				composeHasSshUserCaKeys(updateTarget.compose) &&
+				composeAwaitsPlatformCa(docker_compose_yml)
+			) {
+				throw new Error(
+					"The CVM's dev box has its own SSH CA setting, which cannot be copied to your compose, and Phala Cloud would replace it with its own CA. Add SSH_USER_CA_KEYS to your dev-box service, pass --ssh-ca, or pass --dev --upgrade-dev-box to reset it.",
+				);
 			}
 		}
 

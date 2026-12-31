@@ -665,14 +665,19 @@ export function composeHasDevBoxMarkers(payload: string): boolean {
 	}
 }
 
-/** The certificate dev box with CA keys, the platform's or the user's. */
-function isCertificateDevBoxWithEnvironment(service: unknown): boolean {
+/**
+ * The certificate dev box with CA keys, the platform's or the user's. Looser than
+ * the canonical check: a hand-edited service still has a CA worth keeping.
+ */
+function isCertificateDevBoxWithCa(service: unknown): boolean {
 	const mapping = asMapping(service);
 	return (
 		mapping !== undefined &&
 		textValue(mapping.image) === DEV_BOX_IMAGE &&
-		Object.hasOwn(mapping, "environment") &&
-		isCanonicalDevBoxService(mapping)
+		hasDevBoxMarkers(mapping) &&
+		serviceEnvironment(mapping).some(
+			(entry) => entry.name === "SSH_USER_CA_KEYS" && Boolean(entry.value),
+		)
 	);
 }
 
@@ -761,8 +766,8 @@ function assertNoVolumeConflict(
 
 /**
  * The local compose with the deployed dev box added as it is, so an update does
- * not change who can sign in by itself: a legacy box keeps plain keys (unless
- * `upgrade`), and a certificate box keeps its CA keys.
+ * not change who can sign in by itself: a legacy box keeps plain keys, and a
+ * certificate box keeps its CA keys. `upgrade` carries nothing.
  *
  * Undefined when there is nothing to carry, or the local compose already has a
  * service on the dev-box image.
@@ -773,8 +778,8 @@ export function carryDeployedDevBox(
 	upgrade = false,
 ): string | undefined {
 	const isCarried = (service: unknown) =>
-		(!upgrade && isLegacyDevBoxService(service)) ||
-		isCertificateDevBoxWithEnvironment(service);
+		!upgrade &&
+		(isLegacyDevBoxService(service) || isCertificateDevBoxWithCa(service));
 	const deployedServices = Object.entries(
 		composeServices(deployedYaml) ?? {},
 	).filter(([, service]) => isCarried(service));
@@ -952,7 +957,12 @@ export function upgradeDevBoxService(composeYaml: string): string {
 		return injectDevBoxService(composeYaml);
 	}
 	const entries = Object.entries(services ?? {});
-	const legacy = entries.find(([, service]) => isLegacyDevBoxService(service));
+	// A legacy box, or a certificate box with its own environment: both go back
+	// to the platform template.
+	const legacy = entries.find(
+		([, service]) =>
+			isLegacyDevBoxService(service) || isCertificateDevBoxWithCa(service),
+	);
 	if (!legacy) return injectDevBoxService(composeYaml);
 
 	const [name, service] = legacy;
@@ -1067,8 +1077,9 @@ export function setDevBoxSshCa(
 		([, service]) => {
 			const mapping = asMapping(service);
 			return (
-				textValue(mapping?.image) === DEV_BOX_IMAGE &&
-				isCanonicalDevBoxService(mapping)
+				isCertificateDevBoxWithCa(mapping) ||
+				(textValue(mapping?.image) === DEV_BOX_IMAGE &&
+					isCanonicalDevBoxService(mapping))
 			);
 		},
 	);
@@ -1107,9 +1118,8 @@ export function keepDeployedDevBoxEnvironment(
 	deployedYaml: string,
 ): string {
 	if (!composeHasCertificateDevBox(composeYaml)) return composeYaml;
-	if (!composeHasCertificateDevBox(deployedYaml)) return composeYaml;
 	const deployed = Object.values(composeServices(deployedYaml) ?? {}).find(
-		isCertificateDevBoxWithEnvironment,
+		isCertificateDevBoxWithCa,
 	);
 	const local = Object.entries(composeServices(composeYaml) ?? {}).find(
 		([, service]) => {
@@ -1132,4 +1142,22 @@ export function keepDeployedDevBoxEnvironment(
 		},
 		volumes: {},
 	});
+}
+
+/** Whether Phala Cloud would add its own CA to a dev box in the compose. */
+export function composeAwaitsPlatformCa(payload: string): boolean {
+	try {
+		const services = composeServices(unwrapAppCompose(payload));
+		return Object.values(services ?? {}).some((service) => {
+			const mapping = asMapping(service);
+			return (
+				mapping !== undefined &&
+				textValue(mapping.image) === DEV_BOX_IMAGE &&
+				!Object.hasOwn(mapping, "environment") &&
+				isCanonicalDevBoxService(mapping)
+			);
+		});
+	} catch {
+		return false;
+	}
 }

@@ -1558,7 +1558,7 @@ describe("phala deploy --cvm-id", () => {
 							query.get("include_compose") === "true"
 								? {
 										compose_file: {
-											docker_compose_file: DEPLOYED_CERTIFICATE_DEV_BOX,
+											docker_compose_file: DEPLOYED_CUSTOM_CA_DEV_BOX,
 										},
 									}
 								: {},
@@ -1870,10 +1870,6 @@ volumes:
 	test.each([
 		["without a flag", {}],
 		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
-		[
-			"with --upgrade-dev-box",
-			{ devOs: true, upgradeDevBox: true, image: "dstack-0.6.0" },
-		],
 	])("keeps the deployed own CA %s", async (_name, input) => {
 		deployedReturns(OWN_CA_BOX);
 
@@ -1919,6 +1915,67 @@ volumes:
 			expect(await fs.readFile(composePath, "utf8")).toBe(CERTIFICATE_BOX);
 		},
 	);
+
+	test.each([
+		["lacks the box", COMPOSE],
+		["has the box with that CA", OWN_CA_BOX],
+	])(
+		"--upgrade-dev-box resets a deployed own CA when the local compose %s",
+		async (_name, local) => {
+			await fs.writeFile(composePath, local);
+			deployedReturns(OWN_CA_BOX);
+
+			const { exitCode, failure } = await deploy({
+				devOs: true,
+				upgradeDevBox: true,
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(composeSshUserCaKeys(sentCompose())).toEqual([]);
+			expect(sentCompose()).toContain("sha-a376de0");
+			// A reset leaves the CVM's OS image as it is.
+			expect(updateRequest().body?.image).toBeUndefined();
+		},
+	);
+
+	const LIST_FORM_BOX = OWN_CA_BOX.replace(
+		/ {4}environment:\n {6}SSH_USER_CA_KEYS: .*\n/,
+		`    environment:\n      - SSH_USER_CA_KEYS=${CA} old\n      - DEBUG=1\n`,
+	);
+
+	test.each([
+		["lacks the box", COMPOSE],
+		["has the box without environment", CERTIFICATE_BOX],
+	])(
+		"keeps a deployed CA in list form when the local compose %s",
+		async (_name, local) => {
+			await fs.writeFile(composePath, local);
+			deployedReturns(LIST_FORM_BOX);
+
+			const { exitCode, failure } = await deploy({
+				devOs: true,
+				image: "dstack-0.6.0",
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} old`]);
+		},
+	);
+
+	test("refuses to replace a deployed CA it cannot carry", async () => {
+		await fs.writeFile(composePath, CERTIFICATE_BOX);
+		deployedReturns(
+			OWN_CA_BOX.replace(/image: ghcr\.io\S+/, "image: registry.example/box:1"),
+		);
+
+		const { exitCode, failure } = await deploy({});
+
+		expect(exitCode).toBe(1);
+		expect((failure as Error).message).toContain("SSH CA");
+		expect(requests.some((r) => r.method === "PATCH")).toBe(false);
+	});
 
 	test("--ssh-ca with --upgrade-dev-box moves a legacy box to that CA", async () => {
 		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
@@ -1981,10 +2038,7 @@ volumes:
 		expect(requests.some((request) => request.method === "PATCH")).toBe(false);
 	});
 
-	test.each([
-		["certificate service", DEPLOYED_CERTIFICATE_DEV_BOX],
-		["custom service with its own CA", DEPLOYED_CUSTOM_CA_DEV_BOX],
-	])(
+	test.each([["custom service with its own CA", DEPLOYED_CUSTOM_CA_DEV_BOX]])(
 		"requires the deployed %s when no dev-box record exists",
 		async (_name, deployed) => {
 			respond = (method, urlPath, query) =>

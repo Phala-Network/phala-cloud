@@ -395,7 +395,7 @@ export const deployCommandMeta: CommandMeta = {
 		{
 			name: "upgrade-dev-box",
 			description:
-				"With --dev on an update, replace a legacy dev-box service that your local compose does not include with the certificate dev box. Without it the deployed service is kept",
+				"With --dev on an update, reset the dev box to the Phala Cloud template: replaces a legacy dev box, goes back from your own SSH CA (--ssh-ca), and picks up a rotated Phala Cloud CA. Without it the deployed settings are kept",
 			type: "boolean",
 			target: "upgradeDevBox",
 			group: "basic",
