@@ -108,6 +108,7 @@ import {
 	composeAwaitsPlatformCa,
 	composeHasSshUserCaKeys,
 	imageWithoutDevBoxSupport,
+	runsDevOsImage,
 	injectDevBoxService,
 	keepDeployedDevBoxEnvironment,
 	readSshCaKeys,
@@ -734,12 +735,33 @@ async function fetchUpdateTarget(
 }
 
 /**
+ * How `--dev` is satisfied on an update that names no image: by the image the
+ * CVM already runs. Moving a CVM to another OS image is the user's decision, so
+ * an image that cannot serve `--dev` is an error naming one that can.
+ */
+async function devOsModeOfCurrentImage(
+	loadCatalog: () => Promise<OsImageCatalogEntry[]>,
+	cvm: unknown,
+	upgradeDevBox: boolean | undefined,
+): Promise<DevOsMode> {
+	const current = imageWithoutDevBoxSupport(cvm);
+	if (current === undefined) return "dev-box";
+	// Below 0.6 a dev OS image ships sshd; only the certificate dev box needs more.
+	if (!upgradeDevBox && runsDevOsImage(cvm)) return "dev-image";
+
+	const suggested = resolveDevOsPlan(undefined, await loadCatalog()).image;
+	throw new Error(
+		`This CVM runs ${current}. A dev box needs dstack 0.6 or newer${upgradeDevBox ? "" : " (or a dev OS image)"}. Pass --image ${suggested} to move it, or --image <another> to choose.`,
+	);
+}
+
+/**
  * How `--dev` is satisfied for this deployment.
  *
  * The dstack release of the requested image decides it, resolved against the OS
- * image catalog. `resolveDevOsPlan` refuses to guess, so an unpinned image or
- * one the catalog does not know fails here instead of deploying a CVM with the
- * wrong SSH setup.
+ * image catalog. `resolveDevOsPlan` refuses to guess, so an image the catalog
+ * does not know fails here instead of deploying a CVM with the wrong SSH setup.
+ * An update that names no image keeps the CVM's own.
  *
  * An update without the flag reuses the choice recorded for the CVM, and when
  * there is no record it asks the deployed compose rather than assuming SSH
@@ -809,8 +831,16 @@ async function resolveDevOsTarget(
 		}
 		return {};
 	}
-	const catalog = await loadCatalog();
-	const plan = resolveDevOsPlan(options.image, catalog);
+	const plan: DevOsPlan =
+		target && options.image === undefined
+			? {
+					mode: await devOsModeOfCurrentImage(
+						loadCatalog,
+						target.cvm,
+						options.upgradeDevBox,
+					),
+				}
+			: resolveDevOsPlan(options.image, await loadCatalog());
 	return {
 		plan,
 		stateChange: { kind: "remember", mode: plan.mode },
@@ -2973,21 +3003,8 @@ export async function runDeploy(
 		// Below dstack 0.6 the plan also picks the image: the backend ignores
 		// prefer_dev when the request names one, so a production image of a
 		// release that has a dev variant deploys a CVM without sshd.
-		// Resetting an existing dev box does not move the CVM to another OS image.
-		const keepsImage =
-			input.upgradeDevBox && updateTarget && devOsPlan?.defaulted;
-		const oldImage = keepsImage
-			? imageWithoutDevBoxSupport(updateTarget.cvm)
-			: undefined;
-		if (oldImage !== undefined) {
-			throw new Error(
-				`This CVM runs ${oldImage}, and the certificate dev box needs dstack 0.6 or newer. Pass --image to move to such an OS image.`,
-			);
-		}
 		const devOsImage =
-			!keepsImage &&
-			devOsPlan?.image !== undefined &&
-			devOsPlan.image !== input.image
+			devOsPlan?.image !== undefined && devOsPlan.image !== input.image
 				? devOsPlan.image
 				: undefined;
 		const deployInput: Options = { ...input, portPolicy };
