@@ -1,3 +1,30 @@
+## [1.4.1-beta.1](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.4.0...cli-v1.4.1-beta.1) (2026-12-31)
+
+### feat
+
+- **cli:** let a dev box trust your own SSH CA with --ssh-ca ([5a325b8](https://github.com/Phala-Network/phala-cloud/commit/5a325b8acdea5251688f16728d9eb42041073d1f))
+- **cli:** list every accepted CNAME target in domains inspect ([0910cac](https://github.com/Phala-Network/phala-cloud/commit/0910cac3074f689c9edbed842aada9e1bd3458ae))
+- **cli:** report how a CVM takes SSH keys after changing them ([cd58551](https://github.com/Phala-Network/phala-cloud/commit/cd58551e8843bf520e1acc6b9fe4a02e31f89e5e))
+
+### fix
+
+- **cli:** accept the PROXY protocol setting on a certificate dev box ([ef2cddf](https://github.com/Phala-Network/phala-cloud/commit/ef2cddfa6393a20ec5ec3157292f24b78b094c7e))
+- **cli:** align extra CNAME targets and test the guide output and JSON ([556936c](https://github.com/Phala-Network/phala-cloud/commit/556936ce54ecd0186c6d0f0d63d2a45772bf086e))
+- **cli:** carry or refuse a deployed dev box CA, and let --upgrade-dev-box reset it ([0d91628](https://github.com/Phala-Network/phala-cloud/commit/0d9162869df2dd55aafdd4d6489e0a184d264b38))
+- **cli:** fall back to plain SSH when a legacy dev box gets no certificate ([a0414c2](https://github.com/Phala-Network/phala-cloud/commit/a0414c2c63019aac341edbcda7874d24f6a7eef3))
+- **cli:** keep a legacy dev box on update unless the upgrade is requested ([7fb0227](https://github.com/Phala-Network/phala-cloud/commit/7fb02274beeaafa0c6c7e8f36bfd4d270a132bae))
+- **cli:** keep carried dev box settings out of the local compose ([9db7c60](https://github.com/Phala-Network/phala-cloud/commit/9db7c601f412597afe3fdd2accce915f2d94716b))
+- **cli:** keep the deployed dev box settings on a local box without them ([7bf01ce](https://github.com/Phala-Network/phala-cloud/commit/7bf01ce10433d3128ace8cbbcf225dd7a654d85f))
+- **cli:** keep the PROXY setting of the deployed box with --ssh-ca ([f3b1c79](https://github.com/Phala-Network/phala-cloud/commit/f3b1c79e1ec829f383412867ccd09addefa00e22))
+- **cli:** keep waiting for login after a broken connection ([e88fc52](https://github.com/Phala-Network/phala-cloud/commit/e88fc52ea3de6092efafd6d59155f4a2ff73432e))
+- **cli:** refuse --upgrade-dev-box on an OS image without dev box support ([488b7b0](https://github.com/Phala-Network/phala-cloud/commit/488b7b02b6a8cd6c5f10d8e9f273ea0a2fe6743d))
+- **cli:** refuse to carry a legacy dev box over a volume already in use ([d937145](https://github.com/Phala-Network/phala-cloud/commit/d9371451e2269ebcd9395d050fa50a66907c614b))
+- **cli:** replace a legacy dev box in the local compose on upgrade ([6aee648](https://github.com/Phala-Network/phala-cloud/commit/6aee648f652a08d14fe2727e35fd7207f18683d2))
+- **cli:** report the restart for --apply-now unless the server sends a notice ([9012d28](https://github.com/Phala-Network/phala-cloud/commit/9012d282966f7f05c7505c8836c66bcec76b3dd2))
+- **cli:** try plain SSH after a refusal when an identity is given ([eb902f9](https://github.com/Phala-Network/phala-cloud/commit/eb902f9bc3a8af857c521cd5755936bf9500de83))
+- **cli:** use a platform certificate only when the dev box trusts its CA ([613aa77](https://github.com/Phala-Network/phala-cloud/commit/613aa7745c52ec8eb7c6a5e6394ed01abe895e09))
+- **cli:** use the certificate when a dev box CA is a variable ([8f88f0c](https://github.com/Phala-Network/phala-cloud/commit/8f88f0c3cc9f2efb059b15d3889110506418870d))
+- **cli:** warn when the deployed dev box settings cannot be read ([b680f0c](https://github.com/Phala-Network/phala-cloud/commit/b680f0c9a63bf418cff07e8caf7f6b6bee6f6452))
 ## [1.4.0](https://github.com/Phala-Network/phala-cloud/compare/cli-v1.4.0-beta.1...cli-v1.4.0) (2026-12-30)
 
 ### docs
