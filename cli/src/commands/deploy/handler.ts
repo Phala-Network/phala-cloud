@@ -3038,6 +3038,10 @@ export async function runDeploy(
 			}
 		}
 
+		// What goes into the user's file: the settings carried from the deployed
+		// box below are only sent.
+		let composeToSave: string | undefined;
+
 		// deferred: telling the platform CA apart from a custom CA | impact: platform CA rotation needs an explicit --upgrade-dev-box per CVM | trigger: when the API exposes the platform SSH CA public keys
 		if (
 			!sshCaKeys &&
@@ -3050,6 +3054,7 @@ export async function runDeploy(
 				updateTarget.compose,
 			);
 			if (kept !== docker_compose_yml) {
+				composeToSave = docker_compose_yml;
 				docker_compose_yml = kept;
 				logger.info("Kept the CA keys of the CVM's dev box.");
 			}
@@ -3156,7 +3161,7 @@ export async function runDeploy(
 			? saveDevBoxToComposeFile({
 					filePath: composeFilePath,
 					original: composeSource,
-					updated: docker_compose_yml,
+					updated: composeToSave ?? docker_compose_yml,
 					json: input.json !== false,
 					stderr: context.stderr,
 				})
