@@ -1901,6 +1901,25 @@ volumes:
 		expect(sentCompose()).toContain('SSH_PROXY_PROTOCOL: "true"');
 	});
 
+	test.each([
+		["without a flag", {}],
+		["with --dev", { devOs: true, image: "dstack-0.6.0" }],
+	])(
+		"keeps the deployed CA when the local box has no environment, %s",
+		async (_name, input) => {
+			await fs.writeFile(composePath, CERTIFICATE_BOX);
+			deployedReturns(OWN_CA_BOX);
+
+			const { exitCode, failure } = await deploy(input);
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(composeSshUserCaKeys(sentCompose())).toEqual([`${CA} old`]);
+			// The settings are sent, not written into the user's file.
+			expect(await fs.readFile(composePath, "utf8")).toBe(CERTIFICATE_BOX);
+		},
+	);
+
 	test("--ssh-ca with --upgrade-dev-box moves a legacy box to that CA", async () => {
 		deployedReturns(LEGACY_CANONICAL_DEV_BOX);
 

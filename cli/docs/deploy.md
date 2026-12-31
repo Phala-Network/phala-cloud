@@ -413,6 +413,13 @@ with or without `--dev`. Updates without it keep the deployed CA. To move a
 legacy dev box to your CA, add `--dev --upgrade-dev-box`. Dev OS images (below
 dstack 0.6) take SSH keys, not a CA.
 
+A new CVM deployed with `--ssh-ca` gets no default restrict-mode port policy, so
+all its ports stay open. Set a [port policy](#gateway-port-policy) if you want
+them restricted.
+
+If your compose has the certificate dev box without `environment` and the
+deployed box has one, the update sends the deployed `environment` as it is.
+
 A missing record is not read as "turn SSH off". When the CVM was deployed from
 another machine, or before this CLI kept records, the update checks the deployed
 compose. If it finds a dev-box service missing from the local compose, the CLI

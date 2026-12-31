@@ -106,6 +106,7 @@ import {
 	composeHasDevBoxMarkers,
 	composeHasCanonicalCertificateDevBox,
 	injectDevBoxService,
+	keepDeployedDevBoxEnvironment,
 	readSshCaKeys,
 	setDevBoxSshCa,
 	upgradeDevBoxService,
@@ -3027,6 +3028,21 @@ export async function runDeploy(
 						"The compose already carries the dev-box SSH service; nothing to add.",
 					);
 				}
+			}
+		}
+
+		if (
+			!sshCaKeys &&
+			!input.appCompose &&
+			updateTarget?.compose !== undefined
+		) {
+			const kept = keepDeployedDevBoxEnvironment(
+				docker_compose_yml,
+				updateTarget.compose,
+			);
+			if (kept !== docker_compose_yml) {
+				docker_compose_yml = kept;
+				logger.info("Kept the CA keys of the CVM's dev box.");
 			}
 		}
 

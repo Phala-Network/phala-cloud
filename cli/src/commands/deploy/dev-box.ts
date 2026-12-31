@@ -1096,3 +1096,40 @@ export function setDevBoxSshCa(
 		volumes: {},
 	});
 }
+
+/**
+ * The compose with the deployed dev box's environment on a local certificate
+ * box that has none. Sent without one, Phala Cloud would add its own CA and
+ * replace whoever the box trusts now.
+ */
+export function keepDeployedDevBoxEnvironment(
+	composeYaml: string,
+	deployedYaml: string,
+): string {
+	if (!composeHasCertificateDevBox(composeYaml)) return composeYaml;
+	if (!composeHasCertificateDevBox(deployedYaml)) return composeYaml;
+	const deployed = Object.values(composeServices(deployedYaml) ?? {}).find(
+		isCertificateDevBoxWithEnvironment,
+	);
+	const local = Object.entries(composeServices(composeYaml) ?? {}).find(
+		([, service]) => {
+			const mapping = asMapping(service);
+			return (
+				textValue(mapping?.image) === DEV_BOX_IMAGE &&
+				!Object.hasOwn(mapping ?? {}, "environment") &&
+				isCanonicalDevBoxService(mapping)
+			);
+		},
+	);
+	if (!deployed || !local) return composeYaml;
+
+	const [name, service] = local;
+	return replaceComposeService(composeYaml, {
+		name,
+		service: {
+			...asMapping(service),
+			environment: asMapping(deployed)?.environment,
+		},
+		volumes: {},
+	});
+}
