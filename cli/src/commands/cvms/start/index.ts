@@ -3,7 +3,7 @@ import { CLOUD_URL } from "@/src/utils/constants";
 import { getClient } from "@/src/lib/client";
 import { waitForCvmPowerChange } from "@/src/utils/cvms";
 import { logger } from "@/src/utils/logger";
-import { retryOnConflict } from "@/src/utils/retry";
+import { retryOnConflict, throwIfCvmBusy } from "@/src/utils/retry";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
 import {
@@ -29,9 +29,10 @@ async function runCvmsStartCommand(
 		const spinner = logger.startSpinner("Starting CVM");
 
 		const cvmId = context.cvmId;
-		const result = await retryOnConflict(() => safeStartCvm(client, cvmId), {
-			spinner,
-		});
+		const result = await retryOnConflict(
+			() => throwIfCvmBusy(safeStartCvm(client, cvmId)),
+			{ spinner },
+		);
 
 		spinner.stop(true);
 
