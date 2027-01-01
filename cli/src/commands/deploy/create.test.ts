@@ -2550,6 +2550,23 @@ describe("phala deploy (create)", () => {
 			expect(allowedEnvs()).toEqual(["SETTINGS", "DSTACK_AUTHORIZED_KEYS"]);
 		});
 
+		test("--no-dev-os keeps a key named with --ssh-pubkey out", async () => {
+			const pubkeyPath = path.join(tmpDir, "unused.pub");
+			await fs.writeFile(pubkeyPath, "ssh-ed25519 CCCC unused@example\n");
+
+			const { exitCode, failure } = await deploy({
+				compose: composePath,
+				devOs: false,
+				image: "dstack-0.6.3",
+				env: ["SETTINGS=some-value"],
+				sshPubkey: pubkeyPath,
+			});
+
+			expect(failure).toBeUndefined();
+			expect(exitCode).toBe(0);
+			expect(allowedEnvs()).toEqual(["SETTINGS"]);
+		});
+
 		test.each([
 			[{ devOs: true, image: "dstack-0.5.7" }, "--dev on the release"],
 			[{ devOs: undefined, image: "dstack-dev-0.5.7" }, "--image naming it"],
