@@ -367,7 +367,7 @@ export async function runSimulator(
 			}
 		}
 
-		await setSimulatorEndpointEnv();
+		printSimulatorEndpointExports();
 		return simulatorProcess;
 	} catch (error) {
 		logger.error("Error running simulator:", error);
@@ -622,37 +622,17 @@ export function getSimulatorEndpoint(): string {
 }
 
 /**
- * Sets the DSTACK_SIMULATOR_ENDPOINT environment variable based on the current platform
- * @param options Configuration options for setting the environment variable
- * @returns The endpoint URL that was set
+ * Prints the commands that point a shell at the simulator. A CLI cannot change
+ * the environment of the shell that started it, so the user has to run them.
  */
-export async function setSimulatorEndpointEnv(
-	endpoint?: string,
-): Promise<string> {
-	try {
-		const simulatorEndpoint = getSimulatorEndpoint();
-		// Set for the current Node.js process
-		const envEndpoint = endpoint || simulatorEndpoint;
+export function printSimulatorEndpointExports(): void {
+	const endpoint = getSimulatorEndpoint();
+	// For TAPPD compatibility, use the same socket path but with tappd.sock
+	const tappdEndpoint = endpoint.replace(/dstack\.sock$/, "tappd.sock");
 
-		// Set both environment variables
-		await execSync(`export DSTACK_SIMULATOR_ENDPOINT=${envEndpoint}`);
-
-		// For TAPPD compatibility, use the same socket path but with tappd.sock
-		const tappdEndpoint = envEndpoint.replace(/dstack\.sock$/, "tappd.sock");
-		await execSync(`export TAPPD_SIMULATOR_ENDPOINT=${tappdEndpoint}`);
-
-		logger.success("Setting environment for current process...");
-		logger.success(`  DSTACK_SIMULATOR_ENDPOINT=${envEndpoint}`);
-		logger.success(`  TAPPD_SIMULATOR_ENDPOINT=${tappdEndpoint}`);
-
-		return envEndpoint;
-	} catch (error) {
-		logger.error(
-			"Error setting simulator endpoint environment variable:",
-			error,
-		);
-		throw new Error(`Failed to set simulator endpoint: ${error}`);
-	}
+	logger.info("To use the simulator, run these commands in your shell:");
+	process.stdout.write(`  export DSTACK_SIMULATOR_ENDPOINT=${endpoint}\n`);
+	process.stdout.write(`  export TAPPD_SIMULATOR_ENDPOINT=${tappdEndpoint}\n`);
 }
 
 /**
