@@ -543,3 +543,14 @@ func TestPatchCVMRequestExcludesRawInitScriptField(t *testing.T) {
 		t.Fatalf("PatchCVMRequest.InitScripts tag = %q, want init_scripts,omitzero", catalogField.Tag.Get("json"))
 	}
 }
+
+// A forced restart can lose unsaved guest data, so the caller has to ask for it.
+func TestRestartCVMDoesNotForceByDefault(t *testing.T) {
+	client, seen := recordingServer(t, http.StatusOK, `{}`)
+
+	if _, err := client.RestartCVM(context.Background(), "cvm-1", nil); err != nil {
+		t.Fatalf("RestartCVM: %v", err)
+	}
+
+	assertBody(t, (*seen)[0].body, `{"force": false}`)
+}
