@@ -138,7 +138,7 @@ SECRET_KEY_PATTERN = re.compile(
     r"(^|_)(PASSWORD|PASSWD|SECRET|TOKEN|KEY|SALT|CREDENTIALS)(_BASE|_HASH)?$"
 )
 
-def validate_secret_defaults(entries: List[Dict]) -> List[str]:
+def variables_with_public_default(entries: List[Dict]) -> List[str]:
     """A default for a secret is public, so no secret-like variable may have one."""
     return [
         f"{entry.get('id', 'unknown')}: {env['key']}"
@@ -202,10 +202,10 @@ def main():
     
     # Step 6: Reject default values for secrets
     print("6. Checking secret defaults...")
-    secret_defaults = validate_secret_defaults(config)
+    flagged_variables = variables_with_public_default(config)
 
-    if secret_defaults:
-        print(f"❌ Found secrets with a default value: {secret_defaults}")
+    if flagged_variables:
+        print(f"❌ Variables that must not have a default value: {flagged_variables}")
         sys.exit(1)
     else:
         print("✅ No secret has a default value!")
