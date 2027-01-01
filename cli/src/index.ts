@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -205,17 +204,27 @@ for (const command of allowDevicesCommands.commands) {
 process.on("SIGINT", () => process.exit(0));
 process.on("SIGTERM", () => process.exit(0));
 
+// A reader that closes the pipe early, as in `phala ... | head`, is not a
+// failure of the command. Without a listener the EPIPE would crash the process.
+for (const stream of [process.stdout, process.stderr]) {
+	stream.on("error", (error: NodeJS.ErrnoException) => {
+		if (error.code !== "EPIPE") throw error;
+	});
+}
+
 // Piped stdout is async in Node.js. Calling process.exit() before the stream
 // drains discards everything still in the user-space buffer — with the default
 // 64KB kernel pipe buffer, output to a pipe truncates at exactly 65536 bytes
 // while output to a file (synchronous) is complete. Wait for the buffer to
 // flush first; the timeout only caps a wedged reader, it never speeds up exit.
+// The callback of an empty write runs once everything queued before it is out;
+// "drain" would not do, as it only follows a write() that returned false.
 async function flushStream(stream: NodeJS.WriteStream): Promise<void> {
 	if (stream.destroyed || stream.writableLength === 0) {
 		return;
 	}
 	await Promise.race([
-		once(stream, "drain"),
+		new Promise((resolve) => stream.write("", resolve)),
 		new Promise((resolve) => setTimeout(resolve, 5000)),
 	]);
 }

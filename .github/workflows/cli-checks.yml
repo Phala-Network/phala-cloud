@@ -36,7 +36,13 @@ jobs:
 
       - name: Install workspace dependencies
         working-directory: .
-        run: bun install
+        run: bun install --frozen-lockfile
+
+      - name: Audit dependencies
+        working-directory: .
+        run: |
+          bun audit 2>&1 | sed 's/\x1b\[[0-9;]*m//g' || true
+          bun audit --audit-level=high
 
       - name: Build @phala/cloud package
         working-directory: js
