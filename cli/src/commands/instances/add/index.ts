@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getEncryptPubkey } from "@/src/commands/envs/get-encrypt-pubkey";
+import { readEnvFile } from "@/src/commands/envs/resolve-envs";
 import { defineCommand } from "@/src/core/define-command";
 import { isInJsonMode } from "@/src/core/json-mode";
 import type { CommandContext } from "@/src/core/types";
@@ -8,7 +9,6 @@ import { getClient } from "@/src/lib/client";
 import { logWrittenEpochRange, readEpochsWritten } from "@/src/lib/app-epoch";
 import {
 	type Client,
-	type EnvVar,
 	ResourceError,
 	SUPPORTED_CHAINS,
 	encryptEnvVars,
@@ -37,20 +37,6 @@ interface PreparePayload {
 		device_id_allowed: boolean;
 		is_allowed: boolean;
 	};
-}
-
-function parseEnvFile(filePath: string): EnvVar[] {
-	const envContent = fs.readFileSync(filePath, "utf-8");
-	return envContent
-		.split("\n")
-		.filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
-		.map((line) => {
-			const [key, ...value] = line.split("=");
-			return {
-				key: key.trim(),
-				value: value.join("=").trim(),
-			};
-		});
 }
 
 function extractDetailsMap(error: ResourceError): Record<string, unknown> {
@@ -95,11 +81,12 @@ async function loadEncryptedEnv(
 	if (!envFile) {
 		return undefined;
 	}
-	const envPath = path.resolve(process.cwd(), envFile);
-	if (!fs.existsSync(envPath)) {
-		throw new Error(`Environment file not found: ${envPath}`);
+	const envVars = readEnvFile(envFile);
+	// Like `deploy`, send nothing for a file without variables: an encrypted
+	// empty list would replace the environment with an empty one.
+	if (envVars.length === 0) {
+		return undefined;
 	}
-	const envVars = parseEnvFile(envPath);
 	const pubkey = await getEncryptPubkey(client, sourceCvm);
 	return encryptEnvVars(envVars, pubkey);
 }

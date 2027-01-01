@@ -26,3 +26,18 @@ export function resolveEnvInputs(inputs: string[]): EnvVar[] {
 	envs.push(...parsed.keyValues);
 	return dedupeEnvVars(envs);
 }
+
+/** Read one dotenv file with the parser that `deploy` uses. */
+export function readEnvFile(envFile: string): EnvVar[] {
+	const resolved = path.resolve(envFile);
+	if (!fs.existsSync(resolved)) {
+		throw new Error(`Environment file not found: ${resolved}`);
+	}
+	try {
+		return parseEnvVars(fs.readFileSync(resolved, "utf8"));
+	} catch (error) {
+		throw new Error(
+			`Error reading environment file ${envFile}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+}
