@@ -9,7 +9,7 @@ services:
       - jupyter_data:/home/jovyan
       - /tmp:/tmp
     environment:
-      - JUPYTER_TOKEN=${JUPYTER_TOKEN}
+      - JUPYTER_TOKEN=${JUPYTER_TOKEN:?JUPYTER_TOKEN is required}
     command: >
       bash -c "pip install --trusted-host pypi.org --trusted-host files.pythonhosted.org jupyter-collaboration &&
                 mkdir -p /home/jovyan &&
@@ -35,7 +35,7 @@ services:
       - /tmp:/tmp
     environment:
       - SERVER_URL=http://jupyter-notebook:8888
-      - TOKEN=${JUPYTER_TOKEN}
+      - TOKEN=${JUPYTER_TOKEN:?JUPYTER_TOKEN is required}
       - NOTEBOOK_PATH=notebook.ipynb
     networks:
       - mcp-network

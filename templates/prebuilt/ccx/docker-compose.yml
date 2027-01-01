@@ -10,8 +10,8 @@ services:
       ENV: production
       ENABLE_WEB_UI: "true"
       APP_UI_LANGUAGE: ${APP_UI_LANGUAGE:-en}
-      PROXY_ACCESS_KEY: ${PROXY_ACCESS_KEY:-ccx-demo-proxy-key}
-      ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY:-ccx-demo-admin-key}
+      PROXY_ACCESS_KEY: ${PROXY_ACCESS_KEY:?PROXY_ACCESS_KEY is required}
+      ADMIN_ACCESS_KEY: ${ADMIN_ACCESS_KEY:?ADMIN_ACCESS_KEY is required}
       LOG_LEVEL: ${LOG_LEVEL:-warn}
       ENABLE_REQUEST_LOGS: "false"
       ENABLE_RESPONSE_LOGS: "false"
@@ -65,7 +65,7 @@ configs:
 
           handle /demo {
               header Content-Type "application/json; charset=utf-8"
-              respond `{"service":"ccx","upstream":"https://github.com/BenedictKing/ccx","description":"CCX API proxy smoke endpoint. The upstream CCX service is running behind this proxy; no external LLM provider calls are made by this endpoint.","endpoints":["/healthz","/demo","/","/health","/v1/models"],"default_provider_calls":false,"credentials_required_for_real_proxy_routes":["PROXY_ACCESS_KEY"],"production_note":"Replace the demo access keys and configure upstream channels in the web UI before routing real traffic."}` 200
+              respond `{"service":"ccx","upstream":"https://github.com/BenedictKing/ccx","description":"CCX API proxy smoke endpoint. The upstream CCX service is running behind this proxy; no external LLM provider calls are made by this endpoint.","endpoints":["/healthz","/demo","/","/health","/v1/models"],"default_provider_calls":false,"credentials_required_for_real_proxy_routes":["PROXY_ACCESS_KEY"],"production_note":"Configure upstream channels in the web UI before routing real traffic."}` 200
           }
 
           handle {

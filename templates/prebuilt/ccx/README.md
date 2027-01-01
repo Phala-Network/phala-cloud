@@ -2,7 +2,7 @@
 
 This template deploys CCX, a high-performance Claude, OpenAI Chat, OpenAI Images, Codex Responses, and Gemini API proxy with a built-in web administration UI.
 
-The default deployment runs the upstream CCX Docker image behind a Caddy public proxy. It is CPU-safe, does not download model weights, does not call external model providers, and starts with demo placeholder access keys so the health and web UI paths can be verified on a small Phala Cloud CVM. Configure real upstream channels and replace the demo keys before routing production traffic.
+The default deployment runs the upstream CCX Docker image behind a Caddy public proxy. It is CPU-safe, does not download model weights, does not call external model providers, and requires your own access keys before it starts, so the health and web UI paths can be verified on a small Phala Cloud CVM. Configure real upstream channels before routing production traffic.
 
 ## Metadata
 
@@ -42,7 +42,7 @@ Caddy adds:
 ## Deployment Steps
 
 1. Deploy the `ccx` prebuilt template on Phala Cloud.
-2. Replace `PROXY_ACCESS_KEY` and `ADMIN_ACCESS_KEY` with long random values before exposing the deployment beyond a smoke test.
+2. Set `PROXY_ACCESS_KEY` and `ADMIN_ACCESS_KEY` to long random values.
 3. Open `https://<your-app-domain>/` to access the CCX web UI.
 4. Add provider channels in the web UI when you are ready to route real Claude, Codex, OpenAI-compatible, or Gemini traffic.
 5. Use the public endpoint on port `8080`.
@@ -53,8 +53,8 @@ The first startup pulls the upstream CCX image and Caddy. No GPU, external datab
 
 | Variable | Default | Required | Description |
 | --- | --- | --- | --- |
-| `PROXY_ACCESS_KEY` | `ccx-demo-proxy-key` | Yes | Placeholder client proxy key for authenticated `/v1/*` routes. Replace with a long random value before real use. |
-| `ADMIN_ACCESS_KEY` | `ccx-demo-admin-key` | Yes | Placeholder admin key for the web UI and `/api/*` routes. Replace with a long random value before real use. |
+| `PROXY_ACCESS_KEY` | unset | Yes | Client proxy key for authenticated `/v1/*` routes. Use a long random value. |
+| `ADMIN_ACCESS_KEY` | unset | Yes | Admin key for the web UI and `/api/*` routes. Use a long random value. |
 | `APP_UI_LANGUAGE` | `en` | No | CCX web UI language. Upstream supports values such as `en`, `id`, and `zh-CN`. |
 | `LOG_LEVEL` | `warn` | No | CCX log level: `error`, `warn`, `info`, or `debug`. Keep `debug` off in production because request details may be sensitive. |
 
@@ -86,7 +86,7 @@ docker compose -f templates/prebuilt/ccx/docker-compose.yml config
 docker compose -f templates/prebuilt/ccx/docker-compose.yml up -d
 curl -fsS http://localhost:8080/healthz
 curl -fsS http://localhost:8080/demo
-curl -i http://localhost:8080/v1/models -H "x-api-key: ccx-demo-proxy-key"
+curl -i http://localhost:8080/v1/models -H "x-api-key: $PROXY_ACCESS_KEY"
 docker compose -f templates/prebuilt/ccx/docker-compose.yml down
 ```
 
@@ -100,7 +100,7 @@ docker compose -f templates/prebuilt/ccx/docker-compose.yml config >/dev/null
 
 ## Production Notes
 
-- Replace the demo `PROXY_ACCESS_KEY` and `ADMIN_ACCESS_KEY` with long random values. For example, generate each with `openssl rand -base64 32`.
+- Use long random values for `PROXY_ACCESS_KEY` and `ADMIN_ACCESS_KEY`. For example, generate each with `openssl rand -base64 32`.
 - Keep `ADMIN_ACCESS_KEY` different from `PROXY_ACCESS_KEY` so web/admin access is separated from client proxy access.
 - Configure upstream channels in the CCX web UI. Upstream provider API keys belong in channel configuration, not in this template file.
 - Add external authentication, network policy, or an allowlist before exposing a production gateway publicly.
