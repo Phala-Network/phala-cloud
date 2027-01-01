@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -133,6 +134,19 @@ def validate_icons(entries: List[Dict]) -> List[Dict]:
     
     return errors
 
+SECRET_KEY_PATTERN = re.compile(
+    r"(^|_)(PASSWORD|PASSWD|SECRET|TOKEN|KEY|SALT|CREDENTIALS)(_BASE|_HASH)?$"
+)
+
+def variables_with_public_default(entries: List[Dict]) -> List[str]:
+    """A default for a secret is public, so no secret-like variable may have one."""
+    return [
+        f"{entry.get('id', 'unknown')}: {env['key']}"
+        for entry in entries
+        for env in entry.get("envs", [])
+        if env.get("default") and SECRET_KEY_PATTERN.search(env["key"])
+    ]
+
 def main():
     print("Validating Phala Cloud templates...")
     
@@ -186,6 +200,16 @@ def main():
     else:
         print("✅ All icon files are valid!")
     
+    # Step 6: Reject default values for secrets
+    print("6. Checking secret defaults...")
+    flagged_variables = variables_with_public_default(config)
+
+    if flagged_variables:
+        print(f"❌ Variables that must not have a default value: {flagged_variables}")
+        sys.exit(1)
+    else:
+        print("✅ No secret has a default value!")
+
     print("\n✅ All validations completed successfully!")
     sys.exit(0)
 

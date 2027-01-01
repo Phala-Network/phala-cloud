@@ -164,14 +164,12 @@
       {
         "key": "PASSWORD",
         "required": true,
-        "description": "Password for VibeVM. (default: vibevm4454)",
-        "default": "vibevm4454"
+        "description": "Password to sign in to VibeVM; enter a long random value."
       },
       {
         "key": "SUDO_PASSWORD",
         "required": true,
-        "description": "Sudo password for VibeVM. (default: vibevm4454)",
-        "default": "vibevm4454"
+        "description": "Sudo password for VibeVM; enter a long random value."
       }
     ],
     "defaultResource": {
@@ -1138,9 +1136,8 @@
       },
       {
         "key": "NEO4J_PASSWORD",
-        "required": false,
-        "default": "demodemo",
-        "description": "Neo4j password for the bundled internal Neo4j service"
+        "required": true,
+        "description": "Password for the bundled Neo4j service; enter a long random value of at least 8 characters."
       },
       {
         "key": "SEMAPHORE_LIMIT",
@@ -2947,9 +2944,8 @@
   "envs": [
     {
       "key": "POSTGRES_PASSWORD",
-      "required": false,
-      "default": "change-this-demo-password",
-      "description": "Demo Postgres password used by Postgres and PostgREST. Replace with a long random value before retaining data."
+      "required": true,
+      "description": "Password for Postgres and PostgREST; enter a long random value without whitespace."
     },
     {
       "key": "POSTGRES_DB",
@@ -4969,14 +4965,12 @@
     {
       "key": "PROXY_ACCESS_KEY",
       "required": true,
-      "default": "ccx-demo-proxy-key",
-      "description": "Placeholder client proxy key for CCX /v1/* routes. Replace with a long random value before real use."
+      "description": "Client key for the CCX /v1/* routes; enter a long random value."
     },
     {
       "key": "ADMIN_ACCESS_KEY",
       "required": true,
-      "default": "ccx-demo-admin-key",
-      "description": "Placeholder admin key for the CCX web UI and /api/* routes. Replace with a long random value before real use."
+      "description": "Admin key for the CCX web UI and /api/* routes; enter a long random value that differs from PROXY_ACCESS_KEY."
     },
     {
       "key": "APP_UI_LANGUAGE",
