@@ -1,10 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { assert, describe, it, expect, vi, beforeEach } from "vitest";
 import { Client } from "../../client";
+import { RequestError } from "../../utils/errors";
 import { SUPPORTED_CHAINS } from "../../types/supported_chains";
 import {
   provisionCvmComposeFileUpdate,
   safeProvisionCvmComposeFileUpdate,
-  type ProvisionCvmComposeFileUpdateResult,
   ProvisionCvmComposeFileUpdateRequestSchema,
 } from "./provision_cvm_compose_file_update";
 
@@ -14,10 +14,8 @@ describe("provisionCvmComposeFileUpdate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    mockClient = {
-      post: vi.fn(),
-      safePost: vi.fn(),
-    } as unknown as Client;
+    mockClient = new Client({ apiKey: "test-api-key" });
+    vi.spyOn(mockClient, "post").mockResolvedValue(undefined);
   });
 
   const mockAppCompose = {
@@ -51,7 +49,7 @@ describe("provisionCvmComposeFileUpdate", () => {
 
   describe("API routing & basic success", () => {
     it("should call correct endpoint with id parameter", async () => {
-      (mockClient.post as any).mockResolvedValue(mockProvisionResponse);
+      vi.mocked(mockClient.post).mockResolvedValue(mockProvisionResponse);
 
       const result = await provisionCvmComposeFileUpdate(mockClient, mockProvisionRequest);
 
@@ -63,7 +61,7 @@ describe("provisionCvmComposeFileUpdate", () => {
     });
 
     it("should include update_env_vars=true in request body when specified", async () => {
-      (mockClient.post as any).mockResolvedValue(mockProvisionResponse);
+      vi.mocked(mockClient.post).mockResolvedValue(mockProvisionResponse);
 
       const requestWithUpdateEnvVars = {
         ...mockProvisionRequest,
@@ -79,7 +77,7 @@ describe("provisionCvmComposeFileUpdate", () => {
     });
 
     it("should include update_env_vars=false in request body when specified", async () => {
-      (mockClient.post as any).mockResolvedValue(mockProvisionResponse);
+      vi.mocked(mockClient.post).mockResolvedValue(mockProvisionResponse);
 
       const requestWithUpdateEnvVars = {
         ...mockProvisionRequest,
@@ -95,7 +93,7 @@ describe("provisionCvmComposeFileUpdate", () => {
     });
 
     it("should include update_env_vars=null in request body when explicitly null", async () => {
-      (mockClient.post as any).mockResolvedValue(mockProvisionResponse);
+      vi.mocked(mockClient.post).mockResolvedValue(mockProvisionResponse);
 
       const requestWithUpdateEnvVars = {
         ...mockProvisionRequest,
@@ -111,7 +109,7 @@ describe("provisionCvmComposeFileUpdate", () => {
     });
 
     it("sends confirm_data_wipe as a top-level body field", async () => {
-      (mockClient.post as any).mockResolvedValue(mockProvisionResponse);
+      vi.mocked(mockClient.post).mockResolvedValue(mockProvisionResponse);
 
       await provisionCvmComposeFileUpdate(mockClient, {
         ...mockProvisionRequest,
@@ -128,8 +126,8 @@ describe("provisionCvmComposeFileUpdate", () => {
 
   describe("request validation", () => {
     it("should throw when cvm_id is missing", async () => {
-      const invalidRequest = { ...mockProvisionRequest };
-      delete invalidRequest.id;
+      const invalidRequest = { app_compose: mockAppCompose };
+      expect(invalidRequest).not.toHaveProperty("id");
 
       await expect(provisionCvmComposeFileUpdate(mockClient, invalidRequest)).rejects.toThrow();
     });
@@ -145,7 +143,7 @@ describe("provisionCvmComposeFileUpdate", () => {
 
     it("should validate response data with Zod schema", async () => {
       const invalidResponse = { invalid: "data" };
-      (mockClient.post as any).mockResolvedValue(invalidResponse);
+      vi.mocked(mockClient.post).mockResolvedValue(invalidResponse);
 
       await expect(provisionCvmComposeFileUpdate(mockClient, mockProvisionRequest)).rejects.toThrow();
     });
@@ -159,7 +157,7 @@ describe("provisionCvmComposeFileUpdate", () => {
         status: 400,
         detail: "Docker compose file is invalid",
       };
-      (mockClient.post as any).mockRejectedValue(error);
+      vi.mocked(mockClient.post).mockRejectedValue(error);
 
       await expect(provisionCvmComposeFileUpdate(mockClient, mockProvisionRequest)).rejects.toEqual(error);
     });
@@ -172,7 +170,7 @@ describe("provisionCvmComposeFileUpdate", () => {
         extra_field: "extra_value",
         future_feature: { nested: "data" },
       };
-      (mockClient.post as any).mockResolvedValue(responseWithExtraFields);
+      vi.mocked(mockClient.post).mockResolvedValue(responseWithExtraFields);
 
       const result = await provisionCvmComposeFileUpdate(mockClient, mockProvisionRequest);
 
@@ -182,7 +180,7 @@ describe("provisionCvmComposeFileUpdate", () => {
 
   describe("safeProvisionCvmComposeFileUpdate", () => {
     it("should return SafeResult on success", async () => {
-      (mockClient.post as any).mockResolvedValue(mockProvisionResponse);
+      vi.mocked(mockClient.post).mockResolvedValue(mockProvisionResponse);
 
       const result = await safeProvisionCvmComposeFileUpdate(mockClient, mockProvisionRequest);
 
@@ -193,25 +191,24 @@ describe("provisionCvmComposeFileUpdate", () => {
     });
 
     it("should return error result when API call fails", async () => {
-      const error = new Error("Server error");
-      (error as any).isRequestError = true;
-      (error as any).status = 500;
-      (error as any).detail = "Internal server error";
-      (mockClient.post as any).mockRejectedValue(error);
+      const error = new RequestError("Server error", {
+        status: 500,
+        detail: "Internal server error",
+      });
+      vi.mocked(mockClient.post).mockRejectedValue(error);
 
       const result = await safeProvisionCvmComposeFileUpdate(mockClient, mockProvisionRequest);
 
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.error.message).toBe("Server error");
-        if ("isRequestError" in result.error) {
-          expect(result.error.status).toBe(500);
-        }
+        assert.instanceOf(result.error, RequestError);
+        expect(result.error.status).toBe(500);
       }
     });
 
     it("should handle Zod validation errors", async () => {
-      (mockClient.post as any).mockResolvedValue({ invalid: "data" });
+      vi.mocked(mockClient.post).mockResolvedValue({ invalid: "data" });
 
       const result = await safeProvisionCvmComposeFileUpdate(mockClient, mockProvisionRequest);
 
@@ -222,8 +219,8 @@ describe("provisionCvmComposeFileUpdate", () => {
     });
 
     it("should return error when cvm_id is missing", async () => {
-      const invalidRequest = { ...mockProvisionRequest };
-      delete invalidRequest.id;
+      const invalidRequest = { app_compose: mockAppCompose };
+      expect(invalidRequest).not.toHaveProperty("id");
 
       const result = await safeProvisionCvmComposeFileUpdate(mockClient, invalidRequest);
 
@@ -240,10 +237,8 @@ describe("provisionCvmComposeFileUpdate", () => {
       };
 
       // Mock backend validation error
-      const error = new Error("Docker compose file is required");
-      (error as any).isRequestError = true;
-      (error as any).status = 400;
-      (mockClient.post as any).mockRejectedValue(error);
+      const error = new RequestError("Docker compose file is required", { status: 400 });
+      vi.mocked(mockClient.post).mockRejectedValue(error);
 
       const result = await safeProvisionCvmComposeFileUpdate(mockClient, invalidRequest);
 

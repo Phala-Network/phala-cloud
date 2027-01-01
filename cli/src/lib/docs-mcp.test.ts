@@ -1,5 +1,12 @@
-import { describe, expect, test } from "bun:test";
-import { normalizeDocPath, parseDocsFsOutput, shellQuote } from "./docs-mcp";
+import { describe, expect, spyOn, test } from "bun:test";
+import { docsGrepCommand } from "@/src/commands/docs/grep";
+import type { CommandContext } from "@/src/core/types";
+import {
+	callDocsTool,
+	normalizeDocPath,
+	parseDocsFsOutput,
+	shellQuote,
+} from "./docs-mcp";
 
 describe("parseDocsFsOutput", () => {
 	test("parses stdout-only output", () => {
@@ -57,5 +64,79 @@ describe("normalizeDocPath", () => {
 
 	test("drops anchors and query strings", () => {
 		expect(normalizeDocPath("/quickstart#step-2?x=1")).toBe("/quickstart");
+	});
+});
+
+describe("callDocsTool timeout handling", () => {
+	test("maps fetch TimeoutError to a deadline message using timeoutMs", async () => {
+		const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(
+			new DOMException("The operation timed out.", "TimeoutError"),
+		);
+		const options = {
+			url: "https://docs.example.test/mcp",
+			timeoutMs: 2000,
+		};
+		try {
+			await expect(
+				callDocsTool("docs_grep", { pattern: "x" }, options),
+			).rejects.toThrow("did not respond within 2s");
+			expect(fetchSpy).toHaveBeenCalledTimes(1);
+			const init = fetchSpy.mock.calls[0]?.[1];
+			expect(init?.signal).toBeInstanceOf(AbortSignal);
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
+});
+
+describe("docsGrepCommand ripgrep flags", () => {
+	test("passes flag-like pattern after -e separator", async () => {
+		const responseBody = JSON.stringify({
+			jsonrpc: "2.0",
+			id: 1,
+			result: { content: [{ type: "text", text: "match output\n" }] },
+		});
+		const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(responseBody, {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+		const stdoutSpy = spyOn(process.stdout, "write").mockImplementation(() => true);
+		const context: CommandContext = {
+			argv: [],
+			rawFlags: {},
+			rawPositionals: [],
+			cwd: "",
+			env: { PHALA_DOCS_MCP_URL: "https://docs.example.test/mcp" },
+			stdout: process.stdout,
+			stderr: process.stderr,
+			stdin: process.stdin,
+			projectConfig: {},
+			success: () => undefined,
+			fail: (message) => {
+				throw new Error(message);
+			},
+			failWithError: (error) => {
+				throw error;
+			},
+		};
+		try {
+			const exitCode = await docsGrepCommand.run(
+				{ pattern: "--include", files: false, json: false },
+				context,
+			);
+			const payload: unknown = JSON.parse(
+				String(fetchSpy.mock.calls[0]?.[1]?.body),
+			);
+			expect(exitCode).toBe(0);
+			expect(payload).toMatchObject({
+				params: { arguments: { command: "rg -Sn -e '--include' '/'" } },
+			});
+			expect(stdoutSpy).toHaveBeenCalledWith("match output\n");
+		} finally {
+			stdoutSpy.mockRestore();
+			fetchSpy.mockRestore();
+		}
 	});
 });

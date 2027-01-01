@@ -1,15 +1,16 @@
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { ApiCommandInput } from "../../src/commands/api/command";
 import {
 	buildApiRequestBody,
 	getApiMethodPositionUsageError,
 	resolveRequest,
 	runApiCommand,
 } from "../../src/commands/api/index";
-import type { ApiCommandInput } from "../../src/commands/api/command";
 import type { CommandContext } from "../../src/core/types";
+import * as credentials from "../../src/utils/credentials";
 
 function baseInput(overrides: Partial<ApiCommandInput> = {}): ApiCommandInput {
 	return {
@@ -51,6 +52,9 @@ function makeApiCommandContext(rawPositionals: string[]): {
 			},
 			success: () => {},
 			fail: () => {},
+			failWithError: (error) => {
+				throw error;
+			},
 		},
 		readStderr: () => stderr,
 	};
@@ -86,6 +90,60 @@ describe("getApiMethodPositionUsageError", () => {
 });
 
 describe("runApiCommand", () => {
+	test("sends GET filters by URL and preserves binary output", async () => {
+		using _auth = spyOn(credentials, "resolveAuth").mockReturnValue({
+			apiKey: "test-key",
+			bearerToken: null,
+			workspace: null,
+			baseURL: "https://example.test/api/v1",
+			profileName: "default",
+			profileSource: "default",
+			tokenSource: "flag",
+			apiPrefixSource: "env",
+		});
+		const transport: {
+			fetch: (...args: Parameters<typeof fetch>) => Promise<Response>;
+		} = globalThis;
+		const bytes = new Uint8Array([0, 255, 10, 128]);
+		using wire = spyOn(transport, "fetch").mockImplementation(
+			async () =>
+				new Response(bytes, {
+					headers: { "Content-Type": "application/octet-stream" },
+				}),
+		);
+
+		const invalid = makeApiCommandContext(["/exports"]);
+		const input = baseInput({
+			endpoint: "/exports",
+			field: ["owner=ops@example.test"],
+		});
+		expect(await runApiCommand(input, invalid.context)).toBe(1);
+		expect(invalid.readStderr()).toContain(
+			"GET does not support a request body",
+		);
+		expect(wire).not.toHaveBeenCalled();
+
+		const endpoint = "/exports?owner=ops@example.test";
+		const { context, readStderr } = makeApiCommandContext([endpoint]);
+		const chunks: Uint8Array[] = [];
+		using _stdout = spyOn(context.stdout, "write").mockImplementation(
+			(chunk: string | Uint8Array) => {
+				chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+				return true;
+			},
+		);
+		expect(await runApiCommand(baseInput({ endpoint }), context)).toBe(0);
+		expect(readStderr()).toBe("");
+		const requests = wire.mock.calls.map(([url, init]) => [
+			init?.method,
+			String(url),
+		]);
+		expect(requests).toEqual([
+			["GET", "https://example.test/api/v1/exports?owner=ops%40example.test"],
+		]);
+		expect(Buffer.concat(chunks)).toEqual(Buffer.from(bytes));
+	});
+
 	test("rejects method-before-endpoint usage before authentication", async () => {
 		const { context, readStderr } = makeApiCommandContext(["get", "/cvms"]);
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { assert, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Client, createClient } from "../../client";
 import { MAX_COMPOSE_PAYLOAD_BYTES } from "../../types/app_compose";
 import { provisionCvm, ProvisionCvmRequestSchema } from "./provision_cvm";
@@ -260,7 +260,8 @@ describe("ProvisionCvmRequestSchema", () => {
 
       expect(result.success).toBe(true);
       if (result.success) {
-        const composeFile = result.data.compose_file as Record<string, unknown>;
+        const composeFile = result.data.compose_file;
+        assert.isDefined(composeFile);
         expect(composeFile.local_key_provider_enabled).toBe(true);
         expect(composeFile.port_policy).toEqual({
           ports: [{ port: 8080, pp: true }],
@@ -312,21 +313,22 @@ describe("provisionCvm (wire-level)", () => {
     },
   } as const;
 
-  // Minimal response satisfying ProvisionCvmSchema (compose_hash is the only required field).
+  // Minimal response satisfying ProvisionCvmSchema.
   const mockResponse = { compose_hash: "0xabc", token: "prepare-token" };
 
   function getRequestBody(): Record<string, unknown> {
-    const calls = (mockClient.post as ReturnType<typeof vi.fn>).mock.calls;
+    const calls = vi.mocked(mockClient.post).mock.calls;
     expect(calls).toHaveLength(1);
+    assert.isDefined(calls[0]);
     const [path, body] = calls[0];
     expect(path).toBe("/cvms");
-    return body as Record<string, unknown>;
+    assert(body && typeof body === "object" && "name" in body);
+    return body;
   }
 
   beforeEach(() => {
-    mockClient = {
-      post: vi.fn().mockResolvedValue(mockResponse),
-    } as unknown as Client;
+    mockClient = createClient({ apiKey: "test-api-key" });
+    vi.spyOn(mockClient, "post").mockResolvedValue(mockResponse);
     warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
@@ -374,6 +376,7 @@ describe("provisionCvm (wire-level)", () => {
         mockResponse,
       );
       expect(fetch).toHaveBeenCalledTimes(1);
+      assert.isDefined(fetch.mock.calls[0]);
       const [, init] = fetch.mock.calls[0];
       expect(JSON.parse(String(init?.body)).gpu_rental).toEqual({});
     } finally {
@@ -418,7 +421,8 @@ describe("provisionCvm (wire-level)", () => {
       },
     });
 
-    const composeFile = getRequestBody().compose_file as Record<string, unknown>;
+    const composeFile = getRequestBody().compose_file;
+    assert(composeFile && typeof composeFile === "object" && "init_script" in composeFile);
     expect(composeFile.init_script).toEqual(["echo one", "echo two"]);
   });
 

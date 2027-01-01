@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { assert, describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from "vitest";
 import { Client } from "../../client";
 import {
   watchCvmState,
@@ -13,14 +13,11 @@ function createSSEStream(messages: Array<{ event: string; data: string }>) {
   const encoder = new TextEncoder();
   let messageIndex = 0;
 
-  return new ReadableStream({
-    start(controller) {
-      // Store controller for external control
-      (this as any).controller = controller;
-    },
+  return new ReadableStream<Uint8Array>({
     pull(controller) {
       if (messageIndex < messages.length) {
         const msg = messages[messageIndex++];
+        assert.isDefined(msg);
         const sseMessage = `event: ${msg.event}\ndata: ${msg.data}\n\n`;
         controller.enqueue(encoder.encode(sseMessage));
       } else {
@@ -55,7 +52,7 @@ function createControllableStream() {
 
 describe("watchCvmState", () => {
   let client: Client;
-  let nativeMock: ReturnType<typeof vi.fn>;
+  let nativeMock: MockInstance<Client["raw"]["native"]>;
 
   beforeEach(() => {
     client = new Client({
@@ -64,8 +61,7 @@ describe("watchCvmState", () => {
     });
 
     // Mock client.raw.native()
-    nativeMock = vi.fn();
-    client.raw.native = nativeMock as any;
+    nativeMock = vi.spyOn(client.raw, "native");
   });
 
   afterEach(() => {
@@ -81,10 +77,7 @@ describe("watchCvmState", () => {
       { event: "complete", data: JSON.stringify({ status: "running", elapsed: 10.5, target: "running" }) },
     ]);
 
-    nativeMock.mockResolvedValue({
-      ok: true,
-      body: stream,
-    });
+    nativeMock.mockResolvedValue(new Response(stream));
 
     const result = await watchCvmState(
       client,
@@ -101,6 +94,9 @@ describe("watchCvmState", () => {
 
     expect(result?.status).toBe("running");
     expect(events).toHaveLength(3);
+    assert.isDefined(events[0]);
+    assert.isDefined(events[1]);
+    assert.isDefined(events[2]);
     expect(events[0].type).toBe("state");
     expect(events[1].type).toBe("state");
     expect(events[2].type).toBe("complete");
@@ -117,14 +113,14 @@ describe("watchCvmState", () => {
         const stream = createSSEStream([
           { event: "timeout", data: JSON.stringify({ error: "Timeout", elapsed: 60, target: "running" }) },
         ]);
-        return Promise.resolve({ ok: true, body: stream });
+        return Promise.resolve(new Response(stream));
       } else {
         // Second attempt - success
         const stream = createSSEStream([
           { event: "state", data: JSON.stringify({ status: "running", derived_status: "running" }) },
           { event: "complete", data: JSON.stringify({ status: "running", elapsed: 5, target: "running" }) },
         ]);
-        return Promise.resolve({ ok: true, body: stream });
+        return Promise.resolve(new Response(stream));
       }
     });
 
@@ -152,9 +148,9 @@ describe("watchCvmState", () => {
     const controller = new AbortController();
 
     // Mock to reject when aborted
-    nativeMock.mockImplementation((url, options) => {
-      return new Promise((resolve, reject) => {
-        const signal = options?.signal as AbortSignal;
+    nativeMock.mockImplementation((_url, options) => {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = options?.signal;
         if (signal) {
           signal.addEventListener("abort", () => {
             reject(new Error("The operation was aborted"));
@@ -186,7 +182,7 @@ describe("watchCvmState", () => {
       const stream = createSSEStream([
         { event: "timeout", data: JSON.stringify({ error: "Timeout", elapsed: 60, target: "running" }) },
       ]);
-      return Promise.resolve({ ok: true, body: stream });
+      return Promise.resolve(new Response(stream));
     });
 
     const promise = watchCvmState(
@@ -229,10 +225,7 @@ describe("watchCvmState", () => {
       { event: "complete", data: JSON.stringify({ status: "stopped", elapsed: 0, target: "stopped" }) },
     ]);
 
-    nativeMock.mockResolvedValue({
-      ok: true,
-      body: stream,
-    });
+    nativeMock.mockResolvedValue(new Response(stream));
 
     await watchCvmState(client, {
       id: "cvm-456",
@@ -243,6 +236,7 @@ describe("watchCvmState", () => {
 
     // Check that native was called with correct URL and options
     expect(nativeMock).toHaveBeenCalled();
+    assert.isDefined(nativeMock.mock.calls[0]);
     const [url, options] = nativeMock.mock.calls[0];
 
     // Check URL contains path and query parameters
@@ -252,6 +246,7 @@ describe("watchCvmState", () => {
     expect(url).toContain("timeout=120");
 
     // Check headers
+    assert(options?.headers && "Accept" in options.headers);
     expect(options.headers["Accept"]).toBe("text/event-stream");
   });
 });

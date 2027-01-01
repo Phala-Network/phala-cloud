@@ -1,5 +1,4 @@
-import type { Address, Hex } from "viem";
-import type { Chain } from "viem";
+import type { Address, Chain, Hex } from "viem";
 import { z } from "zod";
 import { SUPPORTED_CHAINS } from "./supported_chains";
 
@@ -12,12 +11,12 @@ const KmsInfoBaseSchema = z
     chain_id: z.number().nullable(),
     kms_contract_address: z
       .string()
-      .nullable()
-      .transform((val) => val as Address),
+      .transform((val) => val as Address)
+      .nullable(),
     gateway_app_id: z
       .string()
-      .nullable()
-      .transform((val) => val as Hex),
+      .transform((val) => val as Hex)
+      .nullable(),
     k256_pubkey: z.string().nullable().optional(),
     block_tag: z.string().nullable().optional(),
     finality_eta_seconds: z.number().int().nullable().optional(),

@@ -1,12 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
-import type { Client } from "../../client";
+import { assert, describe, expect, it, vi } from "vitest";
+import { Client } from "../../client";
 import { putCvmInitScripts } from "./put_cvm_init_scripts";
 
 describe("putCvmInitScripts", () => {
   it("sends PUT /cvms/{id}/init-scripts", async () => {
-    const mockClient = {
-      put: vi.fn().mockResolvedValue({ correlation_id: "corr-1", status: "in_progress" }),
-    } as unknown as Client;
+    const mockClient = new Client({ apiKey: "test-api-key" });
+    vi.spyOn(mockClient, "put").mockResolvedValue({ correlation_id: "corr-1", status: "in_progress" });
 
     const result = await putCvmInitScripts(mockClient, {
       id: "my-cvm",
@@ -21,14 +20,14 @@ describe("putCvmInitScripts", () => {
   });
 
   it("allows an empty list to clear scripts", async () => {
-    const mockClient = {
-      put: vi.fn().mockResolvedValue({ status: "no_change" }),
-    } as unknown as Client;
+    const mockClient = new Client({ apiKey: "test-api-key" });
+    vi.spyOn(mockClient, "put").mockResolvedValue({ status: "no_change" });
 
     const result = await putCvmInitScripts(mockClient, { id: "my-cvm", scripts: [] });
 
     expect(mockClient.put).toHaveBeenCalledWith("/cvms/my-cvm/init-scripts", { scripts: [] });
     expect(result.requiresOnChainHash).toBe(false);
+    assert("correlationId" in result);
     expect(result.correlationId).toBe("");
   });
 });

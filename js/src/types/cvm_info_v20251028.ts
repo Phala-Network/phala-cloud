@@ -124,7 +124,10 @@ export const CvmDetailV20251028Schema = z.object({
   contract_address: z.string().optional().nullable(),
   deployer_address: z.string().optional().nullable(),
   scheduled_delete_at: z.string().optional().nullable(),
-  public_urls: z.array(CvmNetworkUrlsV20251028Schema).optional().default([]),
+  public_urls: z
+    .array(CvmNetworkUrlsV20251028Schema)
+    .nullish()
+    .transform((urls) => urls ?? []),
   gateway_domain: z.string().optional().nullable(),
   machine_info: MachineInfoV20251028Schema.optional().nullable(),
   updated_at: z.string().optional().nullable(),

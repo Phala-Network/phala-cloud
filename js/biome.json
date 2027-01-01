@@ -35,6 +35,10 @@
   "javascript": { "formatter": { "quoteStyle": "double" } },
   "overrides": [
     {
+      "includes": ["src/**/*.ts"],
+      "linter": { "rules": { "correctness": { "noUndeclaredDependencies": "error" } } }
+    },
+    {
       "includes": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
       "linter": {
         "rules": {

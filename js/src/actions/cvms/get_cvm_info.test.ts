@@ -1,14 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createClient } from "../../client";
-import {
-  getCvmInfo,
-  safeGetCvmInfo,
-  type GetCvmInfoResponse,
-} from "./get_cvm_info";
-import type { CvmDetailV20251028 } from "../../types/cvm_info_v20251028";
+import { assert, describe, it, expect, vi, beforeEach, type MockInstance } from "vitest";
+import { type z, ZodError } from "zod";
+import { type Client, createClient } from "../../client";
+import { getCvmInfo, safeGetCvmInfo } from "./get_cvm_info";
+import type { CvmDetailV20251028Schema } from "../../types/cvm_info_v20251028";
 
 // Mock response data matching the CvmDetailV20251028Schema structure
-const mockCvmInfoData: CvmDetailV20251028 = {
+const mockCvmInfoData: z.input<typeof CvmDetailV20251028Schema> = {
   id: 123,
   name: "test-cvm",
   status: "running",
@@ -41,7 +38,7 @@ const mockCvmInfoData: CvmDetailV20251028 = {
     version: "1.0.0",
     chain_id: 1,
     kms_contract_address: "0x1234567890123456789012345678901234567890",
-    gateway_app_id: "gateway-123",
+    gateway_app_id: "0x1234567890abcdef1234567890abcdef12345678",
   },
   contract_address: "0x9876543210987654321098765432109876543210",
   deployer_address: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
@@ -56,9 +53,8 @@ const mockCvmInfoData: CvmDetailV20251028 = {
 };
 
 describe("getCvmInfo", () => {
-  let client: ReturnType<typeof createClient>;
-  let mockSafeGet: any;
-  let mockGet: any;
+  let client: Client<"2025-10-28">;
+  let mockGet: MockInstance<typeof client.get>;
 
   beforeEach(() => {
     // Use v20251028 version since mock data is in that format
@@ -67,8 +63,7 @@ describe("getCvmInfo", () => {
       baseURL: "https://api.test.com",
       version: "2025-10-28",
     });
-    mockSafeGet = vi.spyOn(client, "safeGet");
-    mockGet = vi.spyOn(client, "get");
+    mockGet = vi.spyOn(client, "get").mockResolvedValue(undefined);
   });
 
   describe("API routing & basic success", () => {
@@ -79,7 +74,16 @@ describe("getCvmInfo", () => {
 
       expect(mockGet).toHaveBeenCalledWith("/cvms/test-cvm-id");
       expect(result).toMatchObject(mockCvmInfoData);
-      expect((result as CvmDetailV20251028).name).toBe("test-cvm");
+      expect(result.name).toBe("test-cvm");
+      expect(result.managed_env).toBe(false);
+    });
+
+    it("preserves top-level instance_type in 2025-10-28 CVM detail", async () => {
+      mockGet.mockResolvedValue({ ...mockCvmInfoData, instance_type: "tdx.medium" });
+
+      const result = await getCvmInfo(client, { id: "test-cvm-id" });
+
+      expect(result).toHaveProperty("instance_type", "tdx.medium");
     });
 
     it("should call correct endpoint with uuid", async () => {
@@ -190,7 +194,7 @@ describe("getCvmInfo", () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data).toMatchObject(mockCvmInfoData);
-        expect((result.data as CvmDetailV20251028).name).toBe("test-cvm");
+        expect(result.data.name).toBe("test-cvm");
       }
     });
 
@@ -198,7 +202,7 @@ describe("getCvmInfo", () => {
       const result = await safeGetCvmInfo(client, {});
       expect(result.success).toBe(false);
       if (!result.success) {
-        // @ts-expect-error: issues is not defined on RequestError
+        assert.instanceOf(result.error, ZodError);
         expect(result.error.issues).toBeDefined();
       }
     });

@@ -43,11 +43,11 @@ describe("getCvmComposeFile E2E", () => {
     }
 
     try {
-      const result = await getCvmComposeFile(client, { cvm_id: testCvmId });
+      const result = await getCvmComposeFile(client, { id: testCvmId });
 
       // Assert main fields are present
       expect(typeof result.docker_compose_file).toBe("string");
-      expect(result.docker_compose_file.length).toBeGreaterThan(0);
+      expect(result.docker_compose_file?.length).toBeGreaterThan(0);
 
       // Validate with schema
       const validationResult = CvmComposeFileSchema.safeParse(result);
@@ -69,14 +69,14 @@ describe("getCvmComposeFile E2E", () => {
       return; // Skip test
     }
 
-    const result = await safeGetCvmComposeFile(client, { cvm_id: testCvmId });
+    const result = await safeGetCvmComposeFile(client, { id: testCvmId });
 
     if (result.success) {
       expect(typeof result.data.docker_compose_file).toBe("string");
-      expect(result.data.docker_compose_file.length).toBeGreaterThan(0);
+      expect(result.data.docker_compose_file?.length).toBeGreaterThan(0);
     } else {
       // Handle expected errors
-      if ("isRequestError" in result.error) {
+      if ("status" in result.error) {
         if (result.error.status === 404) {
           console.warn("Test CVM not found - this is expected in E2E testing");
           expect(result.error.status).toBe(404);
@@ -97,7 +97,7 @@ describe("getCvmComposeFile E2E", () => {
       }
 
       try {
-        await getCvmComposeFile(client, { cvm_id: "invalid-cvm-id" });
+        await getCvmComposeFile(client, { id: "invalid-cvm-id" });
         // If no error is thrown, that's unexpected for an invalid ID
       } catch (error: any) {
         expect(error.status).toBe(400);
@@ -115,7 +115,7 @@ describe("getCvmComposeFile E2E", () => {
       const invalidClient = createClient({ apiKey: "invalid-api-key" });
 
       try {
-        await getCvmComposeFile(invalidClient, { cvm_id: testCvmId });
+        await getCvmComposeFile(invalidClient, { id: testCvmId });
         // If no error is thrown, that's unexpected for invalid auth
       } catch (error: any) {
         expect(error.status).toBe(401);
@@ -130,7 +130,7 @@ describe("getCvmComposeFile E2E", () => {
       }
 
       try {
-        await getCvmComposeFile(client, { cvm_id: "non-existent-cvm-999999" });
+        await getCvmComposeFile(client, { id: "non-existent-cvm-999999" });
         // If no error is thrown, that's unexpected for non-existent CVM
       } catch (error: any) {
         expect(error.status).toBe(404);
@@ -144,11 +144,11 @@ describe("getCvmComposeFile E2E", () => {
         return; // Skip test
       }
 
-      const result = await safeGetCvmComposeFile(client, { cvm_id: "non-existent-cvm-999999" });
+      const result = await safeGetCvmComposeFile(client, { id: "non-existent-cvm-999999" });
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        if ("isRequestError" in result.error) {
+        if ("status" in result.error) {
           expect(result.error.status).toBeGreaterThanOrEqual(400);
           expect(result.error.status).toBeLessThanOrEqual(500);
           expect(result.error.detail).toBeDefined();
@@ -166,7 +166,7 @@ describe("getCvmComposeFile E2E", () => {
     }
 
     try {
-      const result = await getCvmComposeFile(client, { cvm_id: testCvmId, schema: false });
+      const result = await getCvmComposeFile(client, { id: testCvmId }, { schema: false });
       
       // Should return raw data without validation
       expect(result).toBeDefined();

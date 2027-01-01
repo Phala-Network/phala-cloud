@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import shared from "../../test-vectors/cvm_responses.json";
 import type { Client } from "./client";
+import { createClient } from "./create-client";
+import { LooseAppComposeSchema } from "./types/app_compose";
 import { CreateAppInstanceRequestSchema, createAppInstance } from "./actions/apps/create_app_instance";
 import { GetCvmListRequestSchema } from "./actions/cvms/get_cvm_list";
 import { PatchCvmRequestSchema, patchCvm } from "./actions/cvms/patch_cvm";
@@ -40,6 +43,29 @@ const replica = {
 };
 
 describe("schema sync", () => {
+  it("preserves shared CVM responses through the public client", async ({ onTestFinished }) => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(shared.detail))
+      .mockResolvedValueOnce(Response.json(shared.replica))
+      .mockResolvedValueOnce(Response.json(shared.snp_attestation));
+    onTestFinished(() => fetch.mockRestore());
+    const client = createClient({ baseURL: "https://example.test" });
+    const detail = await client.getCvmInfo({ id: shared.detail.id, include_compose: true });
+    expect(detail).toMatchObject(shared.detail);
+
+    const compose = LooseAppComposeSchema.parse(detail.compose_file);
+    expect(compose).toEqual(shared.detail.compose_file);
+    const provision = ProvisionCvmRequestSchema.parse({ name: detail.name, compose_file: compose });
+    expect(provision.compose_file).toEqual(shared.detail.compose_file);
+
+    const instance = await client.createAppInstance({ appId: shared.detail.app_id });
+    expect(instance).toMatchObject(shared.replica);
+
+    const report = await client.getCvmAttestation({ id: shared.detail.id });
+    expect(report).toEqual(shared.snp_attestation);
+  });
+
   it("accepts CVM list filters the API already reads", () => {
     const parsed = GetCvmListRequestSchema.parse({
       search: "web",

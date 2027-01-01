@@ -1,7 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { assert, describe, it, expect, vi, beforeEach } from "vitest";
 import { patchCvm, safePatchCvm, PatchCvmRequestSchema } from "./patch_cvm";
 import { PhalaCloudError } from "../../utils/errors";
-import type { Client } from "../../client";
+import { Client } from "../../client";
 
 function make465Error() {
   return new PhalaCloudError("Compose hash registration required", {
@@ -35,9 +35,8 @@ describe("patchCvm", () => {
   let mockClient: Client;
 
   beforeEach(() => {
-    mockClient = {
-      patch: vi.fn(),
-    } as unknown as Client;
+    mockClient = new Client({ apiKey: "test-api-key" });
+    vi.spyOn(mockClient, "patch").mockResolvedValue(undefined);
   });
 
   describe("PatchCvmRequestSchema", () => {
@@ -67,7 +66,7 @@ describe("patchCvm", () => {
 
   describe("patchCvm action", () => {
     it("should accept no_change without correlation_id", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         status: "no_change",
         message: "Compose configuration unchanged",
       });
@@ -84,7 +83,7 @@ describe("patchCvm", () => {
     });
 
     it("exposes the prepared compose hash fields", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         status: "prepared",
         message: "Prepared. Nothing was applied.",
         correlation_id: "",
@@ -113,7 +112,7 @@ describe("patchCvm", () => {
     });
 
     it("preserves an explicit empty pre-launch script in the request body", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -128,7 +127,7 @@ describe("patchCvm", () => {
     });
 
     it("sends gpus in the backend GpuConfig shape and instance_type", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -151,7 +150,7 @@ describe("patchCvm", () => {
     });
 
     it("sends the compose merge patch, init_scripts and confirm_data_wipe", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -184,7 +183,7 @@ describe("patchCvm", () => {
     });
 
     it("sends the gpu_policy object exactly as given", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
       const gpuPolicy = { allow_devtools: true, attest_gpu: false };
@@ -202,7 +201,7 @@ describe("patchCvm", () => {
     });
 
     it("sends gpu_policy: null to reset the policy", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -219,7 +218,7 @@ describe("patchCvm", () => {
     });
 
     it("does not add gpu_policy to the body when it is not set", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -228,9 +227,16 @@ describe("patchCvm", () => {
         compose: { requirements: { health_check: true } },
       });
 
-      const body = (mockClient.patch as ReturnType<typeof vi.fn>).mock.calls[0][1];
-      expect(body.compose.requirements).toEqual({ health_check: true });
-      expect("gpu_policy" in body.compose.requirements).toBe(false);
+      const call = vi.mocked(mockClient.patch).mock.calls[0];
+      assert.isDefined(call);
+      const [, body] = call;
+      assert(body && typeof body === "object" && "compose" in body);
+      const { compose } = body;
+      assert(compose && typeof compose === "object" && "requirements" in compose);
+      const { requirements } = compose;
+      assert(requirements && typeof requirements === "object");
+      expect(requirements).toEqual({ health_check: true });
+      expect("gpu_policy" in requirements).toBe(false);
     });
 
     it("rejects a gpu_policy key of the wrong type before sending", () => {
@@ -242,7 +248,7 @@ describe("patchCvm", () => {
     });
 
     it("sends an init script name it does not know without rejecting it", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -259,7 +265,7 @@ describe("patchCvm", () => {
     it.each([{ restrict_mode: true }, { ports: [{ port: 443 }] }])(
       "sends compose.port_policy %j without the defaulted fields",
       async (port_policy) => {
-        (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+        vi.mocked(mockClient.patch).mockResolvedValue({
           correlation_id: "corr-123",
         });
 
@@ -280,7 +286,7 @@ describe("patchCvm", () => {
     });
 
     it("sends X-Prepare-Only and keeps prepareOnly out of the body", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -294,7 +300,7 @@ describe("patchCvm", () => {
     });
 
     it("should return accepted result on 202", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -315,7 +321,7 @@ describe("patchCvm", () => {
     });
 
     it("should return hash-required result on 465", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockRejectedValue(make465Error());
+      vi.mocked(mockClient.patch).mockRejectedValue(make465Error());
 
       const result = await patchCvm(mockClient, {
         id: "test-cvm-id",
@@ -337,7 +343,7 @@ describe("patchCvm", () => {
         statusText: "Not Found",
         detail: "CVM not found",
       });
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockRejectedValue(error);
+      vi.mocked(mockClient.patch).mockRejectedValue(error);
 
       await expect(
         patchCvm(mockClient, { id: "test-cvm-id", docker_compose_file: "version: '3'" }),
@@ -347,7 +353,7 @@ describe("patchCvm", () => {
 
   describe("safePatchCvm", () => {
     it("should return success for accepted result", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      vi.mocked(mockClient.patch).mockResolvedValue({
         correlation_id: "corr-123",
       });
 
@@ -363,7 +369,7 @@ describe("patchCvm", () => {
     });
 
     it("should return success for 465 hash-required result", async () => {
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockRejectedValue(make465Error());
+      vi.mocked(mockClient.patch).mockRejectedValue(make465Error());
 
       const result = await safePatchCvm(mockClient, {
         id: "test-cvm-id",
@@ -382,7 +388,7 @@ describe("patchCvm", () => {
         statusText: "Not Found",
         detail: "CVM not found",
       });
-      (mockClient.patch as ReturnType<typeof vi.fn>).mockRejectedValue(error);
+      vi.mocked(mockClient.patch).mockRejectedValue(error);
 
       const result = await safePatchCvm(mockClient, {
         id: "test-cvm-id",
@@ -393,7 +399,7 @@ describe("patchCvm", () => {
     });
 
     it("should return error for invalid request", async () => {
-      const result = await safePatchCvm(mockClient, { id: "" } as never);
+      const result = await safePatchCvm(mockClient, { id: "" });
 
       expect(result.success).toBe(false);
     });

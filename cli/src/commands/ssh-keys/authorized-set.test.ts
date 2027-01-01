@@ -7,6 +7,7 @@ import {
 	printRestartHint,
 	sameKeyIds,
 } from "./authorized-set";
+import { sshKeysRemoveCommandSchema } from "./remove/command";
 
 const alice: CvmSshKey = {
 	id: "sshkey_a",
@@ -94,5 +95,14 @@ describe("printRestartHint", () => {
 		expect(
 			printed({ ssh_access_mode: "certificate", has_custom_ca: true }, false),
 		).toEqual([OWN_CA_ACCESS]);
+	});
+});
+
+describe("sshKeysRemoveCommandSchema keyId", () => {
+	test("allows an omitted keyId and rejects a numeric keyId", () => {
+		expect(sshKeysRemoveCommandSchema.safeParse({}).success).toBe(true);
+		expect(sshKeysRemoveCommandSchema.safeParse({ keyId: 123 }).success).toBe(
+			false,
+		);
 	});
 });

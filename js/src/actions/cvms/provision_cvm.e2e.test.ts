@@ -111,7 +111,7 @@ describe.skipIf(skipIntegrationTests)("provisionCvm Integration Tests", () => {
       expect(result.data).toHaveProperty("compose_hash");
       console.log("✅ safeProvisionCvm result:", result.data);
     } else {
-      if ("isRequestError" in result.error) {
+      if ("status" in result.error) {
         expect(result.error.status).toBeGreaterThanOrEqual(400);
         expect(result.error.status).toBeLessThanOrEqual(500);
         expect(
@@ -119,14 +119,14 @@ describe.skipIf(skipIntegrationTests)("provisionCvm Integration Tests", () => {
           (Array.isArray(result.error.detail) && result.error.detail.length > 0)
         ).toBe(true);
         if (Array.isArray(result.error.detail)) {
-          console.warn("safeProvisionCvm error details:", result.error.detail.map((d: any) => d.msg).join("; "));
+          console.warn("safeProvisionCvm error details:", result.error.detail.map((d) => d.msg).join("; "));
         } else {
           console.warn(
             `safeProvisionCvm error: [${result.error.status}] ${result.error.detail || result.error.message}`,
             result.error.data || result.error
           );
         }
-      } else if (result.error && result.error.issues) {
+      } else if ("issues" in result.error) {
         console.warn("safeProvisionCvm validation error:", result.error.issues);
       } else {
         console.warn("safeProvisionCvm unknown error:", result.error);

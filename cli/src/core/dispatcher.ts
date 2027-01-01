@@ -1,26 +1,26 @@
-import { selectCvm } from "@/src/api/cvms";
 import {
-	type CliErrorAuthScope,
-	buildJsonCliError,
-	normalizeCliError,
-	renderHumanCliError,
-} from "@/src/utils/logger";
-import { resolveAuthForContext } from "@/src/lib/client";
-import { getProjectConfig } from "@/src/utils/project-config";
-import {
-	type CvmIdInput,
 	ApiVersionDateSchema,
+	type CvmIdInput,
 	SUPPORTED_API_VERSIONS,
 } from "@phala/cloud";
 import chalk from "chalk";
 import { ZodError } from "zod";
+import { selectCvm } from "@/src/api/cvms";
+import { resolveAuthForContext } from "@/src/lib/client";
+import {
+	buildJsonCliError,
+	type CliErrorAuthScope,
+	normalizeCliError,
+	renderHumanCliError,
+} from "@/src/utils/logger";
+import { getProjectConfig } from "@/src/utils/project-config";
 import { isKnownApiVersion, setApiVersionOverride } from "./api-version";
 import { formatCommandHelp, formatGlobalHelp, formatGroupHelp } from "./help";
 import { buildCommandSchemaInput } from "./input-builder";
 import { setJsonMode } from "./json-mode";
 import { hoistLeadingGlobalOptions, parseCommandArguments } from "./parser";
 import type { CommandRegistry } from "./registry";
-import type { CommandContext, CommandDefinition } from "./types";
+import type { CommandContext } from "./types";
 import { checkForUpdates, getCachedUpdateNotice } from "./update-check";
 
 export interface DispatchOptions {
@@ -411,7 +411,7 @@ export async function dispatchCommand(
 							{
 								success: false,
 								error: message,
-								...(details && { details }),
+								...(details ? { details } : {}),
 							},
 							null,
 							2,
@@ -604,7 +604,7 @@ function handleGlobalRequest(options: GlobalRequestOptions): number {
 
 		const unknown = parsed.positionals.join(" ");
 		stderr.write(
-			`Unknown command \"${unknown}\". Run \`${executableName} --help\` for a list of commands.\n`,
+			`Unknown command "${unknown}". Run \`${executableName} --help\` for a list of commands.\n`,
 		);
 		return 1;
 	} catch (error) {
@@ -680,7 +680,7 @@ function handleGroupRequest(options: GroupRequestOptions): number {
 		const unknown = parsed.positionals.join(" ");
 		const groupName = groupPath.join(" ");
 		stderr.write(
-			`Unknown subcommand \"${unknown}\" for \"${groupName}\". Run \`${executableName} ${groupName} --help\` for a list of subcommands.\n`,
+			`Unknown subcommand "${unknown}" for "${groupName}". Run \`${executableName} ${groupName} --help\` for a list of subcommands.\n`,
 		);
 		return 1;
 	} catch (error) {
@@ -709,16 +709,15 @@ function formatValidationError(error: ZodError): string {
 		return `${error.message}\n`;
 	}
 	const path = firstIssue.path.length > 0 ? firstIssue.path.join(".") : "input";
-	return `Invalid value for \"${path}\": ${firstIssue.message}\n`;
+	return `Invalid value for "${path}": ${firstIssue.message}\n`;
 }
 
 function isArgError(error: unknown): error is Error & { code?: string } {
 	return (
 		error instanceof Error &&
-		Object.prototype.hasOwnProperty.call(error, "code") &&
-		// @ts-ignore -- arg uses ERR_UNKNOWN_OPTION and friends
-		// biome-ignore lint/suspicious/noExplicitAny: arg library error type
-		typeof (error as any).code === "string"
+		Object.hasOwn(error, "code") &&
+		"code" in error &&
+		typeof error.code === "string"
 	);
 }
 

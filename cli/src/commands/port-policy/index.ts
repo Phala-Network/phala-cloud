@@ -8,6 +8,7 @@ import {
 	getCvmInfo,
 	patchCvm,
 } from "@phala/cloud";
+import { ZodError } from "zod";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
 import { type CliApiClient, getClient } from "@/src/lib/client";
@@ -42,7 +43,6 @@ import {
 } from "@/src/utils/finality";
 import { normalizeCliError } from "@/src/utils/logger";
 import { formatZodIssues } from "@/src/utils/validation";
-import { ZodError } from "zod";
 import {
 	allowMeta,
 	allowSchema,
@@ -107,7 +107,14 @@ async function showAppPolicies(
 ): Promise<void> {
 	const appId = rawAppId.replace(/^(app_|0x)/i, "");
 	const instances = await getAppCvms(client, { appId });
-	const reads = [];
+	type Instance = (typeof instances)[number];
+	const reads: (
+		| { read: PolicyRead; row: ReturnType<typeof printablePolicy> }
+		| {
+				read: undefined;
+				row: Pick<Instance, "id" | "name" | "vm_uuid"> & { error: string };
+		  }
+	)[] = [];
 	for (const { vm_uuid, id, name } of instances) {
 		try {
 			if (!vm_uuid) throw new Error("This instance has no VM UUID yet.");

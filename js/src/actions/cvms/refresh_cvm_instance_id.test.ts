@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "../../client";
+import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { type Client, createClient } from "../../client";
 import {
   refreshCvmInstanceId,
   safeRefreshCvmInstanceId,
@@ -29,8 +29,8 @@ describe("refreshCvmInstanceId", () => {
   };
 
   describe("v20260522 (hashid CVM IDs)", () => {
-    let client: ReturnType<typeof createClient>;
-    let mockPatch: ReturnType<typeof vi.spyOn>;
+    let client: Client<"2026-05-22">;
+    let mockPatch: MockInstance<Client["patch"]>;
 
     beforeEach(() => {
       client = createClient({
@@ -81,8 +81,8 @@ describe("refreshCvmInstanceId", () => {
   });
 
   describe("v20260121 (numeric CVM IDs — returns 0 sentinel)", () => {
-    let client: ReturnType<typeof createClient>;
-    let mockPatch: ReturnType<typeof vi.spyOn>;
+    let client: Client<"2026-01-21">;
+    let mockPatch: MockInstance<Client["patch"]>;
 
     beforeEach(() => {
       client = createClient({

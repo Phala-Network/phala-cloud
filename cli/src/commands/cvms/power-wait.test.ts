@@ -21,9 +21,19 @@ const vm = {
 };
 const safeStopCvm = mock(() => Promise.resolve({ success: true, data: vm }));
 const safeStartCvm = mock(() => Promise.resolve({ success: true, data: vm }));
+const safeRestartCvm = mock(() => Promise.resolve({ success: true, data: vm }));
+const waitForCvmReady = mock((..._args: unknown[]) => Promise.resolve());
 const getClient = mock(() => Promise.resolve({}));
 const safeGetCvmInfo = mock((..._args: unknown[]) =>
-	Promise.resolve<{ success: boolean; data?: { status: string } }>({
+	Promise.resolve<{
+		success: boolean;
+		data?: {
+			status: string;
+			id?: string;
+			vm_uuid?: string | null;
+			progress?: { target: string };
+		};
+	}>({
 		success: true,
 		data: { status: "confirmed" },
 	}),
@@ -34,13 +44,19 @@ mock.module("@phala/cloud", () => ({
 	...realCloud,
 	safeStopCvm,
 	safeStartCvm,
+	safeRestartCvm,
 	safeGetCvmInfo,
 }));
 mock.module("@/src/lib/client", () => ({ ...realClient, getClient }));
-mock.module("@/src/utils/cvms", () => ({ ...realCvms, waitForCvmPowerChange }));
+mock.module("@/src/utils/cvms", () => ({
+	...realCvms,
+	waitForCvmPowerChange,
+	waitForCvmReady,
+}));
 
 const { cvmsStopCommand } = await import("./stop/index");
 const { cvmsStartCommand } = await import("./start/index");
+const { cvmsRestartCommand } = await import("./restart/index");
 
 function makeContext(
 	success: (data: unknown) => void = () => {},
@@ -71,8 +87,32 @@ afterAll(() => {
 
 beforeEach(() => {
 	waitForCvmPowerChange.mockClear();
+	waitForCvmReady.mockClear();
 	safeGetCvmInfo.mockClear();
 });
+
+test.each([
+	{ uuid: null, expected: "cvm_42" },
+	{ uuid: "vm-uuid", expected: "vm-uuid" },
+])(
+	"restart waits on $expected during another operation",
+	async ({ uuid, expected }) => {
+		safeGetCvmInfo.mockResolvedValueOnce({
+			success: true,
+			data: {
+				id: "cvm_42",
+				vm_uuid: uuid,
+				status: "starting",
+				progress: { target: "running" },
+			},
+		});
+		const context = makeContext();
+		const code = await cvmsRestartCommand.run({ interactive: false }, context);
+		expect(code).toBe(0);
+		expect(waitForCvmReady).toHaveBeenCalledTimes(1);
+		expect(waitForCvmReady.mock.calls[0]?.[0]).toBe(expected);
+	},
+);
 
 describe.each([
 	["stop", cvmsStopCommand, "Stop"],

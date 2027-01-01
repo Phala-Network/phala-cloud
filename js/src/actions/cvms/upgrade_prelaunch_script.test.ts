@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { assert, describe, it, expect, beforeEach, vi, type MockInstance } from "vitest";
 import { createClient } from "../../client";
 import { PhalaCloudError } from "../../utils/errors";
 import { upgradePreLaunchScript } from "./upgrade_prelaunch_script";
 
 describe("upgradePreLaunchScript", () => {
   let client: ReturnType<typeof createClient>;
-  let mockPost: ReturnType<typeof vi.spyOn>;
+  let mockPost: MockInstance<typeof client.post>;
 
   beforeEach(() => {
     client = createClient({ apiKey: "test-api-key", baseURL: "https://api.test.com" });
@@ -61,6 +61,7 @@ describe("upgradePreLaunchScript", () => {
   it("maps a 465 StructuredError into precondition_required", async () => {
     const err = new PhalaCloudError("Compose hash registration required", {
       status: 465,
+      statusText: "Hash Registration Required",
       detail: {
         message: "Compose hash registration required",
         details: [
@@ -87,15 +88,14 @@ describe("upgradePreLaunchScript", () => {
     const result = await upgradePreLaunchScript(client, { id: "cvm-3" });
 
     expect(result.status).toBe("precondition_required");
-    if (result.status === "precondition_required") {
-      expect(result.compose_hash).toBe("0xhash");
-      expect(result.app_id).toBe("app-1");
-      expect(result.device_id).toBe("device-1");
-    }
+    assert("compose_hash" in result);
+    expect(result.compose_hash).toBe("0xhash");
+    expect(result.app_id).toBe("app-1");
+    expect(result.device_id).toBe("device-1");
   });
 
   it("re-throws non-465 errors", async () => {
-    const err = new PhalaCloudError("Conflict", { status: 409 });
+    const err = new PhalaCloudError("Conflict", { status: 409, statusText: "Conflict" });
     mockPost.mockRejectedValue(err);
 
     await expect(upgradePreLaunchScript(client, { id: "cvm-4" })).rejects.toThrow(err);

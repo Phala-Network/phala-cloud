@@ -6,6 +6,7 @@ on:
     paths:
       - 'cli/**'
       - 'js/**'
+      - 'test-vectors/**'
       - 'package.json'
       - 'bun.lock'
       - '.bun-version'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'cli/**'
       - 'js/**'
+      - 'test-vectors/**'
       - 'package.json'
       - 'bun.lock'
       - '.bun-version'
@@ -66,21 +68,9 @@ jobs:
 
       - name: Run lint check
         id: lint-check
-        continue-on-error: true
         run: |
-          set +e
-          bun run lint > lint_report.txt 2>&1
-          exit_code=$?
-          echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
-          if [ $exit_code -ne 0 ]; then
-            echo "lint_issues=true" >> $GITHUB_OUTPUT
-            echo "⚠️ Lint issues found (non-blocking)"
-          else
-            echo "lint_issues=false" >> $GITHUB_OUTPUT
-            echo "✓ No lint issues"
-          fi
-          # Always succeed so it doesn't block the workflow
-          exit 0
+          set -o pipefail
+          bun run lint 2>&1 | tee lint_report.txt
 
       - name: Run TypeScript type check
         id: type-check

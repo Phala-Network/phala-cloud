@@ -18,16 +18,14 @@ describe.skipIf(skipIntegrationTests)("commitCvmProvision Integration Tests - Er
 
   it("should return error for invalid app_id", async () => {
     const invalidPayload = {
-      encrypted_env: [
-        { key: "TEST_VAR", value: "test_value" },
-      ],
+      encrypted_env: "deadbeef",
       app_id: "invalid-app-id-12345",
       compose_hash: "invalid-hash",
       env_keys: ["TEST_VAR"],
     };
 
     try {
-      await commitCvmProvision(client, invalidPayload, { schema: false });
+      await commitCvmProvision(client, invalidPayload);
       throw new Error("Should not succeed with invalid app_id");
     } catch (err: any) {
       expect(err).toBeDefined();
@@ -48,12 +46,12 @@ describe.skipIf(skipIntegrationTests)("commitCvmProvision Integration Tests - Er
 
   it("should return error for missing required fields", async () => {
     const incompletePayload = {
-      encrypted_env: [],
+      encrypted_env: "",
       // Missing app_id
-    } as any;
+    };
 
     try {
-      await commitCvmProvision(client, incompletePayload, { schema: false });
+      await commitCvmProvision(client, incompletePayload);
       throw new Error("Should not succeed with missing app_id");
     } catch (err: any) {
       expect(err).toBeDefined();
@@ -74,13 +72,13 @@ describe.skipIf(skipIntegrationTests)("commitCvmProvision Integration Tests - Er
 
   it("should return error for malformed encrypted_env", async () => {
     const malformedPayload = {
-      encrypted_env: "not-an-array", // Should be array
+      encrypted_env: "not-an-array", // Not hex-encoded
       app_id: "some-app-id",
       compose_hash: "some-hash",
-    } as any;
+    };
 
     try {
-      await commitCvmProvision(client, malformedPayload, { schema: false });
+      await commitCvmProvision(client, malformedPayload);
       throw new Error("Should not succeed with malformed encrypted_env");
     } catch (err: any) {
       expect(err).toBeDefined();
@@ -106,16 +104,14 @@ describe.skipIf(skipIntegrationTests)("commitCvmProvision Integration Tests - Er
     });
     
     const payload = {
-      encrypted_env: [
-        { key: "TEST_VAR", value: "test_value" },
-      ],
+      encrypted_env: "deadbeef",
       app_id: "some-app-id",
       compose_hash: "some-hash",
       env_keys: ["TEST_VAR"],
     };
 
     try {
-      await commitCvmProvision(unauthorizedClient, payload, { schema: false });
+      await commitCvmProvision(unauthorizedClient, payload);
       throw new Error("Should not succeed with invalid API key");
     } catch (err: any) {
       expect(err).toBeDefined();
@@ -127,19 +123,17 @@ describe.skipIf(skipIntegrationTests)("commitCvmProvision Integration Tests - Er
 
   it("safe version should handle errors correctly", async () => {
     const invalidPayload = {
-      encrypted_env: [
-        { key: "TEST_VAR", value: "test_value" },
-      ],
+      encrypted_env: "deadbeef",
       app_id: "invalid-app-id-12345",
       compose_hash: "invalid-hash",
       env_keys: ["TEST_VAR"],
     };
 
-    const result = await safeCommitCvmProvision(client, invalidPayload, { schema: false });
+    const result = await safeCommitCvmProvision(client, invalidPayload);
     
     expect(result.success).toBe(false);
     if (!result.success) {
-      if ("isRequestError" in result.error) {
+      if ("status" in result.error) {
         expect(result.error.status).toBeGreaterThanOrEqual(400);
         expect(result.error.status).toBeLessThanOrEqual(500);
         expect(
@@ -147,13 +141,13 @@ describe.skipIf(skipIntegrationTests)("commitCvmProvision Integration Tests - Er
           (Array.isArray(result.error.detail) && result.error.detail.length > 0)
         ).toBe(true);
         if (Array.isArray(result.error.detail)) {
-          console.log("safeCommitCvmProvision error details:", result.error.detail.map((d: any) => d.msg).join("; "));
+          console.log("safeCommitCvmProvision error details:", result.error.detail.map((d) => d.msg).join("; "));
         } else {
           console.log(
             `safeCommitCvmProvision error: [${result.error.status}] ${result.error.detail || result.error.message}`,
           );
         }
-      } else if (result.error && result.error.issues) {
+      } else if ("issues" in result.error) {
         console.log("safeCommitCvmProvision validation error:", result.error.issues);
       } else {
         console.log("safeCommitCvmProvision unknown error:", result.error);
@@ -166,7 +160,7 @@ describe.skipIf(skipIntegrationTests)("commitCvmProvision Integration Tests - Er
       {
         name: "invalid compose_hash format",
         payload: {
-          encrypted_env: [{ key: "TEST_VAR", value: "test_value" }],
+          encrypted_env: "deadbeef",
           app_id: "some-app-id",
           compose_hash: "invalid-compose-hash-format",
           env_keys: ["TEST_VAR"],
@@ -175,15 +169,15 @@ describe.skipIf(skipIntegrationTests)("commitCvmProvision Integration Tests - Er
       {
         name: "empty encrypted_env with missing app_id", 
         payload: {
-          encrypted_env: [],
+          encrypted_env: "",
           // app_id is missing
-        } as any
+        }
       }
     ];
 
     for (const testCase of testCases) {
       try {
-        await commitCvmProvision(client, testCase.payload, { schema: false });
+        await commitCvmProvision(client, testCase.payload);
         // If it succeeds, that's also OK - the test is about error handling
         console.log(`✅ Server accepted payload for ${testCase.name}`);
       } catch (err: any) {

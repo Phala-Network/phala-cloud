@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createClient } from "../../client";
+import { describe, it, expect, vi, beforeEach, type MockInstance } from "vitest";
+import { mainnet } from "viem/chains";
+import { ZodError } from "zod";
+import { createClient, type Client } from "../../client";
 import { getKmsList, safeGetKmsList } from "./get_kms_list";
 import type { KmsInfo } from "../../types/kms_info";
-import { SUPPORTED_CHAINS } from "../../types/supported_chains";
 
 // Mock response data matching the API structure
 const mockKmsData: KmsInfo = {
@@ -11,9 +12,9 @@ const mockKmsData: KmsInfo = {
   url: "https://kms.example.com",
   version: "1.0.0",
   chain_id: 1,
-  kms_contract_address: "0x1234567890123456789012345678901234567890" as any,
-  gateway_app_id: "0x123456789abcdef" as any,
-  chain: SUPPORTED_CHAINS[1],
+  kms_contract_address: "0x1234567890123456789012345678901234567890",
+  gateway_app_id: "0x123456789abcdef",
+  chain: mainnet,
 };
 
 const mockKmsListData = {
@@ -25,15 +26,15 @@ const mockKmsListData = {
 };
 
 describe("getKmsList", () => {
-  let client: ReturnType<typeof createClient>;
-  let mockGet: any;
+  let client: Client;
+  let mockGet: MockInstance<Client["get"]>;
 
   beforeEach(() => {
     client = createClient({
       apiKey: "test-api-key",
       baseURL: "https://api.test.com",
     });
-    mockGet = vi.spyOn(client, "get");
+    mockGet = vi.spyOn(client, "get").mockResolvedValue(mockKmsListData);
   });
 
   describe("API routing & basic success", () => {
@@ -61,8 +62,9 @@ describe("getKmsList", () => {
     });
 
     it("should reject unknown request fields", async () => {
-      // @ts-expect-error - Testing runtime behavior with invalid field
-      await expect(getKmsList(client, { unknownField: "value" })).rejects.toThrow();
+      const params = Object.fromEntries(new URLSearchParams("unknownField=value"));
+      await expect(getKmsList(client, params)).rejects.toThrow(ZodError);
+      expect(mockGet).not.toHaveBeenCalled();
     });
   });
 

@@ -8,6 +8,15 @@
 import { describe, it, expectTypeOf } from "vitest";
 import { createClient } from "./create-client";
 import type { Client } from "./client";
+import type { AppAttestationResponse } from "./actions/apps/get_app_attestation";
+import type {
+  CommitCvmProvisionV20260121,
+  CommitCvmProvisionV20260522,
+} from "./actions/cvms/commit_cvm_provision";
+import type { CvmContainersStats } from "./actions/cvms/get_cvm_containers_stats";
+import type { ComposePatch } from "./actions/cvms/patch_cvm";
+import type { LooseAppCompose } from "./types/app_compose";
+import type { VMV20260121, VMV20260522 } from "./types/cvm_info";
 import type { CvmInfoV20251028 } from "./types/cvm_info_v20251028";
 import type { CvmInfoV20260121, PaginatedCvmInfosV20260121 } from "./types/cvm_info_v20260121";
 import { getCvmList, safeGetCvmList } from "./actions/cvms/get_cvm_list";
@@ -149,6 +158,25 @@ describe("versioned client type inference", () => {
   });
 
   describe("response schema structure", () => {
+    it("preserves both legacy numeric and dstack v3 string manifest versions", () => {
+      type Version = number | string;
+      expectTypeOf<LooseAppCompose["manifest_version"]>().toEqualTypeOf<Version | undefined>();
+      expectTypeOf<ComposePatch["manifest_version"]>().toEqualTypeOf<Version | null | undefined>();
+      expectTypeOf<VMV20260121["manifest_version"]>().toEqualTypeOf<Version | null | undefined>();
+      expectTypeOf<VMV20260522["manifest_version"]>().toEqualTypeOf<Version | null | undefined>();
+      expectTypeOf<CvmContainersStats["manifest_version"]>().toEqualTypeOf<Version | null>();
+      expectTypeOf<CommitCvmProvisionV20260121["manifest_version"]>().toEqualTypeOf<Version | null>();
+      expectTypeOf<CommitCvmProvisionV20260522["manifest_version"]>().toEqualTypeOf<Version | null>();
+    });
+
+    it("keeps KMS identifiers and public keys typed across responses", () => {
+      type Kms = NonNullable<CvmInfoV20260121["kms_info"]>;
+      expectTypeOf<Kms["slug"]>().toEqualTypeOf<string | null | undefined>();
+      expectTypeOf<Kms["k256_pubkey"]>().toEqualTypeOf<string | null | undefined>();
+      expectTypeOf<Kms["chain_id"]>().toEqualTypeOf<number | null | undefined>();
+      expectTypeOf<AppAttestationResponse["kms_info"]["chain_id"]>().toEqualTypeOf<number | null>();
+    });
+
     it("v20260121 CvmInfo should have node_info, not region_identifier", () => {
       type Item = CvmInfoV20260121;
 

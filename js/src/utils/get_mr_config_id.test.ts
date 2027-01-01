@@ -6,6 +6,8 @@ import {
   getMrConfigIdV1,
   getMrConfigIdV3,
   getSnpHostDataV3,
+  type KeyProviderKind,
+  type MrConfigIdInput,
   verifyMrConfigId,
 } from "./get_mr_config_id";
 import { toBytes, toHex } from "viem";
@@ -92,19 +94,24 @@ describe("getMrConfigId (V2)", () => {
   });
 
   it("should produce different results for different key provider types", () => {
-    const base = { compose_hash: COMPOSE_HASH, app_id: APP_ID, key_provider_id: "0xaabb" as const };
+    const base: Omit<MrConfigIdInput, "key_provider_type"> = {
+      compose_hash: COMPOSE_HASH,
+      app_id: APP_ID,
+      key_provider_id: "0xaabb",
+    };
+    const providers: KeyProviderKind[] = ["none", "local", "kms", "tpm"];
     const results = new Set(
-      (["none", "local", "kms", "tpm"] as const).map((t) => getMrConfigId({ ...base, key_provider_type: t })),
+      providers.map((key_provider_type) => getMrConfigId({ ...base, key_provider_type })),
     );
     expect(results.size).toBe(4);
   });
 
   it("should be deterministic", () => {
-    const input = {
+    const input: MrConfigIdInput = {
       compose_hash: COMPOSE_HASH,
       app_id: APP_ID,
-      key_provider_type: "kms" as const,
-      key_provider_id: "0xaabbccdd" as const,
+      key_provider_type: "kms",
+      key_provider_id: "0xaabbccdd",
     };
     expect(getMrConfigId(input)).toBe(getMrConfigId(input));
   });
@@ -129,11 +136,11 @@ describe("getMrConfigIdV1", () => {
 });
 
 describe("verifyMrConfigId", () => {
-  const input = {
+  const input: MrConfigIdInput = {
     compose_hash: COMPOSE_HASH,
     app_id: APP_ID,
-    key_provider_type: "kms" as const,
-    key_provider_id: "0xaabbccdd" as const,
+    key_provider_type: "kms",
+    key_provider_id: "0xaabbccdd",
   };
 
   it("should return true for matching mr_config_id", () => {

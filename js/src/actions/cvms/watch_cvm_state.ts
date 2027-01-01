@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { type Client } from "../../client";
-import { CvmIdSchema, type CvmIdInput } from "../../types/cvm_id";
-import { CvmStateSchema, type CvmState } from "./get_cvm_state";
+import type { ApiVersion, Client } from "../../client";
+import { type CvmIdInput, CvmIdSchema } from "../../types/cvm_id";
+import { type CvmState, CvmStateSchema } from "./get_cvm_state";
 
 /**
  * SSE event types from the backend
@@ -175,7 +175,7 @@ function parseSSEEvent(eventType: string, data: string): SSEEvent {
  * ```
  */
 export async function watchCvmState(
-  client: Client,
+  client: Client<ApiVersion>,
   request: WatchCvmStateRequest,
   options: WatchCvmStateOptions = {},
 ): Promise<CvmState> {
@@ -267,7 +267,7 @@ export async function watchCvmState(
  * @returns CvmState if target reached, null if timeout, throws on error
  */
 async function watchSingleAttempt(
-  client: Client,
+  client: Client<ApiVersion>,
   cvmId: string,
   target: string,
   interval: number,

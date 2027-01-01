@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, extname } from "node:path";
-import { ErrorCodes } from "@phala/cloud";
+import { ErrorCodes, type RequestOptions } from "@phala/cloud";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
 import { getClient, resolveAuthForContext } from "@/src/lib/client";
@@ -231,10 +231,10 @@ function methodHasBody(method: string): boolean {
 	return !["GET", "HEAD", "OPTIONS"].includes(method);
 }
 
-type ApiRequestBody = RequestInit["body"] | Record<string, unknown>;
+type ApiRequestBody = RequestOptions["body"];
 
 type BuiltRequestBody = {
-	body: ApiRequestBody | undefined;
+	body: ApiRequestBody;
 	defaultContentType?: string;
 };
 
@@ -313,7 +313,7 @@ export function buildApiRequestBody(input: ApiCommandInput): BuiltRequestBody {
 type ResolvedRequest = {
 	method: string;
 	endpoint: string;
-	body: ApiRequestBody | undefined;
+	body: ApiRequestBody;
 };
 
 const HTTP_METHOD_SET = new Set<string>(HTTP_METHODS);

@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "../../client";
+import { assert, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { type Client, createClient } from "../../client";
 import {
   refreshCvmInstanceIds,
   safeRefreshCvmInstanceIds,
@@ -27,8 +27,8 @@ const itemBase = {
 
 describe("refreshCvmInstanceIds", () => {
   describe("v20260522 (hashid CVM IDs)", () => {
-    let client: ReturnType<typeof createClient>;
-    let mockPatch: ReturnType<typeof vi.spyOn>;
+    let client: Client<"2026-05-22">;
+    let mockPatch: MockInstance<Client["patch"]>;
 
     const mockResponse = {
       ...baseResponseFields,
@@ -62,6 +62,7 @@ describe("refreshCvmInstanceIds", () => {
         running_only: true,
       });
       expect(result.total).toBe(2);
+      assert.isDefined(result.items[0]);
       expect(result.items[0].cvm_id).toBe("cvm_101");
     });
 
@@ -75,8 +76,8 @@ describe("refreshCvmInstanceIds", () => {
   });
 
   describe("v20260121 (numeric CVM IDs — returns 0 sentinel)", () => {
-    let client: ReturnType<typeof createClient>;
-    let mockPatch: ReturnType<typeof vi.spyOn>;
+    let client: Client<"2026-01-21">;
+    let mockPatch: MockInstance<Client["patch"]>;
 
     const mockResponse = {
       ...baseResponseFields,
@@ -100,6 +101,7 @@ describe("refreshCvmInstanceIds", () => {
 
       const result = await refreshCvmInstanceIds(client, { cvm_ids: ["101"] });
 
+      assert.isDefined(result.items[0]);
       expect(result.items[0].cvm_id).toBe(0);
     });
 

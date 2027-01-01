@@ -120,3 +120,12 @@ func TestParseWebhookEvent_CustomTolerance(t *testing.T) {
 		t.Fatalf("expected valid with custom tolerance: %v", err)
 	}
 }
+
+func TestVerifyWebhookSignatureRejectsInvalidTimestamps(t *testing.T) {
+	for _, ts := range []string{"not-a-timestamp", strconv.FormatInt(time.Now().Unix()+600, 10)} {
+		sig := computeTestSignature(testSecret, ts, testBody)
+		if VerifyWebhookSignature(testSecret, ts, testBody, sig) {
+			t.Fatalf("expected timestamp %q to be rejected despite valid signature", ts)
+		}
+	}
+}

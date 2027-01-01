@@ -6,14 +6,20 @@
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { BusinessError } from "@phala/cloud";
+import { BusinessError, createClient, ServerError } from "@phala/cloud";
+import nodeFs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import fs from "fs-extra";
 import { buildCommandSchemaInput } from "@/src/core/input-builder";
 import { parseCommandArguments } from "@/src/core/parser";
 import type { CommandContext } from "@/src/core/types";
-import { logger, normalizeCliError } from "@/src/utils/logger";
+import {
+	logger,
+	normalizeCliError,
+	renderHumanCliError,
+} from "@/src/utils/logger";
+import { parseDiskSizeInput } from "@/src/utils/units";
 import { deployCommandMeta, deployCommandSchema } from "./command";
 import {
 	addComposeFanOutHint,
@@ -29,6 +35,65 @@ import {
 	runDeploy,
 } from "./handler";
 import { composeHasDevBox } from "./dev-box";
+
+test("includes Request ID guidance on a new deployment failure", async () => {
+	const clients = await import("@/src/lib/client");
+	const compose = "compose.yml";
+	using fetch = spyOn(globalThis, "fetch").mockRejectedValue(
+		new Error("Unexpected network request"),
+	);
+	using _credentials = spyOn(nodeFs, "existsSync").mockReturnValue(false);
+	using _exists = spyOn(fs, "existsSync").mockImplementation(
+		(file) => file === compose,
+	);
+	using _read = spyOn(fs, "readFileSync").mockReturnValue(
+		"services:\n  app:\n    image: nginx\n",
+	);
+	using _info = spyOn(logger, "info").mockImplementation(() => {});
+	const client = createClient({ apiKey: "test" });
+	using _client = spyOn(clients, "getClient").mockResolvedValue(client);
+	const error = new ServerError("Internal Server Error", {
+		status: 500,
+		statusText: "Internal Server Error",
+		requestId: "deploy-request-id",
+	});
+	using post = spyOn(client, "post").mockRejectedValue(error);
+	const input = deployCommandSchema.parse({
+		name: "test-app",
+		compose,
+		apiToken: "test",
+		devOs: false,
+		json: false,
+	});
+	let output = "";
+	const exitCode = await runDeploy(input, {
+		argv: [],
+		rawFlags: {},
+		rawPositionals: [],
+		cwd: process.cwd(),
+		env: {},
+		projectConfig: {},
+		stdin: process.stdin,
+		stdout: process.stdout,
+		stderr: process.stderr,
+		success() {},
+		fail() {},
+		failWithError(failure, options) {
+			expect(failure).toBe(error);
+			output = renderHumanCliError(normalizeCliError(failure), options);
+		},
+	});
+
+	expect(exitCode).toBe(1);
+	expect(post).toHaveBeenCalledTimes(1);
+	expect(post.mock.calls[0]?.[1]).toMatchObject({ name: "test-app" });
+	expect(fetch).not.toHaveBeenCalled();
+	expect(output).toContain("CVM deployment failed.");
+	expect(output).toContain("Request ID: deploy-request-id");
+	expect(output.split("\n")).toContain(
+		"Include the Request ID when contacting support.",
+	);
+});
 
 describe("deploy compose fan-out guidance", () => {
 	test.each([
@@ -1565,5 +1630,20 @@ describe("deploy --dev-os compose preparation", () => {
 	test("--dev-os is no longer create-only", () => {
 		expect(() => assertUpdatableOptions({ devOs: true })).not.toThrow();
 		expect(() => assertUpdatableOptions({ devOs: false })).not.toThrow();
+	});
+});
+
+describe("parseDiskSizeInput disk limit", () => {
+	test("accepts 300G and 1T without the removed 250GB cap", () => {
+		expect(parseDiskSizeInput("250G")).toBe(250);
+		expect(parseDiskSizeInput("300G")).toBe(300);
+		expect(parseDiskSizeInput("1T")).toBe(1024);
+	});
+});
+
+describe("deployCommandSchema json default", () => {
+	test("defaults json to false when omitted and preserves explicit true", () => {
+		expect(deployCommandSchema.parse({}).json).toBe(false);
+		expect(deployCommandSchema.parse({ json: true }).json).toBe(true);
 	});
 });

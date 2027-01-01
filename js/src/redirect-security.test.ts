@@ -46,7 +46,7 @@ beforeAll(async () => {
     apiBodies.push(body);
     if (!request.url?.startsWith("/ok")) {
       response.statusCode = request.url?.startsWith("/redirect/")
-        ? Number(request.url.split("/").at(-1))
+        ? Number(request.url.split("/").pop())
         : streamStatus;
       response.setHeader("Location", `${attackerURL}/stolen`);
     }
@@ -120,7 +120,7 @@ describe("cross-origin redirect credential isolation (real HTTP)", () => {
   it("retains authenticated body, safe errors, and successful SSE behavior", async () => {
     const client = createClient({ apiKey: key, baseURL: apiURL, retry: 0 });
     expect(await client.post("/ok", { hello: "world" })).toEqual({ ok: true });
-    expect(JSON.parse(apiBodies.at(-1) || "")).toEqual({ hello: "world" });
+    expect(JSON.parse(apiBodies[apiBodies.length - 1] || "")).toEqual({ hello: "world" });
     expect((await client.safeGet("/redirect/302")).success).toBe(false);
     const state = await watchCvmState(createClient({ apiKey: key, baseURL: `${apiURL}/ok` }), {
       id: "cvm-test",

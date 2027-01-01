@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { base } from "viem/chains";
 import type { CommandContext } from "@/src/core/types";
 
@@ -8,6 +8,8 @@ const TX_HASH = `0x${"ab".repeat(32)}`;
 
 // Toggle whether the mocked chain reports the queried devices as allowed.
 let mockDevicesAllowed = true;
+// Toggle the contract's allow-any-device flag.
+let mockAllowAnyDevice = false;
 // The backend allowlist view, replaceable per test.
 let mockAllowlistDevices: {
 	device_id: string;
@@ -27,7 +29,7 @@ const getAllowedDevicesMock = mock((args: Record<string, unknown>) =>
 	Promise.resolve({
 		appAddress: args.appAddress,
 		owner: "0x0000000000000000000000000000000000000001",
-		allowAnyDevice: false,
+		allowAnyDevice: mockAllowAnyDevice,
 		devices: mockDevicesAllowed
 			? (args.deviceIds as string[]).map((id) => id.toLowerCase())
 			: [],
@@ -43,6 +45,13 @@ const removeDeviceMock = mock(() =>
 	Promise.resolve({
 		success: true as const,
 		data: { transactionHash: TX_HASH, epochsWritten: [0, 1] },
+	}),
+);
+
+const setAllowAnyDeviceMock = mock(() =>
+	Promise.resolve({
+		success: true as const,
+		data: { transactionHash: TX_HASH },
 	}),
 );
 
@@ -71,9 +80,7 @@ mock.module("@phala/cloud", () => ({
 	),
 	safeAddDevice: addDeviceMock,
 	safeRemoveDevice: removeDeviceMock,
-	safeSetAllowAnyDevice: mock(() =>
-		Promise.resolve({ success: true as const, data: {} }),
-	),
+	safeSetAllowAnyDevice: setAllowAnyDeviceMock,
 	getAllowedDevices: getAllowedDevicesMock,
 }));
 
@@ -83,10 +90,12 @@ mock.module("@/src/lib/client", () => ({
 
 import {
 	allowDevicesAddCommand,
+	allowDevicesAllowAnyCommand,
 	allowDevicesRemoveCommand,
 } from "../../src/commands/allow-devices/index";
 import {
 	allowDevicesAddSchema,
+	allowDevicesAllowAnySchema,
 	allowDevicesRemoveSchema,
 } from "../../src/commands/allow-devices/command";
 
@@ -217,6 +226,59 @@ describe("allow-devices --epoch threading", () => {
 			);
 		} finally {
 			mockAllowlistDevices = [];
+		}
+	});
+});
+
+describe("allow-any-device", () => {
+	beforeEach(() => {
+		getAllowedDevicesMock.mockClear();
+		setAllowAnyDeviceMock.mockClear();
+	});
+
+	test("allow-any without --enable or --disable changes nothing", async () => {
+		const context = makeContext();
+		const fail = mock((_message: string) => {});
+		context.fail = fail;
+
+		const code = await allowDevicesAllowAnyCommand.run(
+			allowDevicesAllowAnySchema.parse({
+				cvm: "app_test",
+				privateKey: `0x${"22".repeat(32)}`,
+			}),
+			context,
+		);
+
+		expect(code).toBe(1);
+		expect(setAllowAnyDeviceMock).not.toHaveBeenCalled();
+		expect(fail).toHaveBeenCalledWith(
+			"Specify --enable or --disable to set the allow-any-device flag.",
+		);
+	});
+
+	test("remove --wait warns that a removed device is still allowed", async () => {
+		mockAllowAnyDevice = true;
+		const context = makeContext();
+		const write = mock((_chunk: string) => true);
+		const stderr = spyOn(process.stderr, "write").mockImplementation(write);
+		try {
+			const code = await allowDevicesRemoveCommand.run(
+				allowDevicesRemoveSchema.parse({
+					cvm: "app_test",
+					deviceId: DEVICE_ID,
+					wait: true,
+					privateKey: `0x${"22".repeat(32)}`,
+				}),
+				context,
+			);
+
+			expect(code).toBe(0);
+			const output = write.mock.calls.map(([chunk]) => chunk).join("");
+			expect(output).toContain("removed devices still appear as allowed");
+			expect(output).not.toContain("On-chain allowlist updated.");
+		} finally {
+			stderr.mockRestore();
+			mockAllowAnyDevice = false;
 		}
 	});
 });

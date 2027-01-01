@@ -12,7 +12,7 @@ describe("provisionCvmComposeFileUpdate E2E", () => {
   let client: ReturnType<typeof createClient>;
   let testCvmId: string;
 
-  const testComposeRequest: ProvisionCvmComposeFileUpdateRequest = {
+  const testComposeRequest: ProvisionCvmComposeFileUpdateRequest["app_compose"] = {
     docker_compose_file: `version: '3.8'
 services:
   app:
@@ -64,8 +64,8 @@ services:
 
     try {
       const result = await provisionCvmComposeFileUpdate(client, {
-        cvm_id: testCvmId,
-        request: testComposeRequest,
+        id: testCvmId,
+        app_compose: testComposeRequest,
       });
 
       // Assert main fields are present
@@ -97,8 +97,8 @@ services:
     }
 
     const result = await safeProvisionCvmComposeFileUpdate(client, {
-      cvm_id: testCvmId,
-      request: testComposeRequest,
+      id: testCvmId,
+      app_compose: testComposeRequest,
     });
 
     if (result.success) {
@@ -106,7 +106,7 @@ services:
       expect(result.data.compose_hash.length).toBeGreaterThan(0);
     } else {
       // Handle expected errors
-      if ("isRequestError" in result.error) {
+      if ("status" in result.error) {
         if (result.error.status === 404) {
           console.warn("Test CVM not found - this is expected in E2E testing");
           expect(result.error.status).toBe(404);
@@ -137,8 +137,8 @@ services:
 
       try {
         await provisionCvmComposeFileUpdate(client, {
-          cvm_id: testCvmId,
-          request: invalidRequest,
+          id: testCvmId,
+          app_compose: invalidRequest,
         });
         // If no error is thrown, that's unexpected for invalid compose
       } catch (error: any) {
@@ -158,8 +158,8 @@ services:
 
       try {
         await provisionCvmComposeFileUpdate(invalidClient, {
-          cvm_id: testCvmId,
-          request: testComposeRequest,
+          id: testCvmId,
+          app_compose: testComposeRequest,
         });
         // If no error is thrown, that's unexpected for invalid auth
       } catch (error: any) {
@@ -176,8 +176,8 @@ services:
 
       try {
         await provisionCvmComposeFileUpdate(client, {
-          cvm_id: "non-existent-cvm-999999",
-          request: testComposeRequest,
+          id: "non-existent-cvm-999999",
+          app_compose: testComposeRequest,
         });
         // If no error is thrown, that's unexpected for non-existent CVM
       } catch (error: any) {
@@ -197,10 +197,9 @@ services:
       };
 
       try {
-        // @ts-expect-error
-        await provisionCvmComposeFileUpdate({
-          cvm_id: testCvmId,
-          request: malformedRequest,
+        await provisionCvmComposeFileUpdate(client, {
+          id: testCvmId,
+          app_compose: malformedRequest,
         });
         // If no error is thrown, that's unexpected for empty compose
       } catch (error: any) {
@@ -223,13 +222,13 @@ services:
       }
 
       const result = await safeProvisionCvmComposeFileUpdate(client, {
-        cvm_id: "non-existent-cvm-999999",
-        request: testComposeRequest,
+        id: "non-existent-cvm-999999",
+        app_compose: testComposeRequest,
       });
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        if ("isRequestError" in result.error) {
+        if ("status" in result.error) {
           expect(result.error.status).toBeGreaterThanOrEqual(400);
           expect(result.error.status).toBeLessThanOrEqual(500);
           expect(result.error.detail).toBeDefined();
@@ -247,11 +246,11 @@ services:
     }
 
     try {
-      const result = await provisionCvmComposeFileUpdate(client, {
-        cvm_id: testCvmId,
-        request: testComposeRequest,
-        schema: false,
-      });
+      const result = await provisionCvmComposeFileUpdate(
+        client,
+        { id: testCvmId, app_compose: testComposeRequest },
+        { schema: false },
+      );
       
       // Should return raw data without validation
       expect(result).toBeDefined();

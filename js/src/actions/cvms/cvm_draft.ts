@@ -2,10 +2,10 @@ import { z } from "zod";
 import {
   ConfirmFinalityReplacementSchema,
   CvmFinalityWaitPhaseSchema,
-  OptionalCvmFinalityWaitSchema,
   finalityReplacementHeaders,
+  OptionalCvmFinalityWaitSchema,
 } from "../../types/cvm_finality";
-import { CvmIdObjectSchema, CvmIdSchema, type CvmIdInput, refineCvmId } from "../../types/cvm_id";
+import { type CvmIdInput, CvmIdObjectSchema, CvmIdSchema, refineCvmId } from "../../types/cvm_id";
 import { defineAction, defineSimpleAction } from "../../utils/define-action";
 import {
   CvmUpdateAcceptedFieldsSchema,
@@ -19,7 +19,8 @@ const PatchRecordSchema = z.record(z.string(), z.unknown());
 
 export const CvmDraftEntrySchema = z.object({
   id: z.string(),
-  user_id: z.string(),
+  user_id: z.string().nullable(),
+  service_account_id: z.number().int().nullish(),
   username: z.string(),
   staged_at: z.string(),
   patch: PatchRecordSchema,

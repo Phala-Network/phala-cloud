@@ -1,5 +1,5 @@
-import chalk from "chalk";
 import { safeGetCvmInfo } from "@phala/cloud";
+import chalk from "chalk";
 import { getCvmAttestation } from "@/src/api/cvms";
 import type { CvmAttestationResponse } from "@/src/api/types";
 import { defineCommand } from "@/src/core/define-command";
@@ -7,9 +7,9 @@ import type { CommandContext } from "@/src/core/types";
 import { getClient } from "@/src/lib/client";
 import { logger } from "@/src/utils/logger";
 import {
+	type CvmsAttestationCommandInput,
 	cvmsAttestationCommandMeta,
 	cvmsAttestationCommandSchema,
-	type CvmsAttestationCommandInput,
 } from "./command";
 
 async function runCvmsAttestationCommand(
@@ -42,6 +42,10 @@ async function runCvmsAttestationCommand(
 		}
 
 		const resolvedAppId = cvm.app_id;
+		if (!resolvedAppId) {
+			context.fail("CVM has no app_id assigned yet.");
+			return 1;
+		}
 
 		const spinner = logger.startSpinner(
 			`Fetching attestation information for CVM app_${resolvedAppId}...`,

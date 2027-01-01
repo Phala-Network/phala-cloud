@@ -1,7 +1,9 @@
 import { createServer } from "node:http";
-import { describe, it, expect, expectTypeOf, vi, beforeEach, onTestFinished } from "vitest";
+import { assert, describe, it, expect, expectTypeOf, vi, beforeEach, onTestFinished } from "vitest";
+import { ZodError } from "zod";
 import { createClient, type CurrentUserV20270125 } from "../index";
-import { type Client } from "../client";
+import { Client } from "../client";
+import { RequestError } from "../utils/errors";
 import {
   getCurrentUser,
   safeGetCurrentUser,
@@ -48,14 +50,6 @@ const mockLegacyResponse: CurrentUser = {
   team_tier: "PRO",
 };
 
-function createMockClient(version: string = "2026-01-21"): Partial<Client> {
-  return {
-    get: vi.fn(),
-    safeGet: vi.fn(),
-    config: { version } as Client["config"],
-  };
-}
-
 it("requests identity without credits only on the explicit identity release", async () => {
   const { user, workspace } = mockAuthResponse;
   const identity = { user, workspace, features: [], principal_type: "service_account" };
@@ -92,11 +86,11 @@ it("requests identity without credits only on the explicit identity release", as
 });
 
 describe("getCurrentUser", () => {
-  let mockClient: Partial<Client>;
+  let mockClient: Client<"2026-01-21">;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockClient = createMockClient("2026-01-21");
+    mockClient = new Client({ apiKey: "test", version: "2026-01-21" });
   });
 
   describe("v20260121 (default) - three-layer response", () => {
@@ -105,9 +99,9 @@ describe("getCurrentUser", () => {
       async (fields) => {
         const { user, workspace } = mockAuthResponse;
         const response = { user, workspace, ...fields };
-        vi.mocked(mockClient.get!).mockResolvedValue(response);
-        expect(await getCurrentUser(mockClient as Client)).toStrictEqual(response);
-        expect(await safeGetCurrentUser(mockClient as Client)).toStrictEqual({
+        vi.spyOn(mockClient, "get").mockResolvedValue(response);
+        expect(await getCurrentUser(mockClient)).toStrictEqual(response);
+        expect(await safeGetCurrentUser(mockClient)).toStrictEqual({
           success: true,
           data: response,
         });
@@ -115,9 +109,9 @@ describe("getCurrentUser", () => {
     );
 
     it("should call correct endpoint and return auth response", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValue(mockAuthResponse);
+      vi.spyOn(mockClient, "get").mockResolvedValue(mockAuthResponse);
 
-      const result = await getCurrentUser(mockClient as Client);
+      const result = await getCurrentUser(mockClient);
 
       expect(mockClient.get).toHaveBeenCalledWith("/auth/me");
       expect(result).toEqual(mockAuthResponse);
@@ -134,9 +128,9 @@ describe("getCurrentUser", () => {
         },
       };
 
-      (mockClient.get as jest.Mock).mockResolvedValue(invalidData);
+      vi.spyOn(mockClient, "get").mockResolvedValue(invalidData);
 
-      await expect(getCurrentUser(mockClient as Client)).rejects.toThrow();
+      await expect(getCurrentUser(mockClient)).rejects.toThrow();
     });
 
     it("should allow extra fields in API response for forward compatibility", async () => {
@@ -149,30 +143,30 @@ describe("getCurrentUser", () => {
         },
       };
 
-      (mockClient.get as jest.Mock).mockResolvedValue(responseWithExtraFields);
+      vi.spyOn(mockClient, "get").mockResolvedValue(responseWithExtraFields);
 
-      const result = await getCurrentUser(mockClient as Client);
+      const result = await getCurrentUser(mockClient);
 
       expect(result.user.username).toBe(mockAuthResponse.user.username);
       expect(result.workspace.name).toBe(mockAuthResponse.workspace.name);
       expect(result.credits?.balance).toBe(mockAuthResponse.credits?.balance);
 
       // Should also include the extra fields (due to passthrough())
-      expect((result as Record<string, unknown>).new_feature).toBe("some_value");
+      expect(result.new_feature).toBe("some_value");
     });
   });
 
   describe("v20251028 (legacy) - flat response", () => {
-    let legacyClient: Partial<Client>;
+    let legacyClient: Client<"2025-10-28">;
 
     beforeEach(() => {
-      legacyClient = createMockClient("2025-10-28");
+      legacyClient = new Client({ apiKey: "test", version: "2025-10-28" });
     });
 
     it("should use CurrentUserSchema for v20251028 client", async () => {
-      (legacyClient.get as jest.Mock).mockResolvedValue(mockLegacyResponse);
+      vi.spyOn(legacyClient, "get").mockResolvedValue(mockLegacyResponse);
 
-      const result = await getCurrentUser(legacyClient as Client<"2025-10-28">);
+      const result = await getCurrentUser(legacyClient);
 
       expect(legacyClient.get).toHaveBeenCalledWith("/auth/me");
       expect(result.username).toBe("testuser");
@@ -181,18 +175,18 @@ describe("getCurrentUser", () => {
     });
 
     it("should reject three-layer response when using v20251028 client", async () => {
-      (legacyClient.get as jest.Mock).mockResolvedValue(mockAuthResponse);
+      vi.spyOn(legacyClient, "get").mockResolvedValue(mockAuthResponse);
 
       // Three-layer response should fail flat schema validation
-      await expect(getCurrentUser(legacyClient as Client<"2025-10-28">)).rejects.toThrow();
+      await expect(getCurrentUser(legacyClient)).rejects.toThrow();
     });
   });
 
   describe("schema override", () => {
     it("should use explicit schema when provided", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValue(mockLegacyResponse);
+      vi.spyOn(mockClient, "get").mockResolvedValue(mockLegacyResponse);
 
-      const result = await getCurrentUser(mockClient as Client, {
+      const result = await getCurrentUser(mockClient, {
         schema: CurrentUserSchema,
       });
 
@@ -203,9 +197,9 @@ describe("getCurrentUser", () => {
 
     it("should return raw data when schema is false", async () => {
       const rawData = { arbitrary: "data" };
-      (mockClient.get as jest.Mock).mockResolvedValue(rawData);
+      vi.spyOn(mockClient, "get").mockResolvedValue(rawData);
 
-      const result = await getCurrentUser(mockClient as Client, { schema: false });
+      const result = await getCurrentUser(mockClient, { schema: false });
 
       expect(result).toEqual(rawData);
     });
@@ -214,33 +208,33 @@ describe("getCurrentUser", () => {
   describe("error handling", () => {
     it("should handle API errors", async () => {
       const apiError = new Error("API Error");
-      (mockClient.get as jest.Mock).mockRejectedValue(apiError);
+      vi.spyOn(mockClient, "get").mockRejectedValue(apiError);
 
-      await expect(getCurrentUser(mockClient as Client)).rejects.toThrow("API Error");
+      await expect(getCurrentUser(mockClient)).rejects.toThrow("API Error");
     });
 
     it("should handle timeout errors", async () => {
       const timeoutError = new Error("Request timed out");
       timeoutError.name = "TimeoutError";
-      (mockClient.get as jest.Mock).mockRejectedValue(timeoutError);
+      vi.spyOn(mockClient, "get").mockRejectedValue(timeoutError);
 
-      await expect(getCurrentUser(mockClient as Client)).rejects.toThrow("Request timed out");
+      await expect(getCurrentUser(mockClient)).rejects.toThrow("Request timed out");
     });
 
     it("should handle network errors", async () => {
       const networkError = new Error("Network error");
       networkError.name = "NetworkError";
-      (mockClient.get as jest.Mock).mockRejectedValue(networkError);
+      vi.spyOn(mockClient, "get").mockRejectedValue(networkError);
 
-      await expect(getCurrentUser(mockClient as Client)).rejects.toThrow("Network error");
+      await expect(getCurrentUser(mockClient)).rejects.toThrow("Network error");
     });
   });
 
   describe("safeGetCurrentUser", () => {
     it("should return SafeResult on success", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValue(mockAuthResponse);
+      vi.spyOn(mockClient, "get").mockResolvedValue(mockAuthResponse);
 
-      const result = await safeGetCurrentUser(mockClient as Client);
+      const result = await safeGetCurrentUser(mockClient);
 
       expect(mockClient.get).toHaveBeenCalledWith("/auth/me");
       expect(result.success).toBe(true);
@@ -253,25 +247,18 @@ describe("getCurrentUser", () => {
     });
 
     it("should return error result on API failure", async () => {
-      const apiError = {
-        name: "RequestError",
-        message: "Network Error",
-        detail: "Network Error",
-        isRequestError: true,
-        status: 500,
-      };
+      const apiError = new RequestError("Network Error", { status: 500 });
 
-      (mockClient.get as jest.Mock).mockRejectedValue(apiError);
+      vi.spyOn(mockClient, "get").mockRejectedValue(apiError);
 
-      const result = await safeGetCurrentUser(mockClient as Client);
+      const result = await safeGetCurrentUser(mockClient);
 
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.error.message).toBe("Network Error");
-        if ("isRequestError" in result.error) {
-          expect(result.error.isRequestError).toBe(true);
-          expect(result.error.status).toBe(500);
-        }
+        assert.instanceOf(result.error, RequestError);
+        expect(result.error.isRequestError).toBe(true);
+        expect(result.error.status).toBe(500);
       }
     });
 
@@ -280,29 +267,28 @@ describe("getCurrentUser", () => {
         user: { username: 123 }, // should be string
       };
 
-      (mockClient.get as jest.Mock).mockResolvedValue(invalidData);
+      vi.spyOn(mockClient, "get").mockResolvedValue(invalidData);
 
-      const result = await safeGetCurrentUser(mockClient as Client);
+      const result = await safeGetCurrentUser(mockClient);
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        if (!("isRequestError" in result.error)) {
-          expect(result.error.name).toBe("ZodError");
-          expect(result.error.issues).toBeDefined();
-          expect(result.error.issues.length).toBeGreaterThan(0);
-        }
+        assert.instanceOf(result.error, ZodError);
+        expect(result.error.name).toBe("ZodError");
+        expect(result.error.issues).toBeDefined();
+        expect(result.error.issues.length).toBeGreaterThan(0);
       }
     });
 
     it("should work with v20251028 client", async () => {
-      const legacyClient = createMockClient("2025-10-28");
-      (legacyClient.get as jest.Mock).mockResolvedValue(mockLegacyResponse);
+      const legacyClient = new Client({ apiKey: "test", version: "2025-10-28" });
+      vi.spyOn(legacyClient, "get").mockResolvedValue(mockLegacyResponse);
 
-      const result = await safeGetCurrentUser(legacyClient as Client<"2025-10-28">);
+      const result = await safeGetCurrentUser(legacyClient);
 
       expect(result.success).toBe(true);
       if (result.success) {
-        const data = result.data as CurrentUser;
+        const data = result.data;
         expect(data.username).toBe("testuser");
         expect(data.credits).toBe(1000);
       }

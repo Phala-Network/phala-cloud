@@ -331,7 +331,6 @@ describe("addComposeHash E2E", () => {
     it("should handle 400 - invalid parameters with Zod validation", async () => {
       const invalidRequest = {
         chain: anvil,
-        // @ts-expect-error
         kmsContractAddress: "invalid-address", // Invalid address format
         appId: testAppId,
         composeHash: "deadbeef1234567890abcdef1234567890abcdef1234567890abcdef12345678",

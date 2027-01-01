@@ -636,12 +636,12 @@ class EventLog(CloudModel):
 
 
 class TcbInfo(CloudModel):
-    mrtd: str
+    mrtd: str | None
     rootfs_hash: str | None = None
-    rtmr0: str
-    rtmr1: str
-    rtmr2: str
-    rtmr3: str
+    rtmr0: str | None
+    rtmr1: str | None
+    rtmr2: str | None
+    rtmr3: str | None
     event_log: list[EventLog] = Field(default_factory=list)
     app_compose: str
 

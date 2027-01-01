@@ -9,13 +9,13 @@
  * For API version 2026-05-22 and later, id and user_id are hashid strings.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createClient } from "../../client";
+import { assert, describe, it, expect, vi, beforeEach } from "vitest";
+import { type Client, createClient } from "../../client";
 import { startCvm } from "./start_cvm";
 import { stopCvm } from "./stop_cvm";
 import { restartCvm } from "./restart_cvm";
 import { shutdownCvm } from "./shutdown_cvm";
-import { commitCvmProvision } from "./commit_cvm_provision";
+import { commitCvmProvision, isCreatedGpuRentalOrder } from "./commit_cvm_provision";
 
 const vmBaseFields = {
   name: "test-cvm",
@@ -42,7 +42,7 @@ const commitPayload = {
 
 describe("CVM lifecycle actions — version-based schema selection", () => {
   describe("v20260522 (hashid IDs)", () => {
-    let client: ReturnType<typeof createClient>;
+    let client: Client<"2026-05-22">;
 
     beforeEach(() => {
       client = createClient({ apiKey: "test", version: "2026-05-22" });
@@ -77,6 +77,7 @@ describe("CVM lifecycle actions — version-based schema selection", () => {
     it("commitCvmProvision accepts hashid id", async () => {
       vi.spyOn(client, "post").mockResolvedValue(response);
       const result = await commitCvmProvision(client, commitPayload);
+      assert(!isCreatedGpuRentalOrder(result));
       expect(result.id).toBe("cvm_ykL5lbAn");
     });
 
@@ -87,7 +88,7 @@ describe("CVM lifecycle actions — version-based schema selection", () => {
   });
 
   describe("v20260121 (numeric IDs — server returns 0 sentinel)", () => {
-    let client: ReturnType<typeof createClient>;
+    let client: Client<"2026-01-21">;
 
     beforeEach(() => {
       client = createClient({ apiKey: "test", version: "2026-01-21" });
@@ -122,6 +123,7 @@ describe("CVM lifecycle actions — version-based schema selection", () => {
     it("commitCvmProvision accepts numeric id (0 sentinel)", async () => {
       vi.spyOn(client, "post").mockResolvedValue(response);
       const result = await commitCvmProvision(client, commitPayload);
+      assert(!isCreatedGpuRentalOrder(result));
       expect(result.id).toBe(0);
     });
 

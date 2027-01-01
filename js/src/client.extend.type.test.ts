@@ -7,27 +7,47 @@
 
 import { describe, it, expectTypeOf } from "vitest";
 import { z } from "zod";
-import { createClient, type Client } from "./client";
+import { createClient, type Client, type DefaultApiVersion } from "./client";
 import { defineSimpleAction, defineAction } from "./utils/define-action";
 import { getCurrentUser, type AuthResponse } from "./actions/get_current_user";
-import { getCvmList, type GetCvmListResponse } from "./actions/cvms/get_cvm_list";
+import { getCvmList } from "./actions/cvms/get_cvm_list";
+import type { GetCurrentUserResponse, GetCvmListResponse } from "./types/version-mappings";
 
 describe("client.extend() type inference", () => {
   it("should correctly infer action types", () => {
     const testActions: {
       readonly getCurrentUser: (client: Client) => Promise<AuthResponse>;
-      readonly getCvmList: (client: Client) => Promise<GetCvmListResponse>;
-     } = {
-      getCurrentUser,
-      getCvmList,
+      readonly getCvmList: (client: Client) => Promise<GetCvmListResponse<DefaultApiVersion>>;
+    } = {
+      getCurrentUser: getCurrentUser<DefaultApiVersion>,
+      getCvmList: getCvmList<DefaultApiVersion>,
     };
 
     const client = createClient({ apiKey: "test" }).extend(testActions);
 
-    // getCurrentUser should return Promise<AuthResponse> (v20260121 default)
+    // getCurrentUser should return Promise<AuthResponse> (default client)
     expectTypeOf(client.getCurrentUser).toBeFunction();
     expectTypeOf(client.getCurrentUser).parameters.toEqualTypeOf<[]>();
     expectTypeOf(client.getCurrentUser).returns.toEqualTypeOf<Promise<AuthResponse>>();
+  });
+
+  it("preserves SDK overloads and versioned results without rewriting custom actions", () => {
+    const legacy = createClient({ version: "2025-10-28" }).extend({ getCurrentUser, getCvmList });
+    expectTypeOf(legacy.getCurrentUser).toEqualTypeOf<
+      import("./create-client").Client<"2025-10-28">["getCurrentUser"]
+    >();
+    expectTypeOf(legacy.getCvmList).returns.toEqualTypeOf<Promise<GetCvmListResponse<"2025-10-28">>>();
+    const readUser = () => legacy.getCurrentUser();
+    const readRaw = () => legacy.getCurrentUser({ schema: false });
+    const readCustom = () => legacy.getCurrentUser({ schema: z.object({ name: z.string() }) });
+    expectTypeOf(readUser).returns.toEqualTypeOf<Promise<GetCurrentUserResponse<"2025-10-28">>>();
+    expectTypeOf(readRaw).returns.toEqualTypeOf<Promise<unknown>>();
+    expectTypeOf(readCustom).returns.toEqualTypeOf<Promise<{ name: string }>>();
+
+    const custom = createClient().extend({
+      getCurrentUser: (client: Client, suffix: string) => client.config.version + suffix,
+    });
+    expectTypeOf(custom.getCurrentUser).toEqualTypeOf<(suffix: string) => string>();
   });
 
   it("should correctly infer defineSimpleAction types", () => {

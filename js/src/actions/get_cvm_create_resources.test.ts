@@ -1,13 +1,14 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import type { Client } from "../client";
+import { assert, describe, expect, it, vi, beforeEach } from "vitest";
+import type { z } from "zod";
+import { createClient, type Client } from "../client";
 import {
 	CvmCreateResourceGraphV20260121Schema,
 	getCvmCreateResources,
 	safeGetCvmCreateResources,
-	type CvmCreateResourceGraph,
+	type CvmCreateResourceGraphSchema,
 } from "./get_cvm_create_resources";
 
-const mockResourceGraph: CvmCreateResourceGraph = {
+const mockResourceGraph: z.input<typeof CvmCreateResourceGraphSchema> = {
 	tier: "free",
 	capacity: {
 		max_instances: 16,
@@ -115,25 +116,23 @@ const mockResourceGraph: CvmCreateResourceGraph = {
 };
 
 describe("getCvmCreateResources", () => {
-	let mockClient: Client;
+	let mockClient: Client<"2026-05-22">;
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockClient = {
-			config: { version: "2026-05-22" },
-			get: vi.fn(),
-			safeGet: vi.fn(),
-		} as unknown as Client;
+		mockClient = createClient({ apiKey: "test", version: "2026-05-22" });
 	});
 
 	it("calls the CVM create resource graph endpoint", async () => {
-		(mockClient.get as jest.Mock).mockResolvedValueOnce(mockResourceGraph);
+		vi.spyOn(mockClient, "get").mockResolvedValueOnce(mockResourceGraph);
 
 		const result = await getCvmCreateResources(mockClient);
 
 		expect(mockClient.get).toHaveBeenCalledWith(
 			"/teepods/cvm-create-resources",
 		);
+		assert.isDefined(result.kms_nodes[0]);
+		assert.isDefined(result.gateway_nodes[0]);
 		expect(result.kms_nodes[0].kms_contract_id).toBe("kc_301");
 		expect(result.gateway_nodes[0].domain_suffix).toBe("example.app");
 		expect(result.gpu_availability.available_by_product).toEqual([
@@ -147,7 +146,7 @@ describe("getCvmCreateResources", () => {
 	});
 
 	it("parses latest hashid resource IDs", async () => {
-		(mockClient.get as jest.Mock).mockResolvedValueOnce(mockResourceGraph);
+		vi.spyOn(mockClient, "get").mockResolvedValueOnce(mockResourceGraph);
 
 		const result = await getCvmCreateResources(mockClient);
 
@@ -174,12 +173,13 @@ describe("getCvmCreateResources", () => {
 	});
 
 	it("returns SafeResult on success", async () => {
-		(mockClient.get as jest.Mock).mockResolvedValueOnce(mockResourceGraph);
+		vi.spyOn(mockClient, "get").mockResolvedValueOnce(mockResourceGraph);
 
 		const result = await safeGetCvmCreateResources(mockClient);
 
 		expect(result.success).toBe(true);
 		if (result.success) {
+			assert.isDefined(result.data.instance_types[0]);
 			expect(result.data.instance_types[0].id).toBe("tdx.small");
 		}
 	});

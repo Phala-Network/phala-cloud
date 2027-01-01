@@ -1,20 +1,20 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { type Client } from "../../client";
+import { assert, describe, it, expect, vi, beforeEach } from "vitest";
+import { ZodError } from "zod";
+import { Client } from "../../client";
+import { RequestError } from "../../utils/errors";
 import {
   commitCvmComposeFileUpdate,
   safeCommitCvmComposeFileUpdate,
 } from "./commit_cvm_compose_file_update";
 
 describe("commitCvmComposeFileUpdate", () => {
-  let mockClient: Partial<Client>;
+  let mockClient: Client;
 
   beforeEach(() => {
     vi.clearAllMocks();
 
-    mockClient = {
-      patch: vi.fn(),
-      safePatch: vi.fn(),
-    };
+    mockClient = new Client({ apiKey: "test-api-key" });
+    vi.spyOn(mockClient, "patch").mockResolvedValue(undefined);
   });
 
   const mockCommitRequest = {
@@ -29,9 +29,9 @@ describe("commitCvmComposeFileUpdate", () => {
 
   describe("API routing & basic success", () => {
     it("should commit compose file update successfully with id", async () => {
-      (mockClient.patch as jest.Mock).mockResolvedValue(mockCommitResponse);
+      vi.mocked(mockClient.patch).mockResolvedValue(mockCommitResponse);
 
-      const result = await commitCvmComposeFileUpdate(mockClient as Client, mockCommitRequest);
+      const result = await commitCvmComposeFileUpdate(mockClient, mockCommitRequest);
 
       expect(mockClient.patch).toHaveBeenCalledWith("/cvms/cvm-123/compose_file", {
         compose_hash: mockCommitRequest.compose_hash,
@@ -49,9 +49,9 @@ describe("commitCvmComposeFileUpdate", () => {
         env_keys: mockCommitRequest.env_keys,
       };
 
-      (mockClient.patch as jest.Mock).mockResolvedValue(mockCommitResponse);
+      vi.mocked(mockClient.patch).mockResolvedValue(mockCommitResponse);
 
-      const result = await commitCvmComposeFileUpdate(mockClient as Client, uuidRequest);
+      const result = await commitCvmComposeFileUpdate(mockClient, uuidRequest);
 
       expect(mockClient.patch).toHaveBeenCalledWith("/cvms/123e4567-e89b-42d3-a456-556642440000/compose_file", {
         compose_hash: uuidRequest.compose_hash,
@@ -70,9 +70,9 @@ describe("commitCvmComposeFileUpdate", () => {
         env_keys: mockCommitRequest.env_keys,
       };
 
-      (mockClient.patch as jest.Mock).mockResolvedValue(mockCommitResponse);
+      vi.mocked(mockClient.patch).mockResolvedValue(mockCommitResponse);
 
-      const result = await commitCvmComposeFileUpdate(mockClient as Client, request);
+      const result = await commitCvmComposeFileUpdate(mockClient, request);
 
       expect(mockClient.patch).toHaveBeenCalledWith(`/cvms/app_${appId}/compose_file`, {
         compose_hash: request.compose_hash,
@@ -91,9 +91,9 @@ describe("commitCvmComposeFileUpdate", () => {
         env_keys: mockCommitRequest.env_keys,
       };
 
-      (mockClient.patch as jest.Mock).mockResolvedValue(mockCommitResponse);
+      vi.mocked(mockClient.patch).mockResolvedValue(mockCommitResponse);
 
-      const result = await commitCvmComposeFileUpdate(mockClient as Client, instanceIdRequest);
+      const result = await commitCvmComposeFileUpdate(mockClient, instanceIdRequest);
 
       expect(mockClient.patch).toHaveBeenCalledWith(`/cvms/instance_${instanceId}/compose_file`, {
         compose_hash: instanceIdRequest.compose_hash,
@@ -110,7 +110,27 @@ describe("commitCvmComposeFileUpdate", () => {
         compose_hash: mockCommitRequest.compose_hash,
       };
 
-      await expect(commitCvmComposeFileUpdate(mockClient as Client, invalidRequest)).rejects.toThrow();
+      await expect(commitCvmComposeFileUpdate(mockClient, invalidRequest)).rejects.toThrow();
+    });
+
+    it("rejects an empty compose_hash before sending the patch", async () => {
+      const result = commitCvmComposeFileUpdate(mockClient, {
+        id: "test-cvm-id",
+        compose_hash: "",
+      });
+
+      await expect(result).rejects.toBeInstanceOf(ZodError);
+      await expect(result).rejects.toMatchObject({
+        issues: [
+          {
+            path: ["compose_hash"],
+            code: "too_small",
+            minimum: 1,
+            message: "Compose hash is required",
+          },
+        ],
+      });
+      expect(mockClient.patch).not.toHaveBeenCalled();
     });
 
     it("should throw when compose_hash is missing", async () => {
@@ -119,7 +139,7 @@ describe("commitCvmComposeFileUpdate", () => {
         compose_hash: ""
       };
 
-      await expect(commitCvmComposeFileUpdate(mockClient as Client, invalidRequest)).rejects.toThrow();
+      await expect(commitCvmComposeFileUpdate(mockClient, invalidRequest)).rejects.toThrow();
     });
   });
 
@@ -131,17 +151,17 @@ describe("commitCvmComposeFileUpdate", () => {
         status: 400,
         detail: "Compose file not found",
       };
-      (mockClient.patch as jest.Mock).mockRejectedValue(error);
+      vi.mocked(mockClient.patch).mockRejectedValue(error);
 
-      await expect(commitCvmComposeFileUpdate(mockClient as Client, mockCommitRequest)).rejects.toEqual(error);
+      await expect(commitCvmComposeFileUpdate(mockClient, mockCommitRequest)).rejects.toEqual(error);
     });
   });
 
   describe("edge cases", () => {
     it("should work with minimal parameters", async () => {
-      (mockClient.patch as jest.Mock).mockResolvedValue(mockCommitResponse);
+      vi.mocked(mockClient.patch).mockResolvedValue(mockCommitResponse);
 
-      const result = await commitCvmComposeFileUpdate(mockClient as Client, {
+      const result = await commitCvmComposeFileUpdate(mockClient, {
         id: mockCommitRequest.id,
         compose_hash: mockCommitRequest.compose_hash,
       });
@@ -155,9 +175,9 @@ describe("commitCvmComposeFileUpdate", () => {
 
   describe("safeCommitCvmComposeFileUpdate", () => {
     it("should return SafeResult on success", async () => {
-      (mockClient.patch as jest.Mock).mockResolvedValue(mockCommitResponse);
+      vi.mocked(mockClient.patch).mockResolvedValue(mockCommitResponse);
 
-      const result = await safeCommitCvmComposeFileUpdate(mockClient as Client, mockCommitRequest);
+      const result = await safeCommitCvmComposeFileUpdate(mockClient, mockCommitRequest);
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -166,20 +186,19 @@ describe("commitCvmComposeFileUpdate", () => {
     });
 
     it("should return error result when API call fails", async () => {
-      const error = new Error("Server error");
-      (error as any).isRequestError = true;
-      (error as any).status = 500;
-      (error as any).detail = "Internal server error";
-      (mockClient.patch as jest.Mock).mockRejectedValue(error);
+      const error = new RequestError("Server error", {
+        status: 500,
+        detail: "Internal server error",
+      });
+      vi.mocked(mockClient.patch).mockRejectedValue(error);
 
-      const result = await safeCommitCvmComposeFileUpdate(mockClient as Client, mockCommitRequest);
+      const result = await safeCommitCvmComposeFileUpdate(mockClient, mockCommitRequest);
 
       expect(result.success).toBe(false);
       if (!result.success) {
         expect(result.error.message).toBe("Server error");
-        if ("isRequestError" in result.error) {
-          expect(result.error.status).toBe(500);
-        }
+        assert.instanceOf(result.error, RequestError);
+        expect(result.error.status).toBe(500);
       }
     });
 
@@ -188,7 +207,7 @@ describe("commitCvmComposeFileUpdate", () => {
         compose_hash: mockCommitRequest.compose_hash,
       };
 
-      const result = await safeCommitCvmComposeFileUpdate(mockClient as Client, invalidRequest);
+      const result = await safeCommitCvmComposeFileUpdate(mockClient, invalidRequest);
 
       expect(result.success).toBe(false);
       if (!result.success) {
@@ -202,7 +221,7 @@ describe("commitCvmComposeFileUpdate", () => {
         compose_hash: ""
       };
 
-      const result = await safeCommitCvmComposeFileUpdate(mockClient as Client, invalidRequest);
+      const result = await safeCommitCvmComposeFileUpdate(mockClient, invalidRequest);
 
       expect(result.success).toBe(false);
       if (!result.success) {

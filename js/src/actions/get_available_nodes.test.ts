@@ -1,13 +1,14 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createClient } from "../client";
+import { assert, describe, it, expect, vi, beforeEach } from "vitest";
+import { mainnet } from "viem/chains";
+import { createClient, type Client } from "../client";
+import { RequestError } from "../utils/errors";
 import {
+  AvailableOSImageSchema,
   getAvailableNodes,
   safeGetAvailableNodes,
   type AvailableNodes,
 } from "./get_available_nodes";
-import type { Client } from "../client";
 import { GetWorkspaceNodesSchema } from "./workspaces/get_workspace_nodes";
-import { SUPPORTED_CHAINS } from "../types/supported_chains";
 
 // Mock response data matching the API structure
 const mockAvailableNodesData: AvailableNodes = {
@@ -60,12 +61,21 @@ const mockAvailableNodesData: AvailableNodes = {
       url: "https://kms.example.com",
       version: "1.0.0",
       chain_id: 1,
-      kms_contract_address: "0xabc" as any,
-      gateway_app_id: "0xdef" as any,
-      chain: SUPPORTED_CHAINS[1],
+      kms_contract_address: "0xabc",
+      gateway_app_id: "0xdef",
+      chain: mainnet,
     },
   ],
 };
+
+it("preserves a four-component OS image version", () => {
+  const image = AvailableOSImageSchema.parse({
+    name: "dstack-0.5.4.1",
+    is_dev: false,
+    version: [0, 5, 4, 1],
+  });
+  expect(image.version).toEqual([0, 5, 4, 1]);
+});
 
 describe("getAvailableNodes", () => {
   let mockClient: Client;
@@ -73,15 +83,12 @@ describe("getAvailableNodes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    mockClient = {
-      get: vi.fn(),
-      safeGet: vi.fn(),
-    } as unknown as Client;
+    mockClient = createClient({ apiKey: "test" });
   });
 
   describe("API routing & basic success", () => {
     it("should call correct endpoint and return data", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValueOnce(mockAvailableNodesData);
+      vi.spyOn(mockClient, "get").mockResolvedValueOnce(mockAvailableNodesData);
 
       const result = await getAvailableNodes(mockClient);
 
@@ -98,7 +105,7 @@ describe("getAvailableNodes", () => {
 
   describe("error handling", () => {
     it("should throw on API errors", async () => {
-      (mockClient.get as jest.Mock).mockRejectedValueOnce(new Error("API error"));
+      vi.spyOn(mockClient, "get").mockRejectedValueOnce(new Error("API error"));
 
       await expect(getAvailableNodes(mockClient)).rejects.toThrow("API error");
     });
@@ -107,7 +114,7 @@ describe("getAvailableNodes", () => {
   describe("edge cases", () => {
     it("should allow extra fields for forward compatibility", async () => {
       const extra = { ...mockAvailableNodesData, extra_field: "extra" };
-      (mockClient.get as jest.Mock).mockResolvedValueOnce(extra);
+      vi.spyOn(mockClient, "get").mockResolvedValueOnce(extra);
 
       const result = await getAvailableNodes(mockClient);
 
@@ -116,7 +123,7 @@ describe("getAvailableNodes", () => {
 
     it("should handle empty nodes array", async () => {
       const emptyNodes = { ...mockAvailableNodesData, nodes: [] };
-      (mockClient.get as jest.Mock).mockResolvedValueOnce(emptyNodes);
+      vi.spyOn(mockClient, "get").mockResolvedValueOnce(emptyNodes);
 
       const result = await getAvailableNodes(mockClient);
 
@@ -126,7 +133,7 @@ describe("getAvailableNodes", () => {
 
   describe("safeGetAvailableNodes", () => {
     it("should return SafeResult on success", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValueOnce(mockAvailableNodesData);
+      vi.spyOn(mockClient, "get").mockResolvedValueOnce(mockAvailableNodesData);
 
       const result = await safeGetAvailableNodes(mockClient);
 
@@ -137,18 +144,16 @@ describe("getAvailableNodes", () => {
     });
 
     it("should return error result on API failure", async () => {
-      const error = new Error("fail");
-      (error as any).isRequestError = true;
-      (error as any).status = 500;
-      (mockClient.get as jest.Mock).mockRejectedValueOnce(error);
+      const error = new RequestError("fail", { status: 500 });
+      vi.spyOn(mockClient, "get").mockRejectedValueOnce(error);
 
       const result = await safeGetAvailableNodes(mockClient);
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        if ("isRequestError" in result.error) {
-          expect(result.error.isRequestError).toBe(true);
-        }
+        assert.instanceOf(result.error, RequestError);
+        expect(result.error.isRequestError).toBe(true);
+        expect(result.error.status).toBe(500);
       }
     });
   });

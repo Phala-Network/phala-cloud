@@ -1,21 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { type Client, type SafeResult } from "../../client";
-import {
-  getCvmComposeFile,
-  safeGetCvmComposeFile,
-  type GetCvmComposeFileResult,
-} from "./get_cvm_compose_file";
+import { Client } from "../../client";
+import { getCvmComposeFile, safeGetCvmComposeFile } from "./get_cvm_compose_file";
 
 describe("getCvmComposeFile", () => {
-  let mockClient: Partial<Client>;
+  let mockClient: Client;
 
   beforeEach(() => {
     vi.clearAllMocks();
 
-    mockClient = {
-      get: vi.fn(),
-      safeGet: vi.fn(),
-    };
+    mockClient = new Client({ apiKey: "test-api-key" });
+    vi.spyOn(mockClient, "get").mockResolvedValue(undefined);
   });
 
   const mockComposeFileResponse = {
@@ -44,18 +38,18 @@ describe("getCvmComposeFile", () => {
         },
       },
     };
-    (mockClient.get as jest.Mock).mockResolvedValue(compose);
+    vi.mocked(mockClient.get).mockResolvedValue(compose);
 
-    const result = await getCvmComposeFile(mockClient as Client, { id: "cvm-123" });
+    const result = await getCvmComposeFile(mockClient, { id: "cvm-123" });
 
     expect(result.requirements).toEqual(compose.requirements);
   });
 
   describe("API routing & basic success", () => {
     it("should call correct endpoint with id", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValue(mockComposeFileResponse);
+      vi.mocked(mockClient.get).mockResolvedValue(mockComposeFileResponse);
 
-      const result = await getCvmComposeFile(mockClient as Client, { id: "cvm-123" });
+      const result = await getCvmComposeFile(mockClient, { id: "cvm-123" });
 
       expect(mockClient.get).toHaveBeenCalledWith("/cvms/cvm-123/compose_file");
       expect(result).toMatchObject(mockComposeFileResponse);
@@ -64,9 +58,9 @@ describe("getCvmComposeFile", () => {
     });
 
     it("should call correct endpoint with uuid", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValue(mockComposeFileResponse);
+      vi.mocked(mockClient.get).mockResolvedValue(mockComposeFileResponse);
 
-      const result = await getCvmComposeFile(mockClient as Client, { uuid: "123e4567-e89b-42d3-a456-556642440000" });
+      const result = await getCvmComposeFile(mockClient, { uuid: "123e4567-e89b-42d3-a456-556642440000" });
 
       // UUID dashes are removed during transformation
       expect(mockClient.get).toHaveBeenCalledWith("/cvms/123e4567e89b42d3a456556642440000/compose_file");
@@ -76,10 +70,10 @@ describe("getCvmComposeFile", () => {
     });
 
     it("should call correct endpoint with app_id (adds prefix)", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValue(mockComposeFileResponse);
+      vi.mocked(mockClient.get).mockResolvedValue(mockComposeFileResponse);
 
       const appId = "a".repeat(40);
-      const result = await getCvmComposeFile(mockClient as Client, { app_id: appId });
+      const result = await getCvmComposeFile(mockClient, { app_id: appId });
 
       expect(mockClient.get).toHaveBeenCalledWith(`/cvms/app_${appId}/compose_file`);
       expect(result).toMatchObject(mockComposeFileResponse);
@@ -88,11 +82,11 @@ describe("getCvmComposeFile", () => {
     });
 
     it("should call correct endpoint with instance_id (40-char hex detected as app_id)", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValue(mockComposeFileResponse);
+      vi.mocked(mockClient.get).mockResolvedValue(mockComposeFileResponse);
 
       // 40-char hex will be auto-detected as app_id regardless of field name
       const instanceId = "b".repeat(40);
-      const result = await getCvmComposeFile(mockClient as Client, { instance_id: instanceId });
+      const result = await getCvmComposeFile(mockClient, { instance_id: instanceId });
 
       expect(mockClient.get).toHaveBeenCalledWith(`/cvms/app_${instanceId}/compose_file`);
       expect(result).toMatchObject(mockComposeFileResponse);
@@ -103,10 +97,10 @@ describe("getCvmComposeFile", () => {
 
   describe("request validation", () => {
     it("should validate identifier requirements", async () => {
-      await expect(getCvmComposeFile(mockClient as Client, {})).rejects.toThrow("One of id, uuid, app_id, instance_id, or name must be provided");
+      await expect(getCvmComposeFile(mockClient, {})).rejects.toThrow("One of id, uuid, app_id, instance_id, or name must be provided");
 
       // Invalid UUID format
-      await expect(getCvmComposeFile(mockClient as Client, { uuid: "invalid-uuid" })).rejects.toThrow("Invalid");
+      await expect(getCvmComposeFile(mockClient, { uuid: "invalid-uuid" })).rejects.toThrow("Invalid");
 
     });
   });
@@ -119,9 +113,9 @@ describe("getCvmComposeFile", () => {
         status: 404,
         detail: "CVM not found",
       };
-      (mockClient.get as jest.Mock).mockRejectedValue(error);
+      vi.mocked(mockClient.get).mockRejectedValue(error);
 
-      await expect(getCvmComposeFile(mockClient as Client, { id: "cvm-123" })).rejects.toEqual(error);
+      await expect(getCvmComposeFile(mockClient, { id: "cvm-123" })).rejects.toEqual(error);
     });
   });
 
@@ -132,9 +126,9 @@ describe("getCvmComposeFile", () => {
         extra_field: "extra_value",
         future_feature: { nested: "data" },
       };
-      (mockClient.get as jest.Mock).mockResolvedValue(responseWithExtraFields);
+      vi.mocked(mockClient.get).mockResolvedValue(responseWithExtraFields);
 
-      const result = await getCvmComposeFile(mockClient as Client, { id: "cvm-123" });
+      const result = await getCvmComposeFile(mockClient, { id: "cvm-123" });
 
       expect(result).toMatchObject(responseWithExtraFields);
       expect(result.getHash).toBeTypeOf("function");
@@ -144,9 +138,9 @@ describe("getCvmComposeFile", () => {
 
   describe("safeGetCvmComposeFile", () => {
     it("should return SafeResult on success", async () => {
-      (mockClient.get as jest.Mock).mockResolvedValue(mockComposeFileResponse);
+      vi.mocked(mockClient.get).mockResolvedValue(mockComposeFileResponse);
 
-      const result = await safeGetCvmComposeFile(mockClient as Client, { id: "cvm-123" });
+      const result = await safeGetCvmComposeFile(mockClient, { id: "cvm-123" });
 
       expect(result.success).toBe(true);
       if (result.success) {
@@ -157,7 +151,7 @@ describe("getCvmComposeFile", () => {
     });
 
     it("should return error when no identifier is provided", async () => {
-      const result = await safeGetCvmComposeFile(mockClient as Client, {});
+      const result = await safeGetCvmComposeFile(mockClient, {});
 
       expect(result.success).toBe(false);
       if (!result.success) {
@@ -167,21 +161,21 @@ describe("getCvmComposeFile", () => {
 
     it("should return error for invalid identifier formats", async () => {
       // Invalid UUID format
-      const uuidResult = await safeGetCvmComposeFile(mockClient as Client, { uuid: "invalid-uuid" });
+      const uuidResult = await safeGetCvmComposeFile(mockClient, { uuid: "invalid-uuid" });
       expect(uuidResult.success).toBe(false);
       if (!uuidResult.success) {
         expect("issues" in uuidResult.error).toBe(true);
       }
 
       // Invalid app_id length
-      const appIdResult = await safeGetCvmComposeFile(mockClient as Client, { app_id: "short" });
+      const appIdResult = await safeGetCvmComposeFile(mockClient, { app_id: "short" });
       expect(appIdResult.success).toBe(false);
       if (!appIdResult.success) {
         expect("issues" in appIdResult.error).toBe(true);
       }
 
       // Invalid instance_id length
-      const instanceIdResult = await safeGetCvmComposeFile(mockClient as Client, { instance_id: "short" });
+      const instanceIdResult = await safeGetCvmComposeFile(mockClient, { instance_id: "short" });
       expect(instanceIdResult.success).toBe(false);
       if (!instanceIdResult.success) {
         expect("issues" in instanceIdResult.error).toBe(true);

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { assert, describe, it, expect } from "vitest";
 import {
   CvmStatusSchema,
   CvmResourceUsageSchema,
@@ -25,14 +25,16 @@ describe("CvmStatusSchema", () => {
 
     const result = CvmStatusSchema.parse(fixture);
     expect(result.events).toHaveLength(1);
+    assert.isDefined(result.events[0]);
     expect(result.events[0].event).toBe("boot");
     expect(result.events[0].body).toBe("kernel loaded");
     expect(result.events[0].timestamp).toBe(1690000000);
     expect(result.resource_usage).toBeDefined();
-    expect(result.resource_usage!.cpu_percent).toBe(45.2);
-    expect(result.resource_usage!.memory_used_bytes).toBe(2147483648);
-    expect(result.resource_usage!.memory_total_bytes).toBe(4294967296);
-    expect(result.resource_usage!.egress_bytes).toBe(1048576);
+    assert.exists(result.resource_usage);
+    expect(result.resource_usage.cpu_percent).toBe(45.2);
+    expect(result.resource_usage.memory_used_bytes).toBe(2147483648);
+    expect(result.resource_usage.memory_total_bytes).toBe(4294967296);
+    expect(result.resource_usage.egress_bytes).toBe(1048576);
   });
 
   it("should parse response without events (defaults to empty array)", () => {
@@ -72,9 +74,10 @@ describe("CvmStatusSchema", () => {
     };
 
     const result = CvmStatusSchema.parse(fixture);
-    expect(result.resource_usage!.cpu_percent).toBe(10.0);
-    expect(result.resource_usage!.memory_used_bytes).toBeNull();
-    expect(result.resource_usage!.egress_bytes).toBeNull();
+    assert.exists(result.resource_usage);
+    expect(result.resource_usage.cpu_percent).toBe(10.0);
+    expect(result.resource_usage.memory_used_bytes).toBeNull();
+    expect(result.resource_usage.egress_bytes).toBeNull();
   });
 
   it("should drop unknown fields (forward-compatibility)", () => {
@@ -94,10 +97,9 @@ describe("CvmStatusSchema", () => {
 
     const result = CvmStatusSchema.parse(fixture);
     expect(result.vm_uuid).toBe("abc-123");
-    expect((result as Record<string, unknown>).future_field).toBeUndefined();
-    expect(
-      (result.resource_usage as Record<string, unknown>).gpu_percent,
-    ).toBeUndefined();
+    expect(result).not.toHaveProperty("future_field");
+    assert.exists(result.resource_usage);
+    expect(result.resource_usage).not.toHaveProperty("gpu_percent");
   });
 });
 
@@ -146,7 +148,10 @@ describe("GetCvmStatusBatchResponseSchema", () => {
 
     const result = GetCvmStatusBatchResponseSchema.parse(fixture);
     expect(Object.keys(result)).toHaveLength(2);
-    expect(result["uuid-1"].resource_usage!.cpu_percent).toBe(20.0);
+    assert.isDefined(result["uuid-1"]);
+    assert.isDefined(result["uuid-2"]);
+    assert.exists(result["uuid-1"].resource_usage);
+    expect(result["uuid-1"].resource_usage.cpu_percent).toBe(20.0);
     expect(result["uuid-1"].events).toHaveLength(1);
     expect(result["uuid-2"].resource_usage).toBeNull();
   });

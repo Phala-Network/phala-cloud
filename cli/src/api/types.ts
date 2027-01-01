@@ -97,15 +97,7 @@ export interface TCBEventLogEntry {
 /**
  * Trusted Computing Base (TCB) information
  */
-export interface TCBInfo {
-	mrtd: string;
-	rootfs_hash: string;
-	rtmr0: string;
-	rtmr1: string;
-	rtmr2: string;
-	rtmr3: string;
-	event_log: TCBEventLogEntry[];
-}
+export type TCBInfo = NonNullable<CvmAttestationResponse["tcb_info"]>;
 
 // Replicate CVM Response Schema
 export const replicateCvmResponseSchema = z.object({
@@ -113,10 +105,12 @@ export const replicateCvmResponseSchema = z.object({
 	name: z.string(),
 	status: z.string(),
 	teepod_id: z.number(),
-	teepod: z.object({
-		id: z.number(),
-		name: z.string(),
-	}),
+	teepod: z
+		.object({
+			id: z.number(),
+			name: z.string(),
+		})
+		.nullish(),
 	user_id: z.string().nullable().optional(),
 	app_id: z.string(),
 	vm_uuid: z.string().nullable().optional(),
@@ -171,12 +165,13 @@ export const cvmAttestationResponseSchema = z.object({
 		.nullable(),
 	tcb_info: z
 		.object({
-			mrtd: z.string(),
-			rootfs_hash: z.string(),
-			rtmr0: z.string(),
-			rtmr1: z.string(),
-			rtmr2: z.string(),
-			rtmr3: z.string(),
+			mrtd: z.string().nullable(),
+			rootfs_hash: z.string().nullable(),
+			rtmr0: z.string().nullable(),
+			rtmr1: z.string().nullable(),
+			rtmr2: z.string().nullable(),
+			rtmr3: z.string().nullable(),
+			app_compose: z.string().optional(),
 			event_log: z.array(
 				z.object({
 					imr: z.number(),
@@ -226,7 +221,7 @@ export const teepodSchema = z.object({
 	remaining_memory: z.number().optional(),
 	remaining_cvm_slots: z.number().optional(),
 	images: z.array(imageSchema).optional(),
-	region_identifier: z.string().optional(),
+	region_identifier: z.string().nullish(),
 	dedicated_for_team_id: z.number().nullable().optional(),
 	support_onchain_kms: z.boolean().optional(),
 	fmspc: z.string().nullable().optional(),
@@ -241,7 +236,7 @@ export interface KmsListItem {
 	id?: string;
 	slug?: string | null;
 	url: string;
-	version: string;
+	version?: string | null;
 	kms_type?: string;
 	kms_contract_id?: string | null;
 	chain_id?: number | null;

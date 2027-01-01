@@ -1,31 +1,32 @@
-import {
-  ofetch,
-  type FetchContext,
-  type FetchOptions,
-  type FetchRequest,
-  type FetchResponse,
-  FetchError,
-} from "ofetch";
 import debug from "debug";
 import mitt, { type Emitter, type Handler } from "mitt";
 import {
-  type SafeResult,
+  type FetchContext,
+  FetchError,
+  type FetchOptions,
+  type FetchRequest,
+  type FetchResponse,
+  ofetch,
+} from "ofetch";
+import {
+  type ApiVersion,
   type ClientConfig,
-  type ResolvedClientConfig,
+  type DefaultApiVersion,
   type FullResponse,
   type RequestOptions,
-  type ApiVersion,
-  type DefaultApiVersion,
+  type ResolvedClientConfig,
+  type SafeResult,
 } from "./types/client";
 import type { Prettify } from "./types/common";
-import { parseApiError, PhalaCloudError, RequestError } from "./utils/errors";
 import { defaultUserAgent } from "./user-agent";
+import { PhalaCloudError, parseApiError, RequestError } from "./utils/errors";
+
 export type {
-  SafeResult,
-  FullResponse,
-  RequestOptions,
   ApiVersion,
   DefaultApiVersion,
+  FullResponse,
+  RequestOptions,
+  SafeResult,
 } from "./types/client";
 
 export const SUPPORTED_API_VERSIONS = [
@@ -40,11 +41,24 @@ export const SUPPORTED_API_VERSIONS = [
 export const DEFAULT_API_VERSION: DefaultApiVersion = "2026-12-25";
 const logger = debug("phala::api-client");
 
-type BoundActions<A> = {
-  [K in keyof A]: A[K] extends (client: never, ...args: infer P) => infer R
-    ? (...args: P) => R
-    : never;
+type StandaloneActions = typeof import("./actions");
+type SdkClient<V extends ApiVersion> = import("./create-client").Client<V>;
+
+// Inferring the arguments of an overloaded function sees only its last signature.
+// Reuse the versioned client overloads when binding the corresponding SDK action.
+type BoundActions<A, V extends ApiVersion> = {
+  [K in keyof A]: K extends keyof StandaloneActions & keyof SdkClient<V>
+    ? A[K] extends (client: infer C, ...args: never[]) => unknown
+      ? [C, A[K], StandaloneActions[K]] extends [Client<ApiVersion>, StandaloneActions[K], A[K]]
+        ? SdkClient<V>[K]
+        : BoundAction<A[K]>
+      : never
+    : BoundAction<A[K]>;
 };
+
+type BoundAction<F> = F extends (client: never, ...args: infer P) => infer R
+  ? (...args: P) => R
+  : never;
 
 // An extension can depend on the original version; its result cannot be
 // re-inferred for a cloned client. Keep parameters but widen the result.
@@ -61,10 +75,10 @@ type VersionedExtension<C, V extends ApiVersion, NewV extends ApiVersion> = (C e
   ReboundActions<Omit<C, keyof import("./create-client").Client<V>>>;
 
 type ExtendedClient<C, V extends ApiVersion, A> = Omit<C, "withVersion" | "extend"> &
-  BoundActions<A> & {
+  BoundActions<A, V> & {
     extend<B extends Record<string, unknown>>(
       actions: B | ((client: Client<ApiVersion>) => B),
-    ): ExtendedClient<Omit<C, "withVersion" | "extend"> & BoundActions<A>, V, B>;
+    ): ExtendedClient<Omit<C, "withVersion" | "extend"> & BoundActions<A, V>, V, B>;
     withVersion<NewV extends ApiVersion>(
       version: NewV,
     ): ExtendedClient<
@@ -556,7 +570,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
   // biome-ignore lint/suspicious/noExplicitAny: ofetch generic variance
   private buildRequestOptions<T = any>(
     method: string,
-    body: RequestInit["body"] | Record<string, unknown> | undefined,
+    body: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Parameters<typeof this.fetchInstance<T>>[1] {
     const opts = { ...options, method, body } as Parameters<typeof this.fetchInstance<T>>[1];
@@ -577,7 +591,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async post<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<T> {
     try {
@@ -594,7 +608,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async put<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<T> {
     try {
@@ -611,7 +625,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async patch<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<T> {
     try {
@@ -711,7 +725,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async safePost<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<SafeResult<T, PhalaCloudError>> {
     return this.safeRequest(() => this.post<T>(request, body, options));
@@ -722,7 +736,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async safePut<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<SafeResult<T, PhalaCloudError>> {
     return this.safeRequest(() => this.put<T>(request, body, options));
@@ -733,7 +747,7 @@ export class Client<V extends ApiVersion = DefaultApiVersion> {
    */
   async safePatch<T = unknown>(
     request: FetchRequest,
-    body?: RequestInit["body"] | Record<string, unknown>,
+    body?: RequestOptions["body"],
     options?: Omit<FetchOptions, "method" | "body">,
   ): Promise<SafeResult<T, PhalaCloudError>> {
     return this.safeRequest(() => this.patch<T>(request, body, options));

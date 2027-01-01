@@ -3,7 +3,7 @@
  * responses with the correct versioned schema based on client.config.version.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { assert, describe, it, expect, vi } from "vitest";
 import { createClient } from "../../client";
 import { checkCvmIsAllowed } from "../cvms/check_cvm_is_allowed";
 import { checkAppCvmsIsAllowed } from "./check_app_cvms_is_allowed";
@@ -66,6 +66,7 @@ describe("App allowance actions — version-based schema selection", () => {
         skipped_cvm_ids: [],
       });
       const result = await checkAppCvmsIsAllowed(client, { appId: "app123" });
+      assert.isDefined(result.results[0]);
       expect(result.results[0].cvm_id).toBe("cvm_ykL5lbAn");
     });
 
@@ -77,6 +78,7 @@ describe("App allowance actions — version-based schema selection", () => {
         skipped_cvm_ids: [0],
       });
       const result = await checkAppCvmsIsAllowed(client, { appId: "app123" });
+      assert.isDefined(result.results[0]);
       expect(result.results[0].cvm_id).toBe(0);
       expect(result.skipped_cvm_ids[0]).toBe(0);
     });
@@ -97,6 +99,7 @@ describe("App allowance actions — version-based schema selection", () => {
         devices: [{ device_id: "dev-1", node_name: null, allowed_onchain: true, status: "allowed", cvm_ids: ["cvm_ykL5lbAn"] }],
       });
       const result = await getAppDeviceAllowlist(client, { appId: "app123" });
+      assert.isDefined(result.devices[0]);
       expect(result.devices[0].cvm_ids[0]).toBe("cvm_ykL5lbAn");
     });
 
@@ -107,6 +110,7 @@ describe("App allowance actions — version-based schema selection", () => {
         devices: [{ device_id: "dev-1", node_name: null, allowed_onchain: true, status: "allowed", cvm_ids: [0] }],
       });
       const result = await getAppDeviceAllowlist(client, { appId: "app123" });
+      assert.isDefined(result.devices[0]);
       expect(result.devices[0].cvm_ids[0]).toBe(0);
     });
   });

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createClient } from "../../client";
+import { assert, describe, it, expect, vi, beforeEach, type MockInstance } from "vitest";
+import { createClient, type Client } from "../../client";
 import { listKmsContracts, safeListKmsContracts } from "./list_kms_contracts";
 
 const mockContract = {
@@ -16,8 +16,8 @@ const mockContract = {
 const mockData = { items: [mockContract], total: 1, page: 1, page_size: 20, pages: 1 };
 
 describe("listKmsContracts", () => {
-  let client: ReturnType<typeof createClient>;
-  let mockGet: any;
+  let client: Client;
+  let mockGet: MockInstance<Client["get"]>;
 
   beforeEach(() => {
     client = createClient({ apiKey: "test-api-key", baseURL: "https://api.test.com" });
@@ -33,9 +33,11 @@ describe("listKmsContracts", () => {
       params: { is_onchain: true },
       headers: { "X-Phala-Version": "2026-06-23" },
     });
-    expect(result.items[0].slug).toBe("phala");
-    expect(result.items[0].k256_pubkey).toBe("0x0334c7");
-    expect(result.items[0].node_count).toBe(16);
+    const [contract] = result.items;
+    assert.isDefined(contract);
+    expect(contract.slug).toBe("phala");
+    expect(contract.k256_pubkey).toBe("0x0334c7");
+    expect(contract.node_count).toBe(16);
   });
 
   it("keeps a Cloud identity separate from its on-chain policy", async () => {
@@ -66,8 +68,10 @@ describe("listKmsContracts", () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.total).toBe(1);
-      expect(result.data.items[0].policy_chain_id).toBe(value);
-      expect(result.data.items[0].policy_contract_address).toBe(value);
+      const [contract] = result.data.items;
+      assert.isDefined(contract);
+      expect(contract.policy_chain_id).toBe(value);
+      expect(contract.policy_contract_address).toBe(value);
     }
   });
 });

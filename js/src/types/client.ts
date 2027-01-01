@@ -42,7 +42,7 @@ export interface RequestOptions extends Omit<FetchOptions, "method"> {
   /** HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, etc.) */
   method?: string;
   /** Request body (for POST, PUT, PATCH) */
-  body?: RequestInit["body"] | Record<string, unknown>;
+  body?: RequestInit["body"] | Record<string, unknown> | readonly unknown[];
 }
 
 /**

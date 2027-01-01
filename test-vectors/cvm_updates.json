@@ -1,0 +1,32 @@
+{
+  "id": "cvm-v2gxZbWd",
+  "version": "2026-12-25",
+  "resources": { "vcpu": 4, "memory": 8192, "disk_size": 60 },
+  "visibility": { "public_sysinfo": true, "public_logs": false, "public_tcbinfo": false },
+  "gpu": { "instance_type": "h200.small", "gpus": { "attach_mode": "all", "gpus": [] } },
+  "accepted": { "message": "CVM update initiated", "correlation_id": "corr-1", "status": "in_progress" },
+  "unchanged": { "message": "Compose configuration unchanged", "status": "no_change" },
+  "approval": {
+    "error_code": "ERR-01-005",
+    "message": "Compose hash registration required",
+    "details": [
+      { "field": "device_id", "value": "device-1" },
+      {
+        "field": "kms_info",
+        "value": {
+          "id": "kms-1",
+          "slug": "base",
+          "url": "https://kms.example.test",
+          "version": "0.6.5",
+          "chain_id": 8453,
+          "kms_contract_address": "0x1234",
+          "gateway_app_id": null
+        }
+      },
+      { "field": "compose_hash", "value": "abcd1234" },
+      { "field": "app_id", "value": "app-1" },
+      { "field": "commit_token", "value": "commit-1" }
+    ]
+  },
+  "confirmation": { "X-Compose-Hash": "abcd1234", "X-Transaction-Hash": "0x5678" }
+}

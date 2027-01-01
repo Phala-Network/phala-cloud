@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { createClient, type Client } from "./client";
+import { describe, it, expect, expectTypeOf, vi } from "vitest";
+import { createClient, type ApiVersion, type Client, type DefaultApiVersion } from "./client";
 import { getCurrentUser, type AuthResponse } from "./actions/get_current_user";
 import { getCvmList } from "./actions/cvms/get_cvm_list";
 
@@ -23,11 +23,11 @@ describe("Client.extend()", () => {
   });
 
   it("should allow chaining multiple extensions", () => {
-    const customActions1 = (client: Client) => ({
+    const customActions1 = (client: Client<ApiVersion>) => ({
       action1: () => "action1",
     });
 
-    const customActions2 = (client: Client) => ({
+    const customActions2 = (client: Client<ApiVersion>) => ({
       action2: () => "action2",
     });
 
@@ -78,7 +78,9 @@ describe("Client.extend()", () => {
 
     const extended = client.extend(testActions);
 
-    await extended.getCurrentUser();
+    const user = extended.getCurrentUser();
+    expectTypeOf(user).toEqualTypeOf<Promise<AuthResponse>>();
+    await user;
 
     expect(mockGet).toHaveBeenCalledWith("/auth/me");
   });
@@ -152,7 +154,7 @@ describe("Type safety", () => {
     const testActions: {
       readonly getCurrentUser: (client: Client) => Promise<AuthResponse>;
     } = {
-      getCurrentUser,
+      getCurrentUser: getCurrentUser<DefaultApiVersion>,
     };
 
     const extended = client.extend(testActions);

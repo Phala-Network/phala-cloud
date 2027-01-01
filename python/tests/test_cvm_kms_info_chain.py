@@ -32,6 +32,17 @@ def test_cvm_kms_info_chain_missing() -> None:
     assert info.chain is None
 
 
+def test_cvm_kms_public_keys() -> None:
+    # Extra fields survive validation too, but are invisible to type checkers.
+    assert {"k256_pubkey", "encrypted_env_pubkey"} <= CvmKmsInfoV20260121.model_fields.keys()
+    info = CvmKmsInfoV20260121.model_validate(
+        {"k256_pubkey": "0x02aa", "encrypted_env_pubkey": "0xbb"}
+    )
+    assert info.k256_pubkey == "0x02aa"
+    assert info.encrypted_env_pubkey == "0xbb"
+    assert CvmKmsInfoV20260121().k256_pubkey is None
+
+
 def test_cvm_kms_info_slug() -> None:
     assert "slug" in CvmKmsInfoV20260121.model_fields
     info = CvmKmsInfoV20260121.model_validate({"slug": "fast-eth", "chain_id": 1})

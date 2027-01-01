@@ -55,7 +55,6 @@ function catalogEntry(
 	return {
 		name: `dstack-${overrides.version}`,
 		slug: `dstack-${overrides.version}`,
-		version: overrides.version,
 		is_dev: false,
 		requires_gpu: false,
 		os_image_hash: null,

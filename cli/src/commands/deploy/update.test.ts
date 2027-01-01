@@ -107,15 +107,17 @@ let respond:
 	| undefined;
 
 /** The request log, response override and files of one subprocess test. */
-type JsonScope = {
+type JsonScopeState = {
 	requests: Recorded[];
 	respond: typeof respond;
+};
+type JsonScope = JsonScopeState & {
 	dir: string;
 	compose: string;
 	prefix: string;
 };
 // Requests under a scope prefix belong to one concurrent subprocess test.
-const scopes = new RequestScopes<JsonScope>();
+const scopes = new RequestScopes<JsonScopeState>();
 
 const HASH_REQUIRED = {
 	error_code: "ERR-01-005",
@@ -2765,6 +2767,151 @@ volumes:
 		expect(requests).toEqual([]);
 	});
 
+	// Exercise each configuration flag alone, including negations. A new flag
+	// must reach the matching SDK field or fail before even reading the file.
+	// Do not derive the expected rejections from the handler's create-only list.
+	const controls = new Set([
+		"cvm-id",
+		"uuid",
+		"compose",
+		"interactive",
+		"debug",
+		"yes",
+		"wait",
+		"confirm-close",
+		"private-key",
+		"rpc-url",
+		"prepare-only",
+		"commit",
+		"token",
+		"compose-hash",
+		"transaction-hash",
+		// These transform the input files or require encryption, not a field copy.
+		"dev",
+		"env",
+		"env-file",
+	]);
+	const {
+		PatchCvmRequestSchema,
+		ComposePatchSchema,
+		ComposeRequirementsPatchSchema,
+	} = realCloud as typeof import("@phala/cloud");
+
+	for (const option of deployCommand.meta.options ?? []) {
+		const { name, negatedName } = option;
+		if (controls.has(name)) continue;
+		for (const spelling of negatedName ? [name, negatedName] : [name]) {
+			test(`update flag --${spelling} is forwarded or rejected`, async () => {
+				const policy = { attest_gpu: false };
+				const script = "echo script";
+				const values: Record<string, string> = {
+					fs: "ext4",
+					"key-provider-mode": "local",
+					"experimental-key-provider-type": "tpm",
+					runner: "bash",
+					"instance-type": "tdx.medium",
+					vcpu: "4",
+					memory: "1.5G",
+					"disk-size": "50G",
+					image: "dstack-0.6.0",
+					"event-log-version": "2",
+					"init-script": "docker_cleanup",
+					platform: "dstack-tdx",
+					"launch-token-hash": "a".repeat(64),
+					"pre-launch-script": path.join(tmpDir, "pre-launch.sh"),
+					"gpu-policy": "attestation-off",
+					"gpu-policy-file": path.join(tmpDir, "policy.json"),
+				};
+				if (name === "pre-launch-script")
+					await fs.writeFile(values[name], script);
+				if (name === "gpu-policy-file")
+					await fs.writeJson(values[name], policy);
+				const raw = values[name] ?? "sample";
+				const flag = `--${spelling}`;
+				const args = option.type === "boolean" ? [flag] : [flag, raw];
+				const fields: Record<string, string> = {
+					"force-stop": "allow_force_stop",
+					gateway: "gateway_enabled",
+					"init-script": "init_scripts",
+					"clear-init-scripts": "init_scripts",
+					"no-pre-launch-script": "pre_launch_script",
+					platform: "platforms",
+					"gpu-policy-file": "gpu_policy",
+				};
+				const field = fields[name] ?? name.replaceAll("-", "_");
+				const conversions: Record<string, unknown> = {
+					vcpu: 4,
+					memory: 1536,
+					"disk-size": 50,
+					"event-log-version": 2,
+					"init-script": [raw],
+					"clear-init-scripts": [],
+					platform: [raw],
+					"pre-launch-script": script,
+					"no-pre-launch-script": "",
+					"gpu-policy": policy,
+					"gpu-policy-file": policy,
+				};
+				const expected =
+					conversions[name] ??
+					(option.type === "boolean" ? spelling === name : raw);
+				const change = { [field]: expected };
+				// name identifies a CVM; runner is immutable. Neither can be changed.
+				let patch: Record<string, unknown> | undefined;
+				if (name === "listed")
+					patch = {}; // Separate app-level write.
+				else if (
+					name !== "name" &&
+					Object.hasOwn(PatchCvmRequestSchema.shape, field)
+				)
+					patch = change;
+				else if (
+					name !== "runner" &&
+					Object.hasOwn(ComposePatchSchema.shape, field)
+				)
+					patch = { compose: change };
+				else if (Object.hasOwn(ComposeRequirementsPatchSchema.shape, field))
+					patch = { compose: { requirements: change } };
+
+				const { code, stdout, stderr } = await runCli([
+					"--json",
+					"--cvm-id",
+					CVM_ID,
+					"deploy",
+					"--compose",
+					patch ? composePath : path.join(tmpDir, "absent.yml"),
+					...args,
+				]);
+				if (!patch) {
+					expect(code).toBe(1);
+					// Dev box flags rewrite the compose file, so they have no SDK field.
+					const rejections: Record<string, string> = {
+						"kms-id": "--kms-id has been removed",
+						"upgrade-dev-box": "--upgrade-dev-box needs --dev.",
+						"ssh-ca": `--ssh-ca: cannot read the file ${raw}`,
+					};
+					expect(JSON.parse(stdout).error).toContain(
+						rejections[name] ?? `${flag} cannot be changed on an existing CVM`,
+					);
+					expect(requests).toEqual([]);
+					return;
+				}
+				expect(code, stdout + stderr).toBe(0);
+				const target = `/api/v1/cvms/${CVM_ID}`;
+				expect(
+					onlyWrites({ requests }).map(({ method, path, body }) => [
+						method,
+						path,
+						body,
+					]),
+				).toEqual([
+					["PATCH", target, { docker_compose_file: COMPOSE, ...patch }],
+					...(name === "listed" ? [["PATCH", `${target}/listed`, change]] : []),
+				]);
+			});
+		}
+	}
+
 	test("rejects create-only flags before reading the compose file", async () => {
 		const { exitCode, failure } = await deploy({
 			compose: path.join(tmpDir, "missing.yml"),
@@ -2833,9 +2980,9 @@ async function jsonScope(): Promise<JsonScope> {
 	const dir = await fs.mkdtemp(path.join(tmpDir, "json-output-"));
 	const compose = path.join(dir, "docker-compose.yml");
 	await fs.writeFile(compose, COMPOSE);
-	const scope = { requests: [], respond: undefined, dir, compose } as JsonScope;
-	scope.prefix = scopes.add(scope);
-	return scope;
+	const state: JsonScopeState = { requests: [], respond: undefined };
+	// The server must see later assignments to scope.respond.
+	return Object.assign(state, { dir, compose, prefix: scopes.add(state) });
 }
 
 const JSON_UPDATE = ["deploy", "--cvm-id", CVM_ID, "--json"];

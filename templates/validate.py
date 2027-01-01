@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -8,9 +9,10 @@ import difflib
 
 try:
     import jsonschema
+    import yaml
 except ImportError:
-    print("Error: jsonschema package is not installed. Please install it using:")
-    print("pip install jsonschema")
+    print("Error: a required package is not installed. Please install it using:")
+    print("pip install jsonschema pyyaml")
     sys.exit(1)
 
 def load_json_file(file_path: Path) -> dict:
@@ -89,6 +91,124 @@ def validate_duplicate_ids(entries: List[Dict]) -> List[str]:
     duplicates = [id for id in set(ids) if ids.count(id) > 1]
     return duplicates
 
+# Prebuilt templates that were once reachable with no password or a published one.
+# gate: the only service that may publish ports. secrets: variables the user must
+# choose. refuses_empty: those that Compose itself must refuse to start without.
+ACCESS_RULES = {
+    "akave-link": {
+        "gate": "caddy",
+        "caddy_basic_auth": True,
+        "secrets": ["ADMIN_PASSWORD_HASH"],
+        # Caddy rejects a basic_auth line without a hash, so it fails closed.
+        "refuses_empty": [],
+    },
+    "blinko": {
+        "gate": "blinko-website",
+        "secrets": ["NEXTAUTH_SECRET", "POSTGRES_PASSWORD"],
+    },
+    "bytebot": {
+        "gate": "caddy",
+        "caddy_basic_auth": True,
+        "secrets": ["BYTEBOT_PASSWORD"],
+    },
+    "chatnio": {
+        "gate": "chatnio",
+        "secrets": [
+            "MYSQL_ROOT_PASSWORD",
+            "MYSQL_PASSWORD",
+            "SECRET",
+            "CHATNIO_ROOT_PASSWORD",
+        ],
+        # The app creates a root account with a public password unless this
+        # step has created it first.
+        "waits_for": "init-root-user",
+    },
+    "webshell": {
+        "gate": "webshell",
+        "secrets": ["WEBSHELL_PASSWORD"],
+        "command_contains": '-c "$${WEBSHELL_USER}:$${WEBSHELL_PASSWORD}"',
+    },
+}
+
+def caddy_access_errors(compose: Dict, gate: Dict) -> List[str]:
+    """Every published port of the gate must be a Caddy site with basic_auth."""
+    texts = [str(part) for part in gate.get("command", [])]
+    texts += [c.get("content", "") for c in compose.get("configs", {}).values()]
+    # [text before the first site, port, block, port, block, ...]
+    parts = re.split(r"^\s*:(\d+)\s*\{", "\n".join(texts), flags=re.MULTILINE)
+    sites = dict(zip(parts[1::2], parts[2::2]))
+    errors = [
+        f"Caddy site :{port} has no basic_auth"
+        for port, block in sites.items()
+        if not re.search(r"^\s*basic_auth\s*\{", block, flags=re.MULTILINE)
+    ]
+    for mapping in gate.get("ports", []):
+        port = str(mapping).split(":")[-1]
+        if port not in sites:
+            errors.append(f"published port {port} has no Caddy site")
+    return errors
+
+def template_access_errors(entry: Dict, text: str, rule: Dict) -> List[str]:
+    """Check one catalog entry and its Compose file against its access rule."""
+    compose = yaml.safe_load(text)
+    services = compose["services"]
+    gate = services.get(rule["gate"], {})
+    errors = [
+        f"service '{name}' bypasses '{rule['gate']}' by publishing ports"
+        for name, service in services.items()
+        if name != rule["gate"]
+        and (service.get("ports") or service.get("network_mode") == "host")
+    ]
+    if not gate:
+        errors.append(f"service '{rule['gate']}' is missing")
+
+    envs = {env["key"]: env for env in entry.get("envs", [])}
+    for key in rule["secrets"]:
+        env = envs.get(key, {})
+        if not env.get("required") or env.get("default"):
+            errors.append(f"config.json: {key} must be required, with no default")
+
+    for key in rule.get("refuses_empty", rule["secrets"]):
+        # What follows the name in each Compose interpolation; $$ is an escape.
+        uses = re.findall(rf"(?<!\$)\$\{{{key}(?![A-Za-z0-9_])([^}}]*)\}}", text)
+        if not uses or any(not use.startswith(":?") for use in uses):
+            errors.append(f"compose: {key} must be written as ${{{key}:?message}}")
+
+    if rule.get("caddy_basic_auth"):
+        errors += caddy_access_errors(compose, gate)
+
+    step = rule.get("waits_for")
+    if step:
+        # The short list form of depends_on waits only for the start.
+        depends_on = gate.get("depends_on", {})
+        needed = {"condition": "service_completed_successfully"}
+        if not isinstance(depends_on, dict) or not needed.items() <= depends_on.get(step, {}).items():
+            errors.append(f"'{rule['gate']}' must start only after '{step}' succeeds")
+
+    command = rule.get("command_contains")
+    if command and command not in str(gate.get("command", [""])[-1]):
+        errors.append(f"'{rule['gate']}' must run with {command}")
+
+    return errors
+
+def validate_access(entries: List[Dict]) -> List[str]:
+    """Apply ACCESS_RULES to the Compose files in prebuilt/."""
+    by_id = {entry.get("id"): entry for entry in entries}
+    errors = []
+    for template_id, rule in ACCESS_RULES.items():
+        path = Path(__file__).parent / "prebuilt" / template_id / "docker-compose.yml"
+        entry = by_id.get(template_id)
+        if entry is None and not path.exists():
+            continue  # the template was removed
+        if entry is None or not path.exists():
+            errors.append(f"{template_id}: catalog entry or Compose file is missing")
+            continue
+        errors += [
+            f"{template_id}: {error}"
+            for error in template_access_errors(entry, path.read_text(), rule)
+        ]
+    return errors
+
 def validate_icons(entries: List[Dict]) -> List[Dict]:
     """Validate that each entry with a icon field has the corresponding file."""
     icons_dir = get_icons_directory()
@@ -157,6 +277,16 @@ def main():
         sys.exit(1)
     else:
         print("✅ No duplicate IDs found!")
+
+    print("Checking access rules of public templates...")
+    access_errors = validate_access(config)
+    if access_errors:
+        print(f"❌ Found {len(access_errors)} access errors:")
+        for error in access_errors:
+            print(f"  - {error}")
+        sys.exit(1)
+    else:
+        print("✅ Public templates require a password!")
     
     # Step 4: Validate JSON schema
     print("4. Validating JSON schema...")

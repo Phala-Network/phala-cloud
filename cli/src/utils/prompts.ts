@@ -31,7 +31,7 @@ export function validateFileExists(
  */
 export async function promptForFile(
 	message: string,
-	defaultValue: string,
+	defaultValue: string | undefined,
 	name = "file",
 	basePath: string = process.cwd(),
 ): Promise<string> {

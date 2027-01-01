@@ -6,16 +6,16 @@
 
 import { describe, it, expectTypeOf, beforeEach, afterEach, vi } from "vitest";
 import { z } from "zod";
-import { createClient, Client } from "../client";
+import { createClient, Client, type ApiVersion, type SafeResult } from "../client";
+import type { SafeError } from "../types/client";
 import { defineSimpleAction, defineAction } from "./define-action";
-import type { SafeResult } from "../client";
 
 // Mock client methods globally to prevent unhandled rejections
 // These type tests execute the actions to check return types,
 // so we need to mock the HTTP calls with data that passes most schemas
 beforeEach(() => {
-  vi.spyOn(Client.prototype, "get").mockImplementation(async (url: string) => {
-    // Only /item endpoint expects string id, all others expect number
+  vi.spyOn(Client.prototype, "get").mockImplementation(async (request) => {
+    const url = typeof request === "string" ? request : request.url;
     const useStringId = url.includes("/item");
 
     return {
@@ -43,14 +43,14 @@ beforeEach(() => {
       custom_field: true,
       meta: { total: 0, page: 1 },
       nested: { deep: { value: true } },
-    } as any;
+    };
   });
 
   vi.spyOn(Client.prototype, "post").mockResolvedValue({
     success: true,
     id: 1,
     status: "active",
-  } as any);
+  });
 });
 
 afterEach(() => {
@@ -68,15 +68,16 @@ describe("defineSimpleAction type inference", () => {
       return await client.get("/user");
     });
 
-    // action should have correct overloads
+    const client = createClient({ apiKey: "test" });
     expectTypeOf(action).toBeFunction();
+    expectTypeOf(action).parameter(0).toEqualTypeOf<Client<ApiVersion>>();
+    expectTypeOf(action(client)).toEqualTypeOf<Promise<{ id: number; name: string }>>();
 
-    // First overload: no parameters
-    expectTypeOf(action).parameters.toMatchTypeOf<[Client]>();
-
-    // safeAction should return SafeResult
     expectTypeOf(safeAction).toBeFunction();
-    expectTypeOf(safeAction).parameters.toMatchTypeOf<[Client]>();
+    expectTypeOf(safeAction).parameter(0).toEqualTypeOf<Client<ApiVersion>>();
+    expectTypeOf(safeAction(client)).toEqualTypeOf<
+      Promise<SafeResult<{ id: number; name: string }, SafeError>>
+    >();
   });
 
   it("should support custom schema parameter", () => {
@@ -139,7 +140,9 @@ describe("defineAction type inference", () => {
 
     // action should require params
     expectTypeOf(action).toBeFunction();
-    expectTypeOf(action).parameters.toMatchTypeOf<[Client, GetPostParams]>();
+    expectTypeOf(action).parameter(0).toEqualTypeOf<Client<ApiVersion>>();
+    expectTypeOf(action).parameter(1).toEqualTypeOf<GetPostParams>();
+    expectTypeOf(action).not.toMatchTypeOf<(client: Client) => Promise<unknown>>();
 
     // Return type should be inferred from schema
     expectTypeOf(action(client, { postId: 1 }))
@@ -175,8 +178,16 @@ describe("defineAction type inference", () => {
 
     const client = createClient({ apiKey: "test" });
 
-    // Should accept complex params
-    expectTypeOf(action).parameters.toMatchTypeOf<[Client, ComplexParams]>();
+    const params: ComplexParams = {
+      filters: {
+        status: ["active"],
+        dateRange: { start: new Date("2026-01-01"), end: new Date("2026-01-31") },
+      },
+      pagination: { page: 1, limit: 10 },
+    };
+    expectTypeOf(action).parameter(0).toEqualTypeOf<Client<ApiVersion>>();
+    expectTypeOf(action).parameter(1).toEqualTypeOf<ComplexParams>();
+    expectTypeOf(action(client, params)).toEqualTypeOf<Promise<{ success: boolean }>>();
   });
 
   it("should support optional fields in params", () => {
@@ -208,7 +219,7 @@ describe("defineAction type inference", () => {
 });
 
 describe("SafeResult type inference", () => {
-  it("should correctly type success and error cases", () => {
+  it("should correctly type success and error cases", async () => {
     const UserSchema = z.object({
       id: z.number(),
       name: z.string(),
@@ -220,13 +231,13 @@ describe("SafeResult type inference", () => {
 
     const client = createClient({ apiKey: "test" });
 
-    type ResultType = Awaited<ReturnType<typeof safeAction>>;
-
-    // Should be a discriminated union
-    expectTypeOf<ResultType>().toMatchTypeOf<
-      | { success: true; data: { id: number; name: string } }
-      | { success: false; error: unknown }
-    >();
+    const result = await safeAction(client);
+    expectTypeOf(result).toEqualTypeOf<SafeResult<{ id: number; name: string }, SafeError>>();
+    if (result.success) {
+      expectTypeOf(result.data).toEqualTypeOf<{ id: number; name: string }>();
+    } else {
+      expectTypeOf(result.error).toEqualTypeOf<SafeError>();
+    }
   });
 
   it("should preserve custom schema in SafeResult", () => {
@@ -373,14 +384,16 @@ describe("Type inference - with parameters", () => {
 
     const client = createClient({ apiKey: "test" });
 
-    // Should preserve parameter types
-    expectTypeOf(action).parameters.toMatchTypeOf<
-      [Client, Params] | [Client, Params, { schema?: any }]
-    >();
-
-    // Return type should be from default schema
+    expectTypeOf(action).parameter(0).toEqualTypeOf<Client<ApiVersion>>();
+    expectTypeOf(action).parameter(1).toEqualTypeOf<Params>();
     expectTypeOf(action(client, { id: "123" }))
       .toEqualTypeOf<Promise<{ app_id: string; status: string }>>();
+
+    const params: Params = { id: "123", filters: { status: "active" } };
+    const statusSchema = Schema.pick({ status: true });
+    expectTypeOf(action(client, params, { schema: statusSchema }))
+      .toEqualTypeOf<Promise<{ status: string }>>();
+    expectTypeOf(action(client, params, { schema: false })).toEqualTypeOf<Promise<unknown>>();
   });
 
   it("should correctly type params with schema: false", () => {
@@ -423,7 +436,7 @@ describe("Type inference - with parameters", () => {
 });
 
 describe("Type inference - safeAction return types", () => {
-  it("should correctly type SafeResult with default schema", () => {
+  it("should correctly type SafeResult with default schema", async () => {
     const Schema = z.object({
       id: z.string(),
       count: z.number(),
@@ -435,16 +448,12 @@ describe("Type inference - safeAction return types", () => {
 
     const client = createClient({ apiKey: "test" });
 
-    type ResultType = Awaited<ReturnType<typeof safeAction>>;
-
-    // Should be discriminated union
-    expectTypeOf<ResultType>().toMatchTypeOf<
-      | { success: true; data: { id: string; count: number } }
-      | { success: false; error: any }
-    >();
+    vi.mocked(client.get).mockResolvedValueOnce({ id: "test-id", count: 0 });
+    const result = await safeAction(client);
+    expectTypeOf(result).toEqualTypeOf<SafeResult<{ id: string; count: number }, SafeError>>();
   });
 
-  it("should correctly type SafeResult with parameters", () => {
+  it("should correctly type SafeResult with parameters", async () => {
     const Schema = z.object({
       items: z.array(z.string()),
       total: z.number(),
@@ -461,15 +470,18 @@ describe("Type inference - safeAction return types", () => {
 
     const client = createClient({ apiKey: "test" });
 
-    type ResultType = Awaited<ReturnType<typeof safeAction>>;
+    const params: Params = { page: 1, limit: 10 };
+    const result = await safeAction(client, params);
+    expectTypeOf(result).toEqualTypeOf<SafeResult<{ items: string[]; total: number }, SafeError>>();
 
-    expectTypeOf<ResultType>().toMatchTypeOf<
-      | { success: true; data: { items: string[]; total: number } }
-      | { success: false; error: any }
-    >();
+    const totals = await safeAction(client, params, { schema: Schema.pick({ total: true }) });
+    expectTypeOf(totals).toEqualTypeOf<SafeResult<{ total: number }, SafeError>>();
+
+    const raw = await safeAction(client, params, { schema: false });
+    expectTypeOf(raw).toEqualTypeOf<SafeResult<unknown, SafeError>>();
   });
 
-  it("should handle union types in schemas", () => {
+  it("should handle union types in schemas", async () => {
     const Schema = z.object({
       status: z.union([z.literal("active"), z.literal("inactive"), z.literal("pending")]),
       value: z.union([z.string(), z.number()]),
@@ -481,17 +493,12 @@ describe("Type inference - safeAction return types", () => {
 
     const client = createClient({ apiKey: "test" });
 
-    type ResultType = Awaited<ReturnType<typeof safeAction>>;
-
-    expectTypeOf<ResultType>().toMatchTypeOf<
-      | {
-          success: true;
-          data: {
-            status: "active" | "inactive" | "pending";
-            value: string | number;
-          };
-        }
-      | { success: false; error: any }
+    const result = await safeAction(client);
+    expectTypeOf(result).toEqualTypeOf<
+      SafeResult<{
+        status: "active" | "inactive" | "pending";
+        value: string | number;
+      }, SafeError>
     >();
   });
 });

@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 
@@ -12,6 +15,39 @@ from phala_cloud import (
     get_cvm_gpu_status,
     safe_get_cvm_gpu_status,
 )
+from phala_cloud.models import CvmAttestation
+
+
+def test_shared_cvm_responses() -> None:
+    path = Path(__file__).resolve().parents[2] / "test-vectors" / "cvm_responses.json"
+    shared = json.loads(path.read_text(encoding="utf-8"))
+    detail = shared["detail"]
+    report = shared["snp_attestation"]
+    responses = {
+        ("GET", f"/cvms/{detail['id']}"): detail,
+        ("GET", f"/cvms/{detail['id']}/attestation"): report,
+        ("GET", f"/apps/{detail['app_id']}/attestations"): {"instances": [report]},
+        ("POST", f"/apps/{detail['app_id']}/instances"): shared["replica"],
+    }
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=responses[request.method, request.url.path])
+
+    with httpx.Client(transport=httpx.MockTransport(serve), base_url="https://example.test") as raw:
+        client = PhalaCloud(http_client=raw)
+        info = client.get_cvm_info({"id": detail["id"], "include_compose": True})
+        assert isinstance(info, CvmInfoDetailV20261111)
+        assert info.model_dump(exclude_unset=True, round_trip=True) == detail
+        # Unknown fields can survive in model_extra without being available to typed callers.
+        assert info.kms_info is not None and not info.kms_info.model_extra
+        assert not info.logs.model_extra
+        instance = client.create_app_instance({"appId": detail["app_id"]})
+        assert instance.model_dump(exclude_unset=True, round_trip=True) == shared["replica"]
+        app = client.get_app_attestation({"app_id": detail["app_id"]})
+        assert app.instances[0].tcb_info.model_dump() == report["tcb_info"]
+        attestation = client.get_cvm_attestation({"id": detail["id"]})
+        typed = CvmAttestation.model_validate(attestation.model_dump(exclude_unset=True))
+        assert typed.model_dump(exclude_unset=True) == report
 
 
 def handler(request: httpx.Request) -> httpx.Response:

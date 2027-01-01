@@ -1,6 +1,15 @@
-import { beforeEach, describe, expect, it, vi, type MockedFunction } from "vitest";
+import { assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { createPublicClient, createWalletClient, parseEventLogs, parseEther, type PublicClient, type WalletClient, type Hash, type TransactionReceipt } from "viem";
+import {
+  createPublicClient,
+  createWalletClient,
+  parseEventLogs,
+  parseEther,
+  type Address,
+  type WalletClient,
+  type Hash,
+  type TransactionReceipt,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import {
@@ -38,25 +47,24 @@ vi.mock("../../utils", async () => {
   };
 });
 
-import { validateNetworkPrerequisites, createTransactionTracker, executeTransactionWithRetry } from "../../utils";
-const mockValidateNetworkPrerequisites = validateNetworkPrerequisites as MockedFunction<typeof validateNetworkPrerequisites>;
-const mockCreateTransactionTracker = createTransactionTracker as MockedFunction<typeof createTransactionTracker>;
-const mockExecuteTransactionWithRetry = executeTransactionWithRetry as MockedFunction<typeof executeTransactionWithRetry>;
+import {
+  validateNetworkPrerequisites,
+  createTransactionTracker,
+  executeTransactionWithRetry,
+  type TransactionTracker,
+} from "../../utils";
 
-const mockCreatePublicClient = createPublicClient as MockedFunction<typeof createPublicClient>;
-const mockCreateWalletClient = createWalletClient as MockedFunction<typeof createWalletClient>;
-const mockParseEventLogs = parseEventLogs as MockedFunction<typeof parseEventLogs>;
-const mockPrivateKeyToAccount = privateKeyToAccount as MockedFunction<typeof privateKeyToAccount>;
+const mockValidateNetworkPrerequisites = vi.mocked(validateNetworkPrerequisites);
+const mockCreateTransactionTracker = vi.mocked(createTransactionTracker, { partial: true });
+const mockExecuteTransactionWithRetry = vi.mocked(executeTransactionWithRetry);
+const mockCreatePublicClient = vi.mocked(createPublicClient, { partial: true });
+const mockCreateWalletClient = vi.mocked(createWalletClient, { partial: true });
+const mockParseEventLogs = vi.mocked(parseEventLogs);
+const mockPrivateKeyToAccount = vi.mocked(privateKeyToAccount, { partial: true });
 
 describe("deployAppAuth", () => {
-  let mockPublicClient: Partial<PublicClient>;
   let mockWalletClient: Partial<WalletClient>;
-  let mockAccount: { address: `0x${string}` };
-  let mockTransactionTracker: {
-    status: { state: string };
-    isComplete: boolean;
-    execute: MockedFunction<(operation: any, clients: any, args: any[], options: any) => Promise<{ hash: Hash; receipt: TransactionReceipt; success: boolean }>>;
-  };
+  let mockTransactionTracker: Pick<TransactionTracker, "status" | "isComplete" | "execute">;
 
   const validRequest: DeployAppAuthRequest = {
     chain: base, // Use proper viem chain
@@ -66,38 +74,41 @@ describe("deployAppAuth", () => {
     composeHash: "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
   };
 
-  const mockDeploymentResult: DeployAppAuth = {
-    appId: "0xapp123456789abcdef123456789abcdef123456789",
-    appAuthAddress: "0xapp123456789abcdef123456789abcdef123456789",
-    deployer: "0xdeployer123456789abcdef123456789abcdef1234",
-    transactionHash: "0x123456789abcdef123456789abcdef123456789abcdef123456789abcdef12345678" as `0x${string}`,
+  const mockDeploymentResult = {
+    appId: `0x${"ab".repeat(20)}`,
+    appAuthAddress: `0x${"ab".repeat(20)}`,
+    deployer: `0x${"cd".repeat(20)}`,
+    transactionHash: `0x${"12".repeat(32)}`,
     blockNumber: 12345n,
     gasUsed: 500000n,
-  };
+  } satisfies DeployAppAuth & { deployer: Address; transactionHash: Hash };
+
+  const mockAccount = { address: mockDeploymentResult.deployer };
+  const blockHash: Hash = `0x${"34".repeat(32)}`;
 
   const mockReceipt: TransactionReceipt = {
     transactionHash: mockDeploymentResult.transactionHash,
-    blockHash: "0xblockhash123456789abcdef123456789abcdef123456789abcdef123456789abcdef" as `0x${string}`,
+    blockHash,
     blockNumber: mockDeploymentResult.blockNumber,
     contractAddress: null,
     cumulativeGasUsed: 500000n,
     effectiveGasPrice: 1000000000n,
-    from: "0xdeployer123456789abcdef123456789abcdef1234" as `0x${string}`,
+    from: mockAccount.address,
     gasUsed: mockDeploymentResult.gasUsed,
-    logsBloom: "0x0" as `0x${string}`,
-    status: "success" as const,
-    to: "0x1234567890abcdef1234567890abcdef12345678" as `0x${string}`,
+    logsBloom: `0x${"00".repeat(256)}`,
+    status: "success",
+    to: validRequest.kmsContractAddress,
     transactionIndex: 0,
-    type: "legacy" as const,
+    type: "legacy",
     logs: [
       {
-        address: "0x1234567890abcdef1234567890abcdef12345678" as `0x${string}`,
-        topics: ["0x123456789abcdef123456789abcdef123456789abcdef123456789abcdef12345678" as `0x${string}`],
-        data: "0xdata123456789abcdef123456789abcdef123456789abcdef123456789abcdef12" as `0x${string}`,
-        blockNumber: 12345n,
+        address: validRequest.kmsContractAddress,
+        topics: [`0x${"56".repeat(32)}`],
+        data: "0x",
+        blockNumber: mockDeploymentResult.blockNumber,
         transactionHash: mockDeploymentResult.transactionHash,
         transactionIndex: 0,
-        blockHash: "0xblockhash123456789abcdef123456789abcdef123456789abcdef123456789abcdef" as `0x${string}`,
+        blockHash,
         logIndex: 0,
         removed: false,
       },
@@ -108,37 +119,34 @@ describe("deployAppAuth", () => {
     vi.clearAllMocks();
 
     // Mock account
-    mockAccount = {
-      address: mockDeploymentResult.deployer as `0x${string}`,
-    };
     mockPrivateKeyToAccount.mockReturnValue(mockAccount);
 
     // Mock public client
-    mockPublicClient = {
+    mockCreatePublicClient.mockReturnValue({
       getBalance: vi.fn().mockResolvedValue(parseEther("1.0")), // 1 ETH balance
       getChainId: vi.fn().mockResolvedValue(base.id),
-      getCode: vi.fn().mockResolvedValue("0x608060405234801561001057600080fd5b50" as `0x${string}`), // Mock contract bytecode
-    };
-    mockCreatePublicClient.mockReturnValue(mockPublicClient as PublicClient);
+      getCode: vi.fn().mockResolvedValue("0x01"),
+    });
 
     // Mock wallet client
     mockWalletClient = {
-      account: mockAccount,
+      account: { ...mockAccount, type: "json-rpc" },
       writeContract: vi.fn().mockResolvedValue(mockDeploymentResult.transactionHash),
       getChainId: vi.fn().mockResolvedValue(base.id),
     };
-    mockCreateWalletClient.mockReturnValue(mockWalletClient as WalletClient);
+    mockCreateWalletClient.mockReturnValue(mockWalletClient);
 
     // Mock transaction tracker
     mockTransactionTracker = {
       status: { state: "idle" },
       isComplete: false,
-      execute: vi.fn().mockResolvedValue({
-        hash: mockDeploymentResult.transactionHash,
-        receipt: mockReceipt,
-        success: true,
-      }),
+      execute: vi.fn(),
     };
+    vi.mocked(mockTransactionTracker.execute).mockResolvedValue({
+      hash: mockDeploymentResult.transactionHash,
+      receipt: mockReceipt,
+      success: true,
+    });
     mockCreateTransactionTracker.mockReturnValue(mockTransactionTracker);
 
     // Mock executeTransactionWithRetry
@@ -169,10 +177,10 @@ describe("deployAppAuth", () => {
           deployer: mockDeploymentResult.deployer,
         },
         eventName: "AppDeployedViaFactory",
-        address: "0x1234567890abcdef1234567890abcdef12345678" as `0x${string}`,
-        blockHash: "0xblockhash123456789abcdef123456789abcdef123456789abcdef123456789abcdef" as `0x${string}`,
-        blockNumber: 12345n,
-        data: "0xdata123456789abcdef123456789abcdef123456789abcdef123456789abcdef12" as `0x${string}`,
+        address: validRequest.kmsContractAddress,
+        blockHash,
+        blockNumber: mockDeploymentResult.blockNumber,
+        data: "0x",
         logIndex: 0,
         transactionHash: mockDeploymentResult.transactionHash,
         transactionIndex: 0,
@@ -194,7 +202,8 @@ describe("deployAppAuth", () => {
       expect(mockTransactionTracker.execute).toHaveBeenCalled();
       
       // Check that the tracker was called with the correct deployment operation
-      const executeCall = mockTransactionTracker.execute.mock.calls[0];
+      const executeCall = vi.mocked(mockTransactionTracker.execute).mock.calls[0];
+      assert.isDefined(executeCall);
       expect(executeCall[0]).toBeInstanceOf(Function); // deployment operation
       expect(executeCall[1]).toEqual(expect.any(Object)); // network clients
     });
@@ -307,7 +316,7 @@ describe("deployAppAuth", () => {
       };
 
       // Mock transaction tracker execute method to handle abort signal
-      mockTransactionTracker.execute = vi.fn().mockImplementation(async (deployOp, networkClients, args, options) => {
+      vi.mocked(mockTransactionTracker.execute).mockImplementation(async (_operation, _clients, _args, options) => {
         // Check for abort signal periodically during execution
         for (let i = 0; i < 10; i++) {
           if (options?.signal?.aborted) {
@@ -400,7 +409,7 @@ describe("deployAppAuth", () => {
 
     it("should return error result when deployment fails", async () => {
       const error = new Error("Contract deployment failed");
-      mockTransactionTracker.execute.mockRejectedValue(error);
+      vi.mocked(mockTransactionTracker.execute).mockRejectedValue(error);
 
       const result = await safeDeployAppAuth(validRequest);
 
@@ -413,7 +422,7 @@ describe("deployAppAuth", () => {
     });
 
     it("should handle non-Error exceptions", async () => {
-      mockTransactionTracker.execute.mockRejectedValue("String error");
+      vi.mocked(mockTransactionTracker.execute).mockRejectedValue("String error");
 
       const result = await safeDeployAppAuth(validRequest);
 
@@ -497,7 +506,7 @@ describe("deployAppAuth", () => {
 
   describe("Type Inference", () => {
     it("should infer correct types for default schema", () => {
-      type T = Awaited<ReturnType<typeof deployAppAuth>>;
+      type T = Awaited<ReturnType<typeof deployAppAuth<undefined>>>;
       const isExpected: T extends DeployAppAuth ? true : false = true;
       expect(isExpected).toBe(true);
     });

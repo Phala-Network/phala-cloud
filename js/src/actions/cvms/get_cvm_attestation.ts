@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CvmIdSchema, type CvmIdInput } from "../../types/cvm_id";
+import { type CvmIdInput, CvmIdSchema } from "../../types/cvm_id";
 import { defineAction } from "../../utils/define-action";
 
 /**
@@ -58,12 +58,12 @@ export const EventLogSchema = z.object({
 });
 
 export const TcbInfoSchema = z.object({
-  mrtd: z.string(),
+  mrtd: z.string().nullable(),
   rootfs_hash: z.string().nullable().optional(),
-  rtmr0: z.string(),
-  rtmr1: z.string(),
-  rtmr2: z.string(),
-  rtmr3: z.string(),
+  rtmr0: z.string().nullable(),
+  rtmr1: z.string().nullable(),
+  rtmr2: z.string().nullable(),
+  rtmr3: z.string().nullable(),
   event_log: z.array(EventLogSchema),
   app_compose: z.string(),
 });

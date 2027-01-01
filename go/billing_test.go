@@ -169,3 +169,21 @@ func TestMissingAuthCreditsAreNotZero(t *testing.T) {
 		t.Fatalf("auth without credits: %s, %v", encoded, err)
 	}
 }
+
+func TestGetBillingBalanceAcceptsMinimalAvailableSnapshot(t *testing.T) {
+	const payload = `{"balance":"1.25","granted_balance":"0","tier":"LEVEL_1","balance_status":"available"}`
+	client, tr := newFakeClient(t, 0, fakeReply{status: http.StatusOK, body: payload})
+	got, err := client.GetBillingBalance(context.Background())
+	if err != nil || got == nil {
+		t.Fatalf("minimal available snapshot rejected: got=%+v err=%v", got, err)
+	}
+	if got.Balance == nil || *got.Balance != "1.25" {
+		t.Fatalf("balance = %+v, want 1.25", got.Balance)
+	}
+	if got.BalanceStatus == nil || *got.BalanceStatus != "available" {
+		t.Fatalf("balance_status = %+v, want available", got.BalanceStatus)
+	}
+	if tr.requests() != 1 {
+		t.Fatalf("requests = %d, want 1", tr.requests())
+	}
+}
