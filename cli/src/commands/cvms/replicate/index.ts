@@ -5,6 +5,10 @@ import { defineCommand } from "@/src/core/define-command";
 import { isInJsonMode } from "@/src/core/json-mode";
 import type { CommandContext } from "@/src/core/types";
 import { getClient } from "@/src/lib/client";
+import {
+	assertNoConflictingSigningFlags,
+	executeAppActionViaCloudAa,
+} from "@/src/lib/cloud-aa";
 import { logWrittenEpochRange, readEpochsWritten } from "@/src/lib/app-epoch";
 import { CLOUD_URL } from "@/src/utils/constants";
 import {
@@ -442,58 +446,90 @@ async function runCvmsReplicateCommand(
 					missing.push("device");
 				}
 
-				const privateKey = input.privateKey || process.env.PRIVATE_KEY;
-				if (!privateKey) {
-					formatPrepareOutput(preparePayload, context);
-					throw new Error(
-						`On-chain registration required: ${missing.join(", ")} not registered. Pass --private-key or set PRIVATE_KEY to register automatically, or use --prepare-only to handle registration separately.`,
-					);
-				}
-				const typedKey = privateKey as `0x${string}`;
+				assertNoConflictingSigningFlags({
+					useCloudAa: input.useCloudAa,
+					privateKey: input.privateKey || process.env.PRIVATE_KEY,
+				});
 
-				if (needsDevice) {
-					const deviceResult = await safeAddDevice({
-						chain: chain,
-						rpcUrl: input.rpcUrl,
-						appAddress: sourceCvm.app_id as `0x${string}`,
-						deviceId: preparePayload.deviceId,
-						privateKey: typedKey,
-					});
-					if (!deviceResult.success) {
-						const deviceError =
-							"error" in deviceResult ? deviceResult.error : undefined;
+				if (input.useCloudAa) {
+					if (needsDevice) {
+						await executeAppActionViaCloudAa(client, {
+							appId: sourceCvm.app_id,
+							spec: {
+								action: "add_device",
+								device_id: preparePayload.deviceId,
+							},
+							maxGasUsd: input.maxGasUsd,
+							stderr: context.stderr,
+						});
+					}
+					if (needsCompose) {
+						const actionOutcome = await executeAppActionViaCloudAa(client, {
+							appId: sourceCvm.app_id,
+							spec: {
+								action: "add_compose_hash",
+								compose_hash: preparePayload.composeHash,
+							},
+							maxGasUsd: input.maxGasUsd,
+							stderr: context.stderr,
+						});
+						transactionHash = actionOutcome.transactionHash;
+					}
+				} else {
+					const privateKey = input.privateKey || process.env.PRIVATE_KEY;
+					if (!privateKey) {
+						formatPrepareOutput(preparePayload, context);
 						throw new Error(
-							deviceError?.message || "Failed to register device on-chain",
+							`On-chain registration required: ${missing.join(", ")} not registered. Pass --private-key or set PRIVATE_KEY to register automatically, or use --use-cloud-aa, or use --prepare-only to handle registration separately.`,
 						);
 					}
-				}
+					const typedKey = privateKey as `0x${string}`;
 
-				if (needsCompose) {
-					const receiptResult = await safeAddComposeHash({
-						chain: chain,
-						rpcUrl: input.rpcUrl,
-						appId: sourceCvm.app_id as `0x${string}`,
-						composeHash: preparePayload.composeHash,
-						privateKey: typedKey,
-					});
-					if (!receiptResult.success) {
-						const receiptError =
-							"error" in receiptResult ? receiptResult.error : undefined;
-						throw new Error(
-							receiptError?.message ||
-								"Failed to register compose hash on-chain",
+					if (needsDevice) {
+						const deviceResult = await safeAddDevice({
+							chain: chain,
+							rpcUrl: input.rpcUrl,
+							appAddress: sourceCvm.app_id as `0x${string}`,
+							deviceId: preparePayload.deviceId,
+							privateKey: typedKey,
+						});
+						if (!deviceResult.success) {
+							const deviceError =
+								"error" in deviceResult ? deviceResult.error : undefined;
+							throw new Error(
+								deviceError?.message || "Failed to register device on-chain",
+							);
+						}
+					}
+
+					if (needsCompose) {
+						const receiptResult = await safeAddComposeHash({
+							chain: chain,
+							rpcUrl: input.rpcUrl,
+							appId: sourceCvm.app_id as `0x${string}`,
+							composeHash: preparePayload.composeHash,
+							privateKey: typedKey,
+						});
+						if (!receiptResult.success) {
+							const receiptError =
+								"error" in receiptResult ? receiptResult.error : undefined;
+							throw new Error(
+								receiptError?.message ||
+									"Failed to register compose hash on-chain",
+							);
+						}
+						logWrittenEpochRange(
+							"compose hash allowlist",
+							readEpochsWritten(
+								(receiptResult.data as { epochsWritten?: unknown })
+									.epochsWritten,
+							),
+						);
+						transactionHash = String(
+							(receiptResult.data as { transactionHash?: string })
+								.transactionHash || "already-registered",
 						);
 					}
-					logWrittenEpochRange(
-						"compose hash allowlist",
-						readEpochsWritten(
-							(receiptResult.data as { epochsWritten?: unknown }).epochsWritten,
-						),
-					);
-					transactionHash = String(
-						(receiptResult.data as { transactionHash?: string })
-							.transactionHash || "already-registered",
-					);
 				}
 			}
 

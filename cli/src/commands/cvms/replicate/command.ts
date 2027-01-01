@@ -1,9 +1,11 @@
 import {
 	cvmIdArgument,
 	interactiveOption,
+	maxGasUsdOption,
 	privateKeyOption,
 	rpcUrlOption,
 	transactionHashOption,
+	useCloudAaOption,
 } from "@/src/core/common-flags";
 import type { CommandMeta } from "@/src/core/types";
 import { z } from "zod";
@@ -36,6 +38,8 @@ export const cvmsReplicateCommandMeta: CommandMeta = {
 		},
 		privateKeyOption,
 		rpcUrlOption,
+		useCloudAaOption,
+		maxGasUsdOption,
 		{
 			name: "prepare-only",
 			description:
@@ -87,6 +91,8 @@ export const cvmsReplicateCommandSchema = z.object({
 	envFile: z.string().optional(),
 	privateKey: z.string().optional(),
 	rpcUrl: z.string().optional(),
+	useCloudAa: z.boolean().default(false),
+	maxGasUsd: z.number().nonnegative().optional(),
 	prepareOnly: z.boolean().default(false),
 	commit: z.boolean().default(false),
 	token: z.string().optional(),

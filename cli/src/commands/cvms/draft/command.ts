@@ -1,8 +1,10 @@
 import {
 	cvmIdArgument,
+	maxGasUsdOption,
 	privateKeyOption,
 	rpcUrlOption,
 	transactionHashOption,
+	useCloudAaOption,
 } from "@/src/core/common-flags";
 import type {
 	CommandGroup,
@@ -127,6 +129,8 @@ export const draftApplyMeta: CommandMeta = {
 		},
 		privateKeyOption,
 		rpcUrlOption,
+		useCloudAaOption,
+		maxGasUsdOption,
 		{
 			name: "compose-hash",
 			description:
@@ -148,6 +152,8 @@ export const draftApplySchema = draftReviewedCvmSchema
 		wait: z.boolean().default(false),
 		privateKey: z.string().optional(),
 		rpcUrl: z.string().optional(),
+		useCloudAa: z.boolean().default(false),
+		maxGasUsd: z.number().nonnegative().optional(),
 		composeHash: z
 			.string()
 			.regex(/^(?:0x)?[0-9a-f]{64}$/i, "Expected a 32-byte compose hash.")

@@ -2,6 +2,10 @@ import { createInterface } from "node:readline/promises";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
 import { type CliApiClient, getClient } from "@/src/lib/client";
+import {
+	assertNoConflictingSigningFlags,
+	executeAppActionViaCloudAa,
+} from "@/src/lib/cloud-aa";
 import { getChainFinalityEtaSeconds } from "@/src/utils/finality";
 import { resolveSigningKey, signingError } from "@/src/utils/signing-key";
 import {
@@ -173,6 +177,38 @@ const revoke = defineCommand({
 				}
 				// The app's drafts or deployments may have changed while the prompt was open.
 				await requireUnused(client, input.appId, composeHash);
+			}
+
+			assertNoConflictingSigningFlags({
+				useCloudAa: input.useCloudAa,
+				privateKey: input.privateKey || context.env.PRIVATE_KEY,
+			});
+
+			if (input.useCloudAa) {
+				const actionOutcome = await executeAppActionViaCloudAa(client, {
+					appId: appAddress,
+					spec: {
+						action: "remove_compose_hash",
+						compose_hash: `0x${composeHash}`,
+					},
+					maxGasUsd: input.maxGasUsd,
+					stderr: context.stderr,
+				});
+				if (json) {
+					context.success({
+						app_id: input.appId,
+						app_contract_address: appAddress,
+						compose_hash: `0x${composeHash}`,
+						chain_id: chain.id,
+						transaction_hash: actionOutcome.transactionHash,
+						aa_op_id: actionOutcome.opId,
+					});
+				} else {
+					context.stdout.write(
+						`Revocation settled via Cloud AA (tx ${actionOutcome.transactionHash}).\n`,
+					);
+				}
+				return 0;
 			}
 
 			const privateKey = resolveSigningKey(

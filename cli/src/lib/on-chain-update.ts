@@ -1,10 +1,14 @@
-import type { CvmFinalityWait, PatchCvmResult } from "@phala/cloud";
+import type { Client, CvmFinalityWait, PatchCvmResult } from "@phala/cloud";
 import {
 	SUPPORTED_CHAINS,
 	safeAddComposeHash,
 	safeAddDevice,
 	safeCheckOnChainPrerequisites,
 } from "@phala/cloud";
+import {
+	assertNoConflictingSigningFlags,
+	executeAppActionViaCloudAa,
+} from "@/src/lib/cloud-aa";
 import {
 	type EpochsWritten,
 	formatEpochsWritten,
@@ -27,6 +31,11 @@ export type OnChainPhase2 = (
 export type OnChainUpdateOptions = {
 	prepareOnly: boolean;
 	privateKey?: string;
+	useCloudAa?: boolean;
+	maxGasUsd?: number;
+	// biome-ignore lint/suspicious/noExplicitAny: Client generic parameter varies by caller
+	client?: Client<any>;
+	stderr?: NodeJS.WriteStream;
 	rpcUrl?: string;
 	composeHash?: string;
 	transactionHash?: string;
@@ -92,8 +101,14 @@ export async function runTwoPhaseComposeUpdate(args: {
 		return { prepared: true };
 	}
 
-	if (!options.privateKey) {
-		throw new Error("Private key is required for contract DstackApp");
+	assertNoConflictingSigningFlags({
+		useCloudAa: options.useCloudAa,
+		privateKey: options.privateKey,
+	});
+	if (!options.privateKey && !options.useCloudAa) {
+		throw new Error(
+			"Private key is required for contract DstackApp (or pass --use-cloud-aa)",
+		);
 	}
 
 	if (options.debug) {
@@ -131,55 +146,77 @@ export async function runTwoPhaseComposeUpdate(args: {
 		console.log("[DEBUG] prereqs:", prereqs.data);
 	}
 
-	if (!prereqs.data.deviceAllowed) {
-		logger.info("Device not registered on-chain, adding...");
-		const deviceResult = await safeAddDevice({
-			chain: cvmChain,
-			rpcUrl: options.rpcUrl,
-			appAddress: appId as `0x${string}`,
-			deviceId: result.deviceId,
-			privateKey: options.privateKey as `0x${string}`,
+	let transactionHash: string;
+	if (options.useCloudAa) {
+		if (!options.client) {
+			throw new Error("API client is required when --use-cloud-aa is enabled");
+		}
+		if (!prereqs.data.deviceAllowed) {
+			logger.info("Device not registered on-chain, adding via Cloud AA...");
+			await executeAppActionViaCloudAa(options.client, {
+				appId,
+				spec: { action: "add_device", device_id: result.deviceId },
+				maxGasUsd: options.maxGasUsd,
+				stderr: options.stderr,
+			});
+		}
+		const actionOutcome = await executeAppActionViaCloudAa(options.client, {
+			appId,
+			spec: { action: "add_compose_hash", compose_hash: result.composeHash },
+			maxGasUsd: options.maxGasUsd,
+			stderr: options.stderr,
 		});
-		if (!deviceResult.success) {
-			throw new Error(
-				`Failed to register device on-chain (device: ${result.deviceId}): ${errorMessage(deviceResult)}`,
+		transactionHash = actionOutcome.transactionHash;
+	} else {
+		if (!prereqs.data.deviceAllowed) {
+			logger.info("Device not registered on-chain, adding...");
+			const deviceResult = await safeAddDevice({
+				chain: cvmChain,
+				rpcUrl: options.rpcUrl,
+				appAddress: appId as `0x${string}`,
+				deviceId: result.deviceId,
+				privateKey: options.privateKey as `0x${string}`,
+			});
+			if (!deviceResult.success) {
+				throw new Error(
+					`Failed to register device on-chain (device: ${result.deviceId}): ${errorMessage(deviceResult)}`,
+				);
+			}
+			logEpochRange(
+				"device allowlist",
+				readEpochsWritten(
+					(deviceResult.data as { epochsWritten?: unknown }).epochsWritten,
+				),
+				options.debug,
 			);
 		}
+
+		const receipt_result = await safeAddComposeHash({
+			chain: cvmChain,
+			rpcUrl: options.rpcUrl,
+			appId: appId as `0x${string}`,
+			composeHash: result.composeHash,
+			privateKey: options.privateKey as `0x${string}`,
+		});
+		if (!receipt_result.success) {
+			throw new Error(
+				`Failed to register compose hash on-chain (hash: ${result.composeHash}): ${errorMessage(receipt_result)}`,
+			);
+		}
+
+		transactionHash = (receipt_result.data as { transactionHash: string })
+			.transactionHash;
 		logEpochRange(
-			"device allowlist",
+			"compose hash allowlist",
 			readEpochsWritten(
-				(deviceResult.data as { epochsWritten?: unknown }).epochsWritten,
+				(receipt_result.data as { epochsWritten?: unknown }).epochsWritten,
 			),
 			options.debug,
 		);
 	}
-
-	const receipt_result = await safeAddComposeHash({
-		chain: cvmChain,
-		rpcUrl: options.rpcUrl,
-		appId: appId as `0x${string}`,
-		composeHash: result.composeHash,
-		privateKey: options.privateKey as `0x${string}`,
-	});
-	if (!receipt_result.success) {
-		throw new Error(
-			`Failed to register compose hash on-chain (hash: ${result.composeHash}): ${errorMessage(receipt_result)}`,
-		);
-	}
-
-	const transactionHash: string = (
-		receipt_result.data as { transactionHash: string }
-	).transactionHash;
 	if (options.debug) {
 		console.log("[DEBUG] transactionHash:", transactionHash);
 	}
-	logEpochRange(
-		"compose hash allowlist",
-		readEpochsWritten(
-			(receipt_result.data as { epochsWritten?: unknown }).epochsWritten,
-		),
-		options.debug,
-	);
 
 	const confirmed = await args.phase2(result.composeHash, transactionHash);
 	return {
