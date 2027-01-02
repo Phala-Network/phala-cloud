@@ -3,7 +3,7 @@ import { CLOUD_URL } from "@/src/utils/constants";
 import { waitForCvmReady } from "@/src/utils/cvms";
 import { getClient } from "@/src/lib/client";
 import { logger } from "@/src/utils/logger";
-import { retryOnConflict } from "@/src/utils/retry";
+import { retryOnConflict, throwIfCvmBusy } from "@/src/utils/retry";
 import { defineCommand } from "@/src/core/define-command";
 import type { CommandContext } from "@/src/core/types";
 import {
@@ -53,9 +53,10 @@ async function runCvmsRestartCommand(
 
 		// Retry on conflict errors (409) with the shared utility
 		const cvmId = context.cvmId;
-		const result = await retryOnConflict(() => safeRestartCvm(client, cvmId), {
-			spinner,
-		});
+		const result = await retryOnConflict(
+			() => throwIfCvmBusy(safeRestartCvm(client, cvmId)),
+			{ spinner },
+		);
 
 		spinner.stop(true);
 

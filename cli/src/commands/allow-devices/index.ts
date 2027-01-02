@@ -906,11 +906,6 @@ async function runAdd(
 			});
 		}
 
-		if (input.json) {
-			context.success(results);
-			return 0;
-		}
-
 		for (const r of results) {
 			say(`Added ${r.deviceId}`);
 			say(`Transaction: ${r.txHash}`);
@@ -951,6 +946,9 @@ async function runAdd(
 			);
 		}
 
+		if (input.json) {
+			context.success(results);
+		}
 		return 0;
 	} catch (error) {
 		if (isExitPromptError(error)) {
@@ -1129,11 +1127,6 @@ async function runRemove(
 			});
 		}
 
-		if (input.json) {
-			context.success(results);
-			return 0;
-		}
-
 		for (const r of results) {
 			say(`Removed ${r.deviceId}`);
 			say(`Transaction: ${r.txHash}`);
@@ -1145,24 +1138,37 @@ async function runRemove(
 			}
 		}
 
-		if (input.wait) {
+		const warnings: string[] = [];
+		// JSON output reports the allow-any-device state with or without --wait.
+		if (input.wait || input.json) {
 			// When allowAnyDevice is true, removed devices still appear as "allowed"
 			// because getAllowedDevices short-circuits. Warn and skip the wait.
-			const preCheck = await withRpcTimeout(
-				getAllowedDevices({
-					chain,
-					rpcUrl: input.rpcUrl,
-					appAddress: appContractAddress,
-					deviceIds: [],
-				}),
-				effectiveRpc,
-			);
-			if (preCheck.allowAnyDevice) {
-				say(
-					"Warning: allowAnyDevice is enabled — removed devices still appear as allowed. " +
-						"Disable allow-any-device first if you want per-device enforcement.",
+			let allowAnyDevice = false;
+			try {
+				const preCheck = await withRpcTimeout(
+					getAllowedDevices({
+						chain,
+						rpcUrl: input.rpcUrl,
+						appAddress: appContractAddress,
+						deviceIds: [],
+					}),
+					effectiveRpc,
 				);
-			} else {
+				allowAnyDevice = preCheck.allowAnyDevice;
+			} catch (error) {
+				if (input.wait) throw error;
+				// The removal is already confirmed, so do not report it as failed.
+				warnings.push(
+					`Could not check whether allowAnyDevice is enabled: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			if (allowAnyDevice) {
+				const warning =
+					"allowAnyDevice is enabled — removed devices still appear as allowed. " +
+					"Disable allow-any-device first if you want per-device enforcement.";
+				warnings.push(warning);
+				say(`Warning: ${warning}`);
+			} else if (input.wait) {
 				const ok = await waitForAllowlistState({
 					chain,
 					rpcUrl: input.rpcUrl,
@@ -1185,12 +1191,16 @@ async function runRemove(
 				}
 				say("On-chain allowlist updated.");
 			}
-		} else {
+		}
+		if (!input.wait) {
 			say(
 				"Backend allowlist API may lag behind chain. Use --wait to verify via RPC.",
 			);
 		}
 
+		if (input.json) {
+			context.success(warnings.length > 0 ? { ...results, warnings } : results);
+		}
 		return 0;
 	} catch (error) {
 		if (isExitPromptError(error)) {
@@ -1378,14 +1388,6 @@ async function executeSetAllowAny(
 	const data = result.data as SetAllowAnyDevice;
 	const explorerUrl = txExplorerUrl(chain, data.transactionHash);
 
-	if (json) {
-		context.success({
-			...data,
-			explorer: explorerUrl ?? undefined,
-		});
-		return 0;
-	}
-
 	say(`Allow-any-device ${allow ? "enabled" : "disabled"} successfully!`);
 	say(`Transaction: ${data.transactionHash}`);
 	if (explorerUrl) {
@@ -1413,6 +1415,12 @@ async function executeSetAllowAny(
 		);
 	}
 
+	if (json) {
+		context.success({
+			...data,
+			explorer: explorerUrl ?? undefined,
+		});
+	}
 	return 0;
 }
 

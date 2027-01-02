@@ -1,4 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import {
+	afterEach,
+	beforeEach,
+	describe,
+	expect,
+	mock,
+	setSystemTime,
+	spyOn,
+	test,
+} from "bun:test";
+import * as realCloud from "@phala/cloud";
+import { base } from "viem/chains";
+import { dispatchCommand } from "../../src/core/dispatcher";
+import { CommandRegistry } from "../../src/core/registry";
 import {
 	normalizeDeviceId,
 	isValidDeviceId,
@@ -8,6 +21,7 @@ import {
 	resolveAllowAnyFlag,
 	resolveToggleAllowAny,
 	buildAlreadyAllowedSet,
+	allowDevicesCommands,
 } from "../../src/commands/allow-devices/index";
 import {
 	allowDevicesAddMeta,
@@ -302,5 +316,272 @@ describe("allow-devices epoch option", () => {
 			const names = (meta.options ?? []).map((option) => option.name);
 			expect(names).toContain("epoch");
 		}
+	});
+});
+
+// ── --json output and --wait ────────────────────────────────────────
+
+const APP_CONTRACT = `0x${"cd".repeat(20)}`;
+const DEVICE_ID = `0x${"11".repeat(32)}`;
+const TX_HASH = `0x${"ab".repeat(32)}`;
+const POLL_INTERVAL_MS = 2_000;
+
+type ChainState = { allowAnyDevice: boolean; listed: boolean };
+
+// One entry per on-chain read; the last entry repeats.
+let chainStates: (ChainState | Error)[] = [];
+
+const readChain = mock((args: { deviceIds: string[] }) => {
+	const state = chainStates.length > 1 ? chainStates.shift() : chainStates[0];
+	if (!state || state instanceof Error) return Promise.reject(state);
+	return Promise.resolve({
+		owner: "0x0000000000000000000000000000000000000001",
+		allowAnyDevice: state.allowAnyDevice,
+		devices: state.listed ? args.deviceIds : [],
+	});
+});
+
+const written = () =>
+	Promise.resolve({
+		success: true as const,
+		data: { transactionHash: TX_HASH },
+	});
+
+// Only the chain and the Cloud API are replaced.
+mock.module("@phala/cloud", () => ({
+	...realCloud,
+	SUPPORTED_CHAINS: { 8453: base },
+	resolveAppEpochPlan: () => Promise.resolve({ kind: "legacy" }),
+	safeGetAppDeviceAllowlist: () =>
+		Promise.resolve({
+			success: true,
+			data: {
+				is_onchain_kms: true,
+				chain_id: 8453,
+				app_contract_address: APP_CONTRACT,
+				devices: [],
+			},
+		}),
+	safeAddDevice: written,
+	safeRemoveDevice: written,
+	safeSetAllowAnyDevice: written,
+	getAllowedDevices: readChain,
+}));
+
+mock.module("@/src/lib/client", () => ({
+	getClient: () => Promise.resolve({}),
+}));
+
+async function runCli(argv: string[]) {
+	const registry = new CommandRegistry();
+	for (const command of allowDevicesCommands.commands) {
+		registry.registerCommand(command);
+	}
+	const output = { stdout: "", stderr: "" };
+	const capture = (name: "stdout" | "stderr") =>
+		({
+			write: (chunk: string) => {
+				output[name] += chunk;
+				return true;
+			},
+			isTTY: false,
+		}) as unknown as NodeJS.WriteStream;
+	// Progress lines go straight to process.stderr.
+	const processStderr = spyOn(process.stderr, "write").mockImplementation(
+		capture("stderr").write,
+	);
+	try {
+		const code = await dispatchCommand({
+			registry,
+			argv: ["allow-devices", ...argv, "--private-key", `0x${"22".repeat(32)}`],
+			executableName: "phala",
+			version: "0.0.0",
+			packageName: "phala",
+			packageVersion: "0.0.0",
+			runtime: "bun",
+			cwd: process.cwd(),
+			env: { PHALA_DISABLE_UPDATE_CHECK: "1" },
+			stdout: capture("stdout"),
+			stderr: capture("stderr"),
+			stdin: process.stdin,
+		});
+		return { code, ...output };
+	} finally {
+		processStderr.mockRestore();
+	}
+}
+
+const LISTED = { allowAnyDevice: false, listed: true };
+const NOT_LISTED = { allowAnyDevice: false, listed: false };
+const ANY_ON = { allowAnyDevice: true, listed: true };
+
+const ADD = ["add", "app_test", DEVICE_ID];
+const REMOVE = ["remove", "app_test", DEVICE_ID];
+const ALLOW_ANY = ["allow-any", "app_test", "--enable"];
+
+const deviceWrite = {
+	"0": {
+		deviceId: DEVICE_ID,
+		txHash: TX_HASH,
+		explorer: `https://basescan.org/tx/${TX_HASH}`,
+	},
+};
+const ANY_DEVICE_WARNING =
+	"allowAnyDevice is enabled — removed devices still appear as allowed. " +
+	"Disable allow-any-device first if you want per-device enforcement.";
+
+describe("allow-devices --json and --wait", () => {
+	let timers: { mockRestore(): void };
+
+	beforeEach(() => {
+		readChain.mockClear();
+		// Skip the poll interval and move the clock by the same amount, so the
+		// wait deadline is reached without sleeping.
+		const realSetTimeout = globalThis.setTimeout;
+		timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+			callback: () => void,
+			ms?: number,
+		) => {
+			if (ms !== POLL_INTERVAL_MS) return realSetTimeout(callback, ms);
+			setSystemTime(new Date(Date.now() + ms));
+			return realSetTimeout(callback, 0);
+		}) as typeof setTimeout);
+	});
+
+	afterEach(() => {
+		timers.mockRestore();
+		setSystemTime();
+	});
+
+	// JSON.parse of the whole stream also proves there is exactly one document.
+	async function runJson(argv: string[]) {
+		const result = await runCli([...argv, "--json"]);
+		expect(result.stderr).toBe("");
+		return { code: result.code, output: JSON.parse(result.stdout) };
+	}
+
+	test.each([
+		["add", ADD, [NOT_LISTED, LISTED], 2, deviceWrite],
+		// The first read checks allow-any-device before the polling starts.
+		["remove", REMOVE, [NOT_LISTED, LISTED, NOT_LISTED], 3, deviceWrite],
+		[
+			"allow-any",
+			ALLOW_ANY,
+			[NOT_LISTED, ANY_ON],
+			2,
+			{
+				transactionHash: TX_HASH,
+				explorer: `https://basescan.org/tx/${TX_HASH}`,
+			},
+		],
+	])(
+		"%s --wait reports success once the chain shows the change",
+		async (_name, argv, states, reads, expected) => {
+			chainStates = [...states];
+
+			const { code, output } = await runJson([...argv, "--wait"]);
+
+			expect(code).toBe(0);
+			expect(output).toEqual({ success: true, ...expected });
+			expect(readChain).toHaveBeenCalledTimes(reads);
+		},
+	);
+
+	test.each([
+		["add", ADD, NOT_LISTED, "Devices not observed on-chain within timeout."],
+		["remove", REMOVE, LISTED, "Devices still appear on-chain after timeout."],
+		[
+			"allow-any",
+			ALLOW_ANY,
+			NOT_LISTED,
+			"allowAnyDevice did not become true within timeout.",
+		],
+	])(
+		"%s --wait fails when the chain does not change in time",
+		async (_name, argv, state, error) => {
+			chainStates = [state];
+
+			const { code, output } = await runJson([...argv, "--wait"]);
+
+			expect(code).toBe(1);
+			expect(output).toEqual({ success: false, error });
+		},
+	);
+
+	test.each([
+		["add", ADD, 0],
+		["remove", REMOVE, 1],
+		["allow-any", ALLOW_ANY, 0],
+	])(
+		"%s without --wait returns without waiting for the chain",
+		async (_name, argv, reads) => {
+			chainStates = [NOT_LISTED];
+
+			const { code, output } = await runJson(argv);
+
+			expect(code).toBe(0);
+			expect(output.success).toBe(true);
+			expect(output.warnings).toBeUndefined();
+			expect(readChain).toHaveBeenCalledTimes(reads);
+		},
+	);
+
+	test.each([
+		["with", ["--wait"]],
+		["without", []],
+	])(
+		"remove %s --wait warns that any device is still allowed",
+		async (_name, flags) => {
+			chainStates = [ANY_ON];
+
+			const { code, output } = await runJson([...REMOVE, ...flags]);
+
+			expect(code).toBe(0);
+			expect(output).toEqual({
+				success: true,
+				...deviceWrite,
+				warnings: [ANY_DEVICE_WARNING],
+			});
+			expect(readChain).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	// The transaction is already confirmed, so a failed read is not a failure.
+	test("remove without --wait still succeeds when allow-any-device cannot be read", async () => {
+		chainStates = [new Error("fetch failed")];
+
+		const { code, output } = await runJson(REMOVE);
+
+		expect(code).toBe(0);
+		expect(output).toEqual({
+			success: true,
+			...deviceWrite,
+			warnings: [
+				"Could not check whether allowAnyDevice is enabled: fetch failed",
+			],
+		});
+	});
+
+	test("text mode waits and reports on stderr", async () => {
+		chainStates = [NOT_LISTED, LISTED];
+
+		const result = await runCli([...ADD, "--wait"]);
+
+		expect(result.code).toBe(0);
+		expect(result.stdout).toBe("");
+		expect(result.stderr).toContain(`Added ${DEVICE_ID}\n`);
+		expect(result.stderr).toEndWith("On-chain allowlist updated.\n");
+	});
+
+	test("text mode warns about allow-any-device only with --wait", async () => {
+		chainStates = [ANY_ON];
+
+		const waited = await runCli([...REMOVE, "--wait"]);
+		const notWaited = await runCli(REMOVE);
+
+		expect(waited.stderr).toEndWith(`Warning: ${ANY_DEVICE_WARNING}\n`);
+		expect(notWaited.stderr).not.toContain("allowAnyDevice");
+		expect(notWaited.stderr).toContain("Use --wait to verify via RPC.");
+		expect(readChain).toHaveBeenCalledTimes(1);
 	});
 });

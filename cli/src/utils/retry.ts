@@ -1,4 +1,8 @@
+import { ResourceError } from "@phala/cloud";
 import { logger } from "./logger";
+
+/** API error code: another operation is already in progress for this CVM. */
+const CVM_BUSY_ERROR_CODE = "ERR-03-015";
 
 export interface RetryOptions {
 	/**
@@ -90,4 +94,24 @@ export async function retryOnConflict<T>(
 	throw new Error(
 		`Failed after ${maxRetries} retries due to conflicts: ${lastErrorObj?.message || String(lastError)}`,
 	);
+}
+
+/**
+ * The SDK's safe actions return failures instead of throwing them, so
+ * `retryOnConflict` never sees them. Throw the one that waiting can solve, a
+ * busy CVM, and return every other result unchanged. Other conflicts, such as
+ * a protected CVM, would fail the same way on every attempt.
+ */
+export async function throwIfCvmBusy<
+	T extends { success: boolean; error?: unknown },
+>(pending: Promise<T>): Promise<T> {
+	const result = await pending;
+	if (
+		!result.success &&
+		result.error instanceof ResourceError &&
+		result.error.errorCode === CVM_BUSY_ERROR_CODE
+	) {
+		throw result.error;
+	}
+	return result;
 }
